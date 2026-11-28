@@ -38,7 +38,7 @@ import type { BuildingKind } from '../sim/maps.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import type { PlacementGhostPreview } from './combatFx.ts';
-import type { MarchlandBuildingLevelKey } from './marchlandBuildings.ts';
+import { KEEP_LEVEL_METRICS, type MarchlandBuildingLevelKey } from './marchlandBuildings.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
@@ -899,7 +899,9 @@ export function buildSimWorldRenderer(opts: {
 
       // Rubble-stone plinth under any building sitting on sloped ground so corners never float!
       if (plinthCount < 160 && b.type !== 'fisher') {
-        const halfSpan = Math.max(2.6, BUILDING_DEFS[b.type].radiusM * 0.86);
+        const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
+        const keepPlinthMul = keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0;
+        const halfSpan = Math.max(2.6, BUILDING_DEFS[b.type].radiusM * 0.86 * keepPlinthMul);
         const cb = Math.cos(b.yawRad);
         const sb = Math.sin(b.yawRad);
         let minCornerH = y;
@@ -969,13 +971,18 @@ export function buildSimWorldRenderer(opts: {
       }
 
       const scaleY = b.buildProgress < 1 ? 0.22 + 0.78 * b.buildProgress : 1.0;
-      const lvl = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
-      const mKey = `${b.type}_${lvl}` as MarchlandBuildingLevelKey;
+      const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+      const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
+      const exactKey = `${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey;
+      const fallbackKey = `${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey;
+      const hasExactMesh = !b.isFortressDonzon && marchlandLevelPools.has(exactKey);
+      const mKey = hasExactMesh ? exactKey : fallbackKey;
       const mPool = !b.isFortressDonzon ? marchlandLevelPools.get(mKey) : undefined;
 
       // Course-by-course shader construction clipping for active construction sites!
       const bEra = buildingVisualEra(b);
-      const eraLift = b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
+      // Dedicated L4/L5 meshes (e.g., Keep L4/L5) already have authentic larger footprints/heights — skip artificial lift!
+      const eraLift = hasExactMesh && b.level >= 4 ? 1.0 : b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
       if (b.buildProgress < 1 && siteSlotIdx < siteSlots.length) {
         const kind: BuildingKind = b.isFortressDonzon ? 'fortress_donzon' : BUILDING_DEFS[b.type].modelKind;
         const fallbackPool = dynamicBuildingPools.get(kind);
@@ -1140,7 +1147,8 @@ export function buildSimWorldRenderer(opts: {
     for (const b of state.buildings) {
       if (b.hp <= 0 || b.type === 'ruin') continue;
       if (b.buildProgress >= 0.25 && bldContactCount < DYN_BLD_CONTACT_CAP && !matchStaticBuilding(b.x, b.z)) {
-        const rad = BUILDING_DEFS[b.type].radiusM;
+        const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
+        const rad = BUILDING_DEFS[b.type].radiusM * (keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0);
         const span = Math.max(3.4, rad * 2.25);
         const y = terrain.heightAt(b.x, b.z);
         TEMP_POS.set(b.x, y + 0.035, b.z);
@@ -1151,20 +1159,30 @@ export function buildSimWorldRenderer(opts: {
       }
       if (b.buildProgress >= 1 && CHIMNEY_TYPES.has(b.type) && chimneyEmitters.length < 48) {
         const y = terrain.heightAt(b.x, b.z);
-        const roofH =
-          b.type === 'manufactory'
-            ? 12.7
-            : b.type === 'keep'
-              ? 9.2 + (b.level >= 4 ? 1.8 : 0)
-              : b.type === 'tavern'
-                ? 7.0
-                : b.level >= 2
-                  ? 6.6
-                  : 5.4;
-        const off = b.type === 'manufactory' ? -4.8 : b.type === 'keep' ? 1.8 : 0.95;
-        chimneyEmitters.push(
-          new Vector3(b.x + Math.cos(b.yawRad) * off, y + roofH, b.z - Math.sin(b.yawRad) * off),
-        );
+        if (b.type === 'keep' && !b.isFortressDonzon) {
+          const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+          const km = KEEP_LEVEL_METRICS[kl];
+          const c = Math.cos(b.yawRad);
+          const s = Math.sin(b.yawRad);
+          chimneyEmitters.push(
+            new Vector3(b.x + km.chimneyX * c + km.chimneyZ * s, y + km.chimneyY, b.z - km.chimneyX * s + km.chimneyZ * c),
+          );
+        } else {
+          const roofH =
+            b.type === 'manufactory'
+              ? 12.7
+              : b.type === 'keep'
+                ? 9.2 + (b.level >= 4 ? 1.8 : 0)
+                : b.type === 'tavern'
+                  ? 7.0
+                  : b.level >= 2
+                    ? 6.6
+                    : 5.4;
+          const off = b.type === 'manufactory' ? -4.8 : b.type === 'keep' ? 1.8 : 0.95;
+          chimneyEmitters.push(
+            new Vector3(b.x + Math.cos(b.yawRad) * off, y + roofH, b.z - Math.sin(b.yawRad) * off),
+          );
+        }
       }
     }
     commitPool([dynBldContactMesh], bldContactCount);

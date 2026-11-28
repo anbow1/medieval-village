@@ -1442,9 +1442,9 @@ export async function buildStage5World(
     const smokeOffset = findSmokeOffset(tpl.lod0);
 
     // Non-animated buildings are rendered by simRenderer's pre-warmed DynBld_<kind> instanced pools.
-    // Record chimney smoke positions for Keep / Donżon which are always present at map start.
+    // Record static chimney smoke for Fortress Donżon (standard Keeps emit dynamic level-matched smoke in simRenderer).
     if (!animatedBuildingKinds.has(kind)) {
-      if (smokeOffset && (kind === 'keep_l1' || kind === 'fortress_donzon')) {
+      if (smokeOffset && kind === 'fortress_donzon') {
         for (const b of list) {
           const y = terrain.heightAt(b.x, b.z);
           const sx = b.x + smokeOffset.x * Math.cos(b.yawRad) + smokeOffset.z * Math.sin(b.yawRad);

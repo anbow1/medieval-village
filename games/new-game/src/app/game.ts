@@ -19,6 +19,7 @@ import {
 import { FixedStepLoop } from '../core/loop.ts';
 import { AssetLoader } from '../render/assetLoader.ts';
 import { LightingRig, type ShadowConfigSummary } from '../render/lighting.ts';
+import { KEEP_LEVEL_METRICS } from '../render/marchlandBuildings.ts';
 import { CpuTimer, FrameGovernor } from '../render/perf.ts';
 import { RenderStage } from '../render/stage.ts';
 import { buildStage5World, type WorldHandles } from '../render/worldBuilder.ts';
@@ -1025,9 +1026,8 @@ export class Game {
 
 /** Ridge heights the camera must clear, sloping off over the last 6 m outside a building's footprint. */
 const ROOF_M = 11;
-const KEEP_ROOF_M = 22;
 function roofsUnder(
-  buildings: readonly { type: keyof typeof BUILDING_DEFS; x: number; z: number }[],
+  buildings: readonly { type: keyof typeof BUILDING_DEFS; level?: number; isFortressDonzon?: boolean; x: number; z: number }[],
   heightAt: (x: number, z: number) => number,
   x: number,
   z: number,
@@ -1038,7 +1038,16 @@ function roofsUnder(
     const d = Math.hypot(x - b.x, z - b.z);
     if (d > r + 6) continue;
     const t = Math.min(1, (r + 6 - d) / 6);
-    top = Math.max(top, heightAt(b.x, b.z) + (b.type === 'keep' ? KEEP_ROOF_M : ROOF_M) * t * t * (3 - 2 * t));
+    let ridgeM = ROOF_M;
+    if (b.type === 'keep') {
+      if (b.isFortressDonzon) {
+        ridgeM = 22;
+      } else {
+        const kl = Math.max(1, Math.min(5, b.level ?? 1)) as 1 | 2 | 3 | 4 | 5;
+        ridgeM = KEEP_LEVEL_METRICS[kl].roofClearanceM;
+      }
+    }
+    top = Math.max(top, heightAt(b.x, b.z) + ridgeM * t * t * (3 - 2 * t));
   }
   return top;
 }

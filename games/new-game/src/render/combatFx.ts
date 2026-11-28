@@ -38,6 +38,7 @@ import { BUILDING_DEFS, GUNS, UNIT_DEFS, type BuildingTypeId, type GoodId } from
 import type { FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
 import { computeFormationSlotOffset, countAliveSoldiers } from '../sim/combat.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
+import { KEEP_LEVEL_METRICS } from './marchlandBuildings.ts';
 
 export interface FormationGhostUnitPreview {
   readonly x: number;
@@ -695,6 +696,33 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         ringMesh.setColorAt(ringCount, reg.side === 0 ? COL_GOLD : reg.side === 1 ? COL_CRIMSON : COL_OCHRE);
         ringCount++;
       }
+    }
+
+    // Heraldic faction standard flying atop each standing Keep (tracks L1..L5 tower/dome crest!)
+    for (const b of state.buildings) {
+      if (b.type !== 'keep' || b.hp <= 0 || b.buildProgress < 1 || b.isFortressDonzon) continue;
+      const bSide = b.side;
+      const bIdx = bannerCounts[bSide];
+      if (bIdx >= 64) continue;
+      const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+      const km = KEEP_LEVEL_METRICS[kl];
+      const c = Math.cos(b.yawRad);
+      const s = Math.sin(b.yawRad);
+      const wx = b.x + km.bannerX * c + km.bannerZ * s;
+      const wz = b.z - km.bannerX * s + km.bannerZ * c;
+      const wy = heightAt(b.x, b.z) + km.bannerY;
+      const flutter = Math.sin(animClockS * 3.8 + b.id * 2.1) * 0.16;
+      const scale = 0.85 + kl * 0.1;
+      TEMP_POS.set(wx, wy, wz);
+      TEMP_QUAT.setFromAxisAngle(UP, b.yawRad + Math.PI * 0.5 + flutter);
+      TEMP_SCALE.set(scale, scale, scale);
+      TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+      const bMesh = bannerMeshes[bSide];
+      bMesh.setMatrixAt(bIdx, TEMP_MAT);
+      const col = bSide === 0 ? COL_COBALT : bSide === 1 ? COL_CRIMSON : COL_OCHRE;
+      COL_TMP.copy(col).lerp(COL_GOLD, kl >= 4 ? 0.25 : 0.12);
+      bMesh.setColorAt(bIdx, COL_TMP);
+      bannerCounts[bSide] = bIdx + 1;
     }
 
     // Selected building ring

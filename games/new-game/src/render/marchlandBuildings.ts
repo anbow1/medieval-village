@@ -14,6 +14,7 @@ import {
   CylinderGeometry,
   Float32BufferAttribute,
   Mesh,
+  SphereGeometry,
   type Material,
   type Object3D,
 } from 'three/webgpu';
@@ -216,10 +217,30 @@ function convertMarchlandGlbToBuildingGeometry(root: Object3D): BufferGeometry |
   return merged;
 }
 
-export type MarchlandBuildingLevelKey = `${BuildingTypeId}_${1 | 2 | 3}`;
+export type MarchlandBuildingLevelKey = `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}`;
+
+/** Exact local-space chimney & flagpole coordinates for each Keep tier (L1..L5) so smoke & faction banners sit flush! */
+export interface KeepLevelMetric {
+  readonly bannerX: number;
+  readonly bannerY: number;
+  readonly bannerZ: number;
+  readonly chimneyX: number;
+  readonly chimneyY: number;
+  readonly chimneyZ: number;
+  readonly plinthRadiusMul: number;
+  readonly roofClearanceM: number;
+}
+
+export const KEEP_LEVEL_METRICS: Record<1 | 2 | 3 | 4 | 5, KeepLevelMetric> = {
+  1: { bannerX: -3.5, bannerY: 10.1, bannerZ: -2.6, chimneyX: 2.1, chimneyY: 7.9, chimneyZ: -1.3, plinthRadiusMul: 0.78, roofClearanceM: 12.5 },
+  2: { bannerX: 0.0, bannerY: 12.8, bannerZ: -2.5, chimneyX: 2.8, chimneyY: 9.4, chimneyZ: -1.6, plinthRadiusMul: 0.88, roofClearanceM: 15.0 },
+  3: { bannerX: 0.0, bannerY: 15.6, bannerZ: -1.2, chimneyX: 3.3, chimneyY: 11.1, chimneyZ: -2.1, plinthRadiusMul: 0.98, roofClearanceM: 17.5 },
+  4: { bannerX: 0.0, bannerY: 17.5, bannerZ: -0.6, chimneyX: -3.9, chimneyY: 12.2, chimneyZ: -3.2, plinthRadiusMul: 1.05, roofClearanceM: 19.6 },
+  5: { bannerX: 0.0, bannerY: 19.8, bannerZ: -0.4, chimneyX: -5.3, chimneyY: 12.5, chimneyZ: -3.6, plinthRadiusMul: 1.12, roofClearanceM: 22.0 },
+};
 
 interface PartBox {
-  readonly kind: 'box' | 'cyl' | 'cone' | 'gable';
+  readonly kind: 'box' | 'cyl' | 'cone' | 'spire' | 'dome' | 'gable';
   readonly w: number;
   readonly h: number;
   readonly d: number;
@@ -262,15 +283,22 @@ function buildGablePrismGeometry(w: number, h: number, d: number): BufferGeometr
 function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeometry {
   const parts: BufferGeometry[] = [];
   for (const s of specs) {
-    const raw =
-      s.kind === 'gable'
-        ? buildGablePrismGeometry(s.w, s.h, s.d)
-        : s.kind === 'cyl'
-          ? new CylinderGeometry(s.w * 0.5, s.d * 0.5, s.h, 10)
-          : s.kind === 'cone'
-            ? new ConeGeometry(s.w * 0.5, s.h, 4)
-            : new BoxGeometry(s.w, s.h, s.d);
-    if (s.kind === 'cone') raw.rotateY(Math.PI * 0.25);
+    let raw: BufferGeometry;
+    if (s.kind === 'gable') {
+      raw = buildGablePrismGeometry(s.w, s.h, s.d);
+    } else if (s.kind === 'cyl') {
+      raw = new CylinderGeometry(s.w * 0.5, s.d * 0.5, s.h, 10);
+    } else if (s.kind === 'cone') {
+      raw = new ConeGeometry(s.w * 0.5, s.h, 4);
+      raw.rotateY(Math.PI * 0.25);
+    } else if (s.kind === 'spire') {
+      raw = new ConeGeometry(s.w * 0.5, s.h, 8);
+    } else if (s.kind === 'dome') {
+      raw = new SphereGeometry(0.5, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.52);
+      raw.scale(s.w, s.h, s.d);
+    } else {
+      raw = new BoxGeometry(s.w, s.h, s.d);
+    }
     if (s.rx) raw.rotateX(s.rx);
     if (s.ry) raw.rotateY(s.ry);
     if (s.rz) raw.rotateZ(s.rz);
@@ -496,6 +524,279 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
   const manufactoryGeo = buildProceduralBuildingGeometry(manufParts);
   for (const l of [1, 2, 3] as const) result.set(`manufactory_${l}`, manufactoryGeo.clone());
   manufactoryGeo.dispose();
+
+  // 5. Keep (Gród) — 5 distinct progressive architectures growing & modernizing across all 3 Eras (L1..L5)!
+  for (const kl of [1, 2, 3, 4, 5] as const) {
+    result.set(`keep_${kl}`, buildKeepLevelGeometry(kl));
+  }
+}
+
+/**
+ * Builds distinct, progressively larger and historically modernized Keep (Gród) geometry for levels 1–5:
+ *  - L1 (Era 1 Early Medieval): Timber-and-stone manor keep with corner watch-turret, hoarded gallery & palisade
+ *  - L2 (Era 1 High Medieval): Dressed-stone castellan castle with twin round turrets, tiled palatium & rear donjon
+ *  - L3 (Era 1 Late Medieval): 4-tower Gothic royal citadel with machicolations, tall central donjon & barbican gate
+ *  - L4 (Era 2 Early Modern): Brick-and-stone bastion fortress with 4 corner gun batteries, baroque facade, copper domes & clock tower
+ *  - L5 (Era 3 19th Century): Imperial neoclassical granite citadel & staff palace with 6-column portico, wings & grand copper dome
+ */
+export function buildKeepLevelGeometry(level: 1 | 2 | 3 | 4 | 5): BufferGeometry {
+  const parts: PartBox[] = [];
+
+  if (level === 1) {
+    // --- LEVEL 1: Early Medieval Manor Keep (~9.6 × 8.8 m, height 10.4 m) ---
+    // Rubble-stone plinth & cobbled forecourt (+Z)
+    parts.push(
+      { kind: 'box', w: 9.2, h: 1.75, d: 8.0, x: 0, y: 0.525, z: -0.1, mat: 'rubble#989083' },
+      { kind: 'box', w: 5.0, h: 0.35, d: 2.2, x: 0, y: 0.0, z: 3.3, mat: 'cobble#a69f93' },
+      // Main half-timbered manor hall
+      { kind: 'box', w: 6.2, h: 3.8, d: 5.0, x: 0.4, y: 3.3, z: -0.1, mat: 'plaster#e0d6c2' },
+      // Timber framing (corner posts & belt beam)
+      { kind: 'box', w: 6.45, h: 0.28, d: 5.25, x: 0.4, y: 5.2, z: -0.1, mat: 'beam#5b422a' },
+      { kind: 'box', w: 6.42, h: 0.22, d: 5.22, x: 0.4, y: 3.35, z: -0.1, mat: 'beam#5b422a' },
+      // Steep dark shingle gable roof (ridge along X)
+      { kind: 'gable', w: 5.8, h: 2.8, d: 7.0, x: 0.4, y: 6.65, z: -0.1, ry: Math.PI * 0.5, mat: 'shingles#605950' },
+      { kind: 'box', w: 7.08, h: 0.2, d: 0.24, x: 0.4, y: 8.05, z: -0.1, mat: 'beam#4a3522' },
+      // Corner timber-stone watchtower (-X, -Z) with overhanging timber hoarding & 8-sided spire (top ~10.4 m)
+      { kind: 'box', w: 2.6, h: 6.6, d: 2.6, x: -3.5, y: 3.0, z: -2.6, mat: 'rubble#9f978a' },
+      { kind: 'box', w: 3.15, h: 1.65, d: 3.15, x: -3.5, y: 6.95, z: -2.6, mat: 'boards#7d5f40' },
+      { kind: 'spire', w: 3.6, h: 2.6, d: 3.6, x: -3.5, y: 9.05, z: -2.6, mat: 'shingles#524b44' },
+      // Front oak gate porch (+Z) with pitched canopy
+      { kind: 'box', w: 2.5, h: 2.7, d: 1.4, x: 0.3, y: 2.1, z: 2.95, mat: 'beam#594028' },
+      { kind: 'box', w: 1.65, h: 2.25, d: 0.24, x: 0.3, y: 1.9, z: 3.62, mat: 'boards#4a3420' },
+      { kind: 'gable', w: 2.9, h: 1.15, d: 1.95, x: 0.3, y: 3.95, z: 3.05, mat: 'shingles#5f584f' },
+      // Stone hearth chimney on right slope (+X)
+      { kind: 'box', w: 1.05, h: 6.5, d: 1.05, x: 2.1, y: 4.55, z: -1.3, mat: 'rubble#8e877c' },
+      { kind: 'box', w: 1.25, h: 0.26, d: 1.25, x: 2.1, y: 7.85, z: -1.3, mat: 'ashlar#a8a095' },
+    );
+    // Low timber palisade stakes flanking the forecourt
+    for (const sx of [-4.45, -3.75, -3.05, -2.35, 2.85, 3.55, 4.25]) {
+      parts.push({ kind: 'cyl', w: 0.34, h: 2.6, d: 0.42, x: sx, y: 1.2, z: 3.7, mat: 'bark#6d5238' });
+    }
+    for (const sz of [-2.8, -1.6, -0.4, 0.8, 2.0, 3.1]) {
+      parts.push({ kind: 'cyl', w: 0.34, h: 2.6, d: 0.42, x: 4.55, y: 1.2, z: sz, mat: 'bark#6d5238' });
+    }
+    for (const wx of [-1.4, 2.1]) {
+      parts.push({ kind: 'box', w: 0.85, h: 1.1, d: 0.16, x: wx, y: 3.9, z: 2.44, mat: 'glass#2c3842' });
+    }
+  } else if (level === 2) {
+    // --- LEVEL 2: Stone Castellan Castle (~11.8 × 10.6 m, height 13.0 m) ---
+    parts.push(
+      // Dressed-stone curtain base & forecourt
+      { kind: 'box', w: 11.2, h: 2.6, d: 9.8, x: 0, y: 0.95, z: -0.1, mat: 'ashlar#b6aea0' },
+      { kind: 'box', w: 5.6, h: 0.4, d: 2.4, x: 0, y: 0.02, z: 4.1, mat: 'cobble#a8a296' },
+      // Two-story stone palatium hall
+      { kind: 'box', w: 7.4, h: 4.8, d: 5.8, x: 0, y: 4.5, z: 0.0, mat: 'ashlar#c8c0b2' },
+      { kind: 'box', w: 7.7, h: 0.3, d: 6.1, x: 0, y: 6.95, z: 0.0, mat: 'ashlar#d6cec0' },
+      // Terracotta pitched gable roof + front dormer
+      { kind: 'gable', w: 6.4, h: 2.95, d: 8.0, x: 0, y: 8.5, z: 0.0, ry: Math.PI * 0.5, mat: 'tiles#b65e41' },
+      { kind: 'box', w: 1.65, h: 1.35, d: 1.5, x: 0, y: 8.0, z: 2.2, mat: 'ashlar#cbc3b5' },
+      { kind: 'gable', w: 1.95, h: 0.85, d: 1.85, x: 0, y: 9.05, z: 2.2, mat: 'tiles#a95236' },
+      // Twin front-flanking cylindrical stone turrets (-X, +X) with slate conical spires
+      { kind: 'cyl', w: 2.5, h: 7.4, d: 2.65, x: -4.65, y: 3.4, z: 2.9, mat: 'ashlar#b3aba0' },
+      { kind: 'cyl', w: 2.85, h: 0.42, d: 2.85, x: -4.65, y: 7.2, z: 2.9, mat: 'ashlar#c9c1b4' },
+      { kind: 'spire', w: 3.05, h: 3.1, d: 3.05, x: -4.65, y: 8.9, z: 2.9, mat: 'shingles#4c5662' },
+      { kind: 'cyl', w: 2.5, h: 7.4, d: 2.65, x:  4.65, y: 3.4, z: 2.9, mat: 'ashlar#b3aba0' },
+      { kind: 'cyl', w: 2.85, h: 0.42, d: 2.85, x:  4.65, y: 7.2, z: 2.9, mat: 'ashlar#c9c1b4' },
+      { kind: 'spire', w: 3.05, h: 3.1, d: 3.05, x:  4.65, y: 8.9, z: 2.9, mat: 'shingles#4c5662' },
+      // Rear square stone Donjon rising to 13.0 m
+      { kind: 'box', w: 4.1, h: 10.6, d: 3.9, x: 0, y: 5.0, z: -2.5, mat: 'ashlar#beb6a8' },
+      { kind: 'box', w: 4.5, h: 0.45, d: 4.3, x: 0, y: 10.45, z: -2.5, mat: 'ashlar#d1c9bb' },
+      { kind: 'cone', w: 4.9, h: 2.5, d: 4.9, x: 0, y: 11.85, z: -2.5, mat: 'shingles#46505c' },
+      // Front stone gatehouse portal & iron portcullis (+Z)
+      { kind: 'box', w: 3.2, h: 3.8, d: 1.6, x: 0, y: 2.25, z: 3.55, mat: 'ashlar#aba294' },
+      { kind: 'box', w: 1.9, h: 2.6, d: 0.25, x: 0, y: 1.6, z: 4.32, mat: 'iron#393d43' },
+      // Tall stone chimney
+      { kind: 'box', w: 1.1, h: 7.4, d: 1.1, x: 2.8, y: 5.6, z: -1.6, mat: 'ashlar#a8a094' },
+      { kind: 'box', w: 1.35, h: 0.3, d: 1.35, x: 2.8, y: 9.35, z: -1.6, mat: 'ashlar#c8c0b2' },
+    );
+    // Battlement merlons along the front curtain wall & windows
+    for (const mx of [-3.1, -2.0, 2.0, 3.1]) {
+      parts.push({ kind: 'box', w: 0.62, h: 0.65, d: 0.55, x: mx, y: 2.58, z: 4.55, mat: 'ashlar#c4bcb0' });
+    }
+    for (const wx of [-2.2, 2.2]) {
+      parts.push(
+        { kind: 'box', w: 0.9, h: 1.4, d: 0.16, x: wx, y: 5.0, z: 2.94, mat: 'glass#263440' },
+        { kind: 'box', w: 0.85, h: 1.35, d: 0.16, x: wx * 0.55, y: 8.6, z: -0.52, mat: 'glass#263440' },
+      );
+    }
+  } else if (level === 3) {
+    // --- LEVEL 3: Gothic 4-Tower Royal Citadel (~13.8 × 12.4 m, height 15.8 m) ---
+    parts.push(
+      // Broad battered fortress plinth & curtain walls
+      { kind: 'box', w: 13.0, h: 3.1, d: 11.4, x: 0, y: 1.2, z: -0.1, mat: 'rubble#8f887d' },
+      { kind: 'box', w: 12.4, h: 2.2, d: 10.8, x: 0, y: 3.6, z: -0.1, mat: 'ashlar#b3aba0' },
+      { kind: 'box', w: 6.4, h: 0.4, d: 2.6, x: 0, y: 0.02, z: 5.0, mat: 'cobble#a6a094' },
+      // Great Gothic hall wing with steep red tile roof
+      { kind: 'box', w: 8.8, h: 5.6, d: 6.4, x: 0, y: 5.8, z: 0.3, mat: 'ashlar#c4bcb0' },
+      { kind: 'gable', w: 7.0, h: 3.2, d: 9.4, x: 0, y: 10.15, z: 0.3, ry: Math.PI * 0.5, mat: 'tiles#ac4e36' },
+      // Monumental central Gothic Donjon rising to 15.8 m
+      { kind: 'box', w: 5.2, h: 12.4, d: 5.0, x: 0, y: 6.2, z: -1.2, mat: 'ashlar#bcb4a7' },
+      { kind: 'box', w: 5.75, h: 0.55, d: 5.55, x: 0, y: 12.5, z: -1.2, mat: 'ashlar#d0c8bc' },
+      { kind: 'cone', w: 6.1, h: 3.1, d: 6.1, x: 0, y: 14.25, z: -1.2, mat: 'shingles#404c5e' },
+      // Twin-turret Barbican gatehouse (+Z) with portcullis & heraldic crest
+      { kind: 'box', w: 4.4, h: 4.6, d: 2.2, x: 0, y: 2.65, z: 4.8, mat: 'ashlar#aaa296' },
+      { kind: 'cyl', w: 1.55, h: 5.8, d: 1.65, x: -2.05, y: 3.25, z: 5.45, mat: 'ashlar#b6aea2' },
+      { kind: 'spire', w: 1.9, h: 2.0, d: 1.9, x: -2.05, y: 7.1, z: 5.45, mat: 'shingles#424e60' },
+      { kind: 'cyl', w: 1.55, h: 5.8, d: 1.65, x:  2.05, y: 3.25, z: 5.45, mat: 'ashlar#b6aea2' },
+      { kind: 'spire', w: 1.9, h: 2.0, d: 1.9, x:  2.05, y: 7.1, z: 5.45, mat: 'shingles#424e60' },
+      { kind: 'box', w: 2.2, h: 3.0, d: 0.28, x: 0, y: 1.85, z: 5.88, mat: 'iron#363a40' },
+      // Stone chimney on right flank
+      { kind: 'box', w: 1.15, h: 8.4, d: 1.15, x: 3.3, y: 6.8, z: -2.1, mat: 'ashlar#a29a8e' },
+      { kind: 'box', w: 1.4, h: 0.32, d: 1.4, x: 3.3, y: 11.05, z: -2.1, mat: 'ashlar#c6beb2' },
+    );
+    // Four massive round corner towers with machicolated crowns & tall slate spires
+    for (const cx of [-5.5, 5.5]) {
+      for (const cz of [-4.5, 4.1]) {
+        parts.push(
+          { kind: 'cyl', w: 2.75, h: 9.2, d: 3.0, x: cx, y: 4.25, z: cz, mat: 'ashlar#b2aaa0' },
+          { kind: 'cyl', w: 3.25, h: 0.58, d: 3.25, x: cx, y: 8.95, z: cz, mat: 'ashlar#cbc3b6' },
+          { kind: 'spire', w: 3.45, h: 3.6, d: 3.45, x: cx, y: 10.95, z: cz, mat: 'shingles#414d60' },
+        );
+      }
+    }
+    // Tall Gothic lancet windows on central Donjon & hall
+    for (const wx of [-2.8, 0, 2.8]) {
+      parts.push({ kind: 'box', w: 0.9, h: 2.0, d: 0.16, x: wx, y: 6.2, z: 3.54, mat: 'glass#233344' });
+    }
+    for (const dx of [-1.25, 1.25]) {
+      parts.push({ kind: 'box', w: 0.78, h: 2.2, d: 0.16, x: dx, y: 10.4, z: 1.34, mat: 'glass#233344' });
+    }
+  } else if (level === 4) {
+    // --- LEVEL 4 (Era 2 — Early Modern): Renaissance Bastion Citadel (~15.0 × 13.6 m, height 17.8 m) ---
+    parts.push(
+      // Star-fort battered brick & ashlar artillery casemate base
+      { kind: 'box', w: 14.2, h: 3.3, d: 12.6, x: 0, y: 1.3, z: -0.1, mat: 'tiles#934733' },
+      { kind: 'box', w: 14.5, h: 0.45, d: 12.9, x: 0, y: 3.05, z: -0.1, mat: 'ashlar#cfc7b9' },
+      // Grand stone ceremonial approach stair (+Z)
+      { kind: 'box', w: 5.4, h: 1.2, d: 2.2, x: 0, y: 0.4, z: 5.8, mat: 'ashlar#c4bcb0' },
+      { kind: 'box', w: 4.4, h: 2.0, d: 1.4, x: 0, y: 0.9, z: 5.2, mat: 'ashlar#cfc7ba' },
+      // Renaissance-Baroque palace corps (cream plaster + ashlar pilasters & entablature)
+      { kind: 'box', w: 10.8, h: 6.2, d: 8.2, x: 0, y: 6.3, z: -0.2, mat: 'plaster#efe6d4' },
+      { kind: 'box', w: 11.2, h: 0.42, d: 8.6, x: 0, y: 9.5, z: -0.2, mat: 'ashlar#dad2c4' },
+      { kind: 'box', w: 11.0, h: 0.3, d: 8.4, x: 0, y: 6.3, z: -0.2, mat: 'ashlar#dad2c4' },
+      // Steep red-tile hipped/gable Baroque roof with ornate attic parapet
+      { kind: 'gable', w: 8.8, h: 3.1, d: 11.4, x: 0, y: 11.15, z: -0.2, ry: Math.PI * 0.5, mat: 'tiles#b64c35' },
+      { kind: 'box', w: 10.9, h: 0.72, d: 0.28, x: 0, y: 10.05, z: 4.02, mat: 'ashlar#dfd7c9' },
+      // Front Baroque pedimented entrance pavilion (+Z)
+      { kind: 'box', w: 4.6, h: 6.4, d: 1.1, x: 0, y: 6.35, z: 4.25, mat: 'ashlar#e4dccd' },
+      { kind: 'gable', w: 5.0, h: 1.5, d: 1.35, x: 0, y: 10.25, z: 4.25, mat: 'ashlar#dad2c2' },
+      { kind: 'box', w: 2.1, h: 3.1, d: 0.28, x: 0, y: 4.85, z: 4.82, mat: 'beam#4a3320' },
+      // Central Renaissance Clock Tower with patinated copper cupola (top ~17.8 m)
+      { kind: 'box', w: 3.8, h: 6.0, d: 3.8, x: 0, y: 12.2, z: -0.6, mat: 'plaster#f2ead9' },
+      { kind: 'box', w: 4.25, h: 0.42, d: 4.25, x: 0, y: 15.2, z: -0.6, mat: 'ashlar#dcd4c6' },
+      { kind: 'box', w: 1.45, h: 1.45, d: 0.16, x: 0, y: 13.8, z: 1.35, mat: 'plaster#faf6ea' },
+      { kind: 'box', w: 1.65, h: 1.65, d: 0.12, x: 0, y: 13.8, z: 1.32, mat: 'tiles#d6a638' },
+      { kind: 'dome', w: 4.2, h: 2.35, d: 4.2, x: 0, y: 15.35, z: -0.6, mat: 'shingles#4a7c70' },
+      { kind: 'cyl', w: 0.35, h: 0.9, d: 0.45, x: 0, y: 17.35, z: -0.6, mat: 'tiles#dbb040' },
+      // Rear palace chimney stack
+      { kind: 'box', w: 1.05, h: 5.4, d: 1.05, x: -3.9, y: 9.5, z: -3.2, mat: 'tiles#9a4a36' },
+    );
+    // 4 Corner artillery bastions + mounted bronze/iron cannon barrels + copper-domed pavilions
+    for (const cx of [-6.0, 6.0]) {
+      for (const cz of [-5.2, 4.8]) {
+        const sx = Math.sign(cx);
+        const sz = Math.sign(cz);
+        parts.push(
+          { kind: 'box', w: 3.0, h: 3.5, d: 3.0, x: cx, y: 1.4, z: cz, ry: Math.PI * 0.25, mat: 'tiles#8b4230' },
+          { kind: 'box', w: 3.25, h: 0.35, d: 3.25, x: cx, y: 3.25, z: cz, ry: Math.PI * 0.25, mat: 'ashlar#d2cabd' },
+          // Corner bastion cannon pointing outward
+          { kind: 'cyl', w: 0.26, h: 1.85, d: 0.36, x: cx + sx * 0.8, y: 3.65, z: cz + sz * 0.8, rx: Math.PI * 0.5, ry: Math.atan2(sx, sz), mat: 'iron#3f4349' },
+          // Corner palace pavilion turret with copper dome
+          { kind: 'box', w: 2.6, h: 6.9, d: 2.6, x: cx * 0.86, y: 6.7, z: cz * 0.78, mat: 'plaster#ece2ce' },
+          { kind: 'dome', w: 2.95, h: 1.85, d: 2.95, x: cx * 0.86, y: 10.15, z: cz * 0.78, mat: 'shingles#4a7c70' },
+        );
+      }
+    }
+    // Two rows of regular Baroque windows across front & back facades
+    for (const wx of [-3.6, -2.5, 2.5, 3.6]) {
+      for (const wy of [4.85, 7.85]) {
+        parts.push(
+          { kind: 'box', w: 0.92, h: 1.7, d: 0.16, x: wx, y: wy, z: 3.94, mat: 'glass#283d50' },
+          { kind: 'box', w: 0.92, h: 1.7, d: 0.16, x: wx, y: wy, z: -4.34, mat: 'glass#283d50' },
+        );
+      }
+    }
+  } else {
+    // --- LEVEL 5 (Era 3 — 19th Century): Imperial Neoclassical Citadel & Headquarters (~16.2 × 14.8 m, height 20.2 m) ---
+    parts.push(
+      // Monumental dressed-granite fortress casemate terrace
+      { kind: 'box', w: 15.4, h: 3.6, d: 13.6, x: 0, y: 1.45, z: -0.2, mat: 'ashlar#9aa0a6' },
+      { kind: 'box', w: 15.8, h: 0.48, d: 14.0, x: 0, y: 3.35, z: -0.2, mat: 'ashlar#c9ccd0' },
+      // Broad Imperial ceremonial steps (+Z)
+      { kind: 'box', w: 6.8, h: 1.1, d: 2.6, x: 0, y: 0.35, z: 6.3, mat: 'ashlar#c8c4bc' },
+      { kind: 'box', w: 5.8, h: 2.1, d: 1.8, x: 0, y: 0.95, z: 5.7, mat: 'ashlar#d6d2ca' },
+      { kind: 'box', w: 5.0, h: 3.0, d: 1.1, x: 0, y: 1.5, z: 5.2, mat: 'ashlar#e2ded6' },
+      // Main Neoclassical Limestone Headquarters Hall
+      { kind: 'box', w: 10.6, h: 7.2, d: 8.2, x: 0, y: 7.1, z: -0.4, mat: 'ashlar#e7e2d7' },
+      { kind: 'box', w: 11.0, h: 0.45, d: 8.6, x: 0, y: 10.8, z: -0.4, mat: 'ashlar#f0ece2' },
+      { kind: 'box', w: 10.8, h: 0.28, d: 8.4, x: 0, y: 7.1, z: -0.4, mat: 'ashlar#d8d3c8' },
+      // Dark slate mansard roof over main corps
+      { kind: 'gable', w: 8.8, h: 2.75, d: 11.2, x: 0, y: 12.2, z: -0.4, ry: Math.PI * 0.5, mat: 'shingles#384550' },
+      { kind: 'box', w: 10.4, h: 0.3, d: 1.4, x: 0, y: 13.5, z: -0.4, mat: 'iron#444950' },
+      // Grand 6-Column Classical Portico (+Z) with triangular tympanum pediment
+      { kind: 'box', w: 6.4, h: 0.52, d: 2.2, x: 0, y: 10.6, z: 4.55, mat: 'ashlar#ede9df' },
+      { kind: 'gable', w: 6.7, h: 1.85, d: 2.35, x: 0, y: 11.75, z: 4.55, mat: 'ashlar#e5e0d4' },
+      { kind: 'box', w: 2.6, h: 3.6, d: 0.28, x: 0, y: 5.3, z: 3.74, mat: 'iron#2e3338' },
+      // Monumental Central Imperial Rotunda Drum, Patinated Copper Dome, Lantern & Gold Spire (top ~20.2 m)
+      { kind: 'cyl', w: 5.5, h: 3.6, d: 5.8, x: 0, y: 13.8, z: -0.4, mat: 'ashlar#ece7dc' },
+      { kind: 'cyl', w: 6.1, h: 0.45, d: 6.1, x: 0, y: 15.65, z: -0.4, mat: 'ashlar#f3efe6' },
+      { kind: 'dome', w: 5.8, h: 3.1, d: 5.8, x: 0, y: 15.75, z: -0.4, mat: 'shingles#427d6f' },
+      { kind: 'cyl', w: 1.35, h: 1.35, d: 1.45, x: 0, y: 18.6, z: -0.4, mat: 'ashlar#f2eee4' },
+      { kind: 'spire', w: 1.2, h: 1.55, d: 1.2, x: 0, y: 19.65, z: -0.4, mat: 'tiles#dab03e' },
+      // Side utility flue stack
+      { kind: 'box', w: 1.0, h: 4.8, d: 1.0, x: -5.3, y: 10.1, z: -3.6, mat: 'ashlar#b4b0a8' },
+    );
+    // 6 tall classical portico columns
+    for (const cx of [-2.55, -1.53, -0.51, 0.51, 1.53, 2.55]) {
+      parts.push({ kind: 'cyl', w: 0.44, h: 6.8, d: 0.52, x: cx, y: 7.0, z: 5.25, mat: 'ashlar#f3efe6' });
+    }
+    // Symmetric East & West Neoclassical Wings with slate mansards & copper corner domes
+    for (const side of [-1, 1] as const) {
+      const wx = side * 6.05;
+      parts.push(
+        { kind: 'box', w: 3.7, h: 6.2, d: 9.2, x: wx, y: 6.6, z: -0.2, mat: 'plaster#eeeae0' },
+        { kind: 'box', w: 3.95, h: 0.4, d: 9.5, x: wx, y: 9.8, z: -0.2, mat: 'ashlar#dcd8ce' },
+        { kind: 'gable', w: 4.1, h: 2.0, d: 9.5, x: wx, y: 10.95, z: -0.2, mat: 'shingles#384550' },
+        { kind: 'dome', w: 2.35, h: 1.45, d: 2.35, x: wx, y: 11.45, z: 3.45, mat: 'shingles#427d6f' },
+        { kind: 'dome', w: 2.35, h: 1.45, d: 2.35, x: wx, y: 11.45, z: -3.85, mat: 'shingles#427d6f' },
+        // Iron balcony railings on front wing facade
+        { kind: 'box', w: 2.5, h: 0.55, d: 0.55, x: wx, y: 7.1, z: 4.65, mat: 'iron#343940' },
+      );
+      // Tall 19th-century headquarters windows on each wing
+      for (const wy of [5.2, 8.2]) {
+        parts.push(
+          { kind: 'box', w: 1.1, h: 1.9, d: 0.16, x: wx - 0.85, y: wy, z: 4.44, mat: 'glass#223648' },
+          { kind: 'box', w: 1.1, h: 1.9, d: 0.16, x: wx + 0.85, y: wy, z: 4.44, mat: 'glass#223648' },
+          { kind: 'box', w: 1.1, h: 1.9, d: 0.16, x: wx, y: wy, z: -4.84, mat: 'glass#223648' },
+        );
+      }
+      // Corner fortress artillery emplacements & iron casemate embrasures
+      for (const cz of [-5.8, 5.2]) {
+        const sz = Math.sign(cz);
+        parts.push(
+          { kind: 'box', w: 3.2, h: 3.7, d: 3.2, x: side * 6.5, y: 1.5, z: cz, ry: Math.PI * 0.25, mat: 'ashlar#91979e' },
+          { kind: 'cyl', w: 0.28, h: 2.1, d: 0.4, x: side * 7.2, y: 3.85, z: cz + sz * 0.75, rx: Math.PI * 0.5, ry: Math.atan2(side, sz), mat: 'iron#32363c' },
+        );
+      }
+    }
+    // Rotunda drum classical colonnade windows
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      parts.push({
+        kind: 'box',
+        w: 0.72,
+        h: 1.75,
+        d: 0.2,
+        x: Math.sin(a) * 2.75,
+        y: 13.9,
+        z: -0.4 + Math.cos(a) * 2.75,
+        ry: a,
+        mat: 'glass#203446',
+      });
+    }
+  }
+
+  return buildProceduralBuildingGeometry(parts);
 }
 
 /**

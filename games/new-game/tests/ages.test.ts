@@ -6,6 +6,7 @@ import { countAliveSoldiers, spawnRegiment } from '../src/sim/combat.ts';
 import { inspectBuildingUpgrade } from '../src/sim/commands.ts';
 import { eraOfKeepLevel, eraOfSide, findKeep, greatTaxFactor, greatWorkSpeedFactor } from '../src/sim/economy.ts';
 import { SimEngine } from '../src/sim/engine.ts';
+import { buildKeepLevelGeometry, KEEP_LEVEL_METRICS } from '../src/render/marchlandBuildings.ts';
 
 function stepSeconds(sim: SimEngine, seconds: number): void {
   const ticks = Math.round(seconds * 60);
@@ -449,5 +450,41 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     stepSeconds(aiSim, 3.5);
     expect(aiGun.order?.kind).toBe('fallbackKeep');
     expect(aiEscort.order?.targetRegimentId).toBe(playerCav.id);
+  });
+
+  it('builds 5 distinct Keep architectures (L1..L5) that grow in footprint, height, and complexity across all Eras', () => {
+    const dims: { level: number; width: number; height: number; depth: number; verts: number }[] = [];
+    for (const lvl of [1, 2, 3, 4, 5] as const) {
+      const geo = buildKeepLevelGeometry(lvl);
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox!;
+      const pos = geo.getAttribute('position');
+      expect(pos).toBeDefined();
+      expect(geo.getAttribute('normal')).toBeDefined();
+      expect(geo.getAttribute('uv')).toBeDefined();
+      expect(geo.getAttribute('uv1')).toBeDefined();
+      expect(geo.getAttribute('color')).toBeDefined();
+
+      const width = bb.max.x - bb.min.x;
+      const height = bb.max.y;
+      const depth = bb.max.z - bb.min.z;
+      dims.push({ level: lvl, width, height, depth, verts: pos.count });
+
+      // Keep banner & chimney metrics stay within/atop the rendered Keep envelope
+      const m = KEEP_LEVEL_METRICS[lvl];
+      expect(m.bannerY).toBeGreaterThan(height * 0.85);
+      expect(m.roofClearanceM).toBeGreaterThan(height);
+      geo.dispose();
+    }
+
+    // Strictly monotonic growth from L1 (Early Medieval Manor) to L5 (Imperial Citadel)
+    for (let i = 1; i < dims.length; i++) {
+      expect(dims[i]!.width).toBeGreaterThan(dims[i - 1]!.width + 0.5);
+      expect(dims[i]!.depth).toBeGreaterThan(dims[i - 1]!.depth + 0.5);
+      expect(dims[i]!.height).toBeGreaterThan(dims[i - 1]!.height + 1.5);
+    }
+    expect(dims[0]!.height).toBeGreaterThanOrEqual(9.5);
+    expect(dims[4]!.height).toBeGreaterThanOrEqual(19.5);
+    expect(dims[4]!.width).toBeLessThanOrEqual(18.0);
   });
 });
