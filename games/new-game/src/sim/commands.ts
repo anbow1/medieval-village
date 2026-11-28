@@ -882,6 +882,46 @@ export function executeCommand(
       return { ok: orderedAny, reason: orderedAny ? 'ok' : 'noEquipmentNeeded' };
     }
 
+    case 'orderEquipmentGood': {
+      const wType = GOOD_TO_WORKSHOP[cmd.good];
+      if (!wType) return { ok: false, reason: 'notEquipmentGood' };
+      if (!sideState.equipmentOrders) sideState.equipmentOrders = {};
+      const shops = state.buildings.filter((b) => b.side === cmd.side && b.hp > 0 && b.type === wType);
+      const delta = Math.round(cmd.delta);
+      if (delta === 0) {
+        sideState.equipmentOrders[cmd.good] = 0;
+        for (const sh of shops) sh.pendingOrders = 0;
+        return { ok: true, reason: 'ok' };
+      }
+      if (delta > 0) {
+        if (shops.length > 0) {
+          shops.sort((a, b) => (a.pendingOrders ?? 0) - (b.pendingOrders ?? 0));
+          const target = shops[0]!;
+          target.pendingOrders = (target.pendingOrders ?? 0) + delta;
+        } else {
+          sideState.equipmentOrders[cmd.good] = (sideState.equipmentOrders[cmd.good] ?? 0) + delta;
+        }
+        return { ok: true, reason: 'ok' };
+      }
+      // Negative delta: trim queued side orders first, then most-loaded workshops
+      let rem = -delta;
+      const queued = sideState.equipmentOrders[cmd.good] ?? 0;
+      if (queued > 0) {
+        const take = Math.min(queued, rem);
+        sideState.equipmentOrders[cmd.good] = queued - take;
+        rem -= take;
+      }
+      shops.sort((a, b) => (b.pendingOrders ?? 0) - (a.pendingOrders ?? 0));
+      for (const sh of shops) {
+        if (rem <= 0) break;
+        const cur = sh.pendingOrders ?? 0;
+        const take = Math.min(cur, rem);
+        sh.pendingOrders = cur - take;
+        rem -= take;
+      }
+      return { ok: true, reason: 'ok' };
+    }
+
     case 'setBuildingOrder': {
       if (cmd.buildingId === -1) {
         // Clear all equipment orders across all workshops and side queue

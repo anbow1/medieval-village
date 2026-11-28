@@ -556,6 +556,7 @@ export type SimCommand =
   | { readonly type: 'marketTrade'; readonly side: SideId; readonly good: GoodId; readonly action: 'buy' | 'sell' }
   | { readonly type: 'recruit'; readonly side: SideId; readonly unitType: UnitTypeId; readonly buildingId?: number }
   | { readonly type: 'orderUnitEquipment'; readonly side: SideId; readonly unitType: UnitTypeId; readonly count?: number }
+  | { readonly type: 'orderEquipmentGood'; readonly side: SideId; readonly good: GoodId; readonly delta: number }
   | { readonly type: 'setBuildingOrder'; readonly side: SideId; readonly buildingId: number; readonly orders: number }
   | { readonly type: 'refitRegiment'; readonly side: SideId; readonly regimentId: number; readonly targetType: UnitTypeId }
   | { readonly type: 'reinforceRegiment'; readonly side: SideId; readonly regimentId: number }

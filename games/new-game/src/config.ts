@@ -724,6 +724,8 @@ export const EQUIPMENT_WORKSHOP_TYPES: readonly BuildingTypeId[] = [
   'armourer',
   'tannery',
   'stable',
+  'gunsmith',
+  'powderMill',
 ];
 
 export const GOOD_TO_WORKSHOP: Partial<Record<GoodId, BuildingTypeId>> = {
@@ -742,11 +744,13 @@ export function isEquipmentWorkshop(type: BuildingTypeId): boolean {
     type === 'fletcher' ||
     type === 'armourer' ||
     type === 'tannery' ||
-    type === 'stable'
+    type === 'stable' ||
+    type === 'gunsmith' ||
+    type === 'powderMill'
   );
 }
 
-/** Era 2+ blackpowder armament workshops: produce continuously when idle, and surge +25% faster when Barracks orders are queued. */
+/** Era 2+ blackpowder armament workshops (order-regulated subset of equipment workshops). */
 export function isFirearmWorkshop(type: BuildingTypeId): boolean {
   return type === 'gunsmith' || type === 'powderMill';
 }

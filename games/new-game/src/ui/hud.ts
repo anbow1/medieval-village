@@ -869,11 +869,14 @@ export class GameHud {
     wrap.appendChild(title);
 
     const keepLvl = findKeep(state, 0)?.level ?? 1;
+    const hasFirearmShop = state.buildings.some(
+      (x) => x.side === 0 && x.hp > 0 && (x.type === 'gunsmith' || x.type === 'powderMill'),
+    );
     const orderUnits: UnitTypeId[] = [...EQUIP_ORDER_UNITS];
-    if (keepLvl >= 4) orderUnits.push('musketeers', 'cuirassiers', 'dragoons');
+    if (keepLvl >= 4 || hasFirearmShop) orderUnits.push('musketeers', 'cuirassiers', 'dragoons');
     if (keepLvl >= 5) orderUnits.push('lineInfantry', 'riflemen', 'hussars');
     const allOrderGoods: readonly GoodId[] =
-      keepLvl >= 4 ? [...EQUIPMENT_GOODS, 'muskets', 'powder'] : EQUIPMENT_GOODS;
+      keepLvl >= 4 || hasFirearmShop ? [...EQUIPMENT_GOODS, 'muskets', 'powder'] : EQUIPMENT_GOODS;
 
     const grid = document.createElement('div');
     grid.className = 'insp-equip-grid';
@@ -895,7 +898,7 @@ export class GameHud {
       btn.addEventListener('click', () => {
         this.cb.onExecute({ type: 'orderUnitEquipment', side: 0, unitType: uId });
         this.refreshInspector(true);
-        if (this.activeTab === 'recruit') this.rebuildDrawer(true);
+        if (this.activeTab === 'recruit' || this.activeTab === 'production') this.rebuildDrawer(true);
       });
       grid.appendChild(btn);
     }
@@ -934,7 +937,7 @@ export class GameHud {
       clr.addEventListener('click', () => {
         this.cb.onExecute({ type: 'setBuildingOrder', side: 0, buildingId: -1, orders: 0 });
         this.refreshInspector(true);
-        if (this.activeTab === 'recruit') this.rebuildDrawer(true);
+        if (this.activeTab === 'recruit' || this.activeTab === 'production') this.rebuildDrawer(true);
       });
       sumRow.appendChild(clr);
     }
@@ -1270,10 +1273,14 @@ export class GameHud {
         this.drawerBodyEl.appendChild(bnList);
       }
 
+      // Equipment & weapon production orders directly accessible from the Production panel!
+      this.drawerBodyEl.appendChild(this.buildBarracksEquipPanel(this.latestState));
+
       const yardHeader = this.lang === 'pl' ? 'Podw.' : 'Yards';
+      const ordHeader = this.lang === 'pl' ? 'Zam.' : 'Ord.';
       const table = document.createElement('table');
       table.className = 'rts-prod-table';
-      table.innerHTML = `<thead><tr><th>${s.prodHeaderGood}</th><th>${s.prodHeaderStock}</th><th>${yardHeader}</th><th>${s.prodHeaderRate}</th><th>${s.prodHeaderNet}</th><th>${s.priorityHeader}</th></tr></thead>`;
+      table.innerHTML = `<thead><tr><th>${s.prodHeaderGood}</th><th>${s.prodHeaderStock}</th><th>${yardHeader}</th><th>${s.prodHeaderRate}</th><th>${s.prodHeaderNet}</th><th>${ordHeader}</th><th>${s.priorityHeader}</th></tr></thead>`;
       const tb = document.createElement('tbody');
       const prios = this.latestState.sides[0].goodPriorities ?? {};
       for (const r of rates) {
@@ -1287,6 +1294,49 @@ export class GameHud {
           `<td>${yAmt > 0 ? yAmt : '·'}</td>` +
           `<td>+${r.producedPerMin.toFixed(1)}</td>` +
           `<td class="${netCls}">${r.netPerMin >= 0 ? '+' : ''}${r.netPerMin.toFixed(1)}</td>`;
+
+        // Orders cell: direct +12 / clear buttons for all 7 order-regulated armament goods (incl. muskets & powder)
+        const tdOrd = document.createElement('td');
+        const wType = GOOD_TO_WORKSHOP[r.good];
+        if (wType) {
+          const shopOrders = this.latestState.buildings
+            .filter((x) => x.side === 0 && x.hp > 0 && x.type === wType)
+            .reduce((sum, x) => sum + (x.pendingOrders ?? 0), 0);
+          const queued = this.latestState.sides[0].equipmentOrders?.[r.good] ?? 0;
+          const totalOrd = shopOrders + queued;
+          const addBtn = document.createElement('button');
+          addBtn.className = `insp-btn ${totalOrd > 0 ? 'active' : ''}`;
+          addBtn.style.padding = '1px 5px';
+          addBtn.style.fontSize = '10px';
+          addBtn.setAttribute('data-prod-order', r.good);
+          addBtn.textContent = totalOrd > 0 ? `${totalOrd} +12` : '+12';
+          addBtn.title = `${s.ordersLabel}: ${s.goods[r.good]} (+12)`;
+          addBtn.addEventListener('click', () => {
+            this.cb.onExecute({ type: 'orderEquipmentGood', side: 0, good: r.good, delta: 12 });
+            this.refreshInspector(true);
+            this.rebuildDrawer(true);
+          });
+          tdOrd.appendChild(addBtn);
+          if (totalOrd > 0) {
+            const clrBtn = document.createElement('button');
+            clrBtn.className = 'insp-btn danger';
+            clrBtn.style.padding = '1px 4px';
+            clrBtn.style.fontSize = '10px';
+            clrBtn.style.marginLeft = '2px';
+            clrBtn.textContent = '✕';
+            clrBtn.title = `${s.ordersLabel}: 0`;
+            clrBtn.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'orderEquipmentGood', side: 0, good: r.good, delta: 0 });
+              this.refreshInspector(true);
+              this.rebuildDrawer(true);
+            });
+            tdOrd.appendChild(clrBtn);
+          }
+        } else {
+          tdOrd.textContent = '·';
+        }
+        tr.appendChild(tdOrd);
+
         const tdPri = document.createElement('td');
         const priBtn = document.createElement('button');
         priBtn.className = `insp-btn ${curPri > 0 ? 'active' : ''}`;
@@ -1991,6 +2041,146 @@ export class GameHud {
         `<strong>${s.buildings[b.type]} ${s.levelLabel}${b.level}/${def.maxLevel}</strong>` +
         `<span>${s.hpLabel} ${Math.round(b.hp)}/${b.maxHp} · ${s.statusLabels[b.status] ?? b.status}${extra}</span>`;
 
+      const formatIconGoods = (map: ResourceMap): string => {
+        const parts: string[] = [];
+        for (const g of Object.keys(map) as GoodId[]) {
+          const amt = map[g] ?? 0;
+          if (amt <= 0) continue;
+          parts.push(`${amt} ${GOOD_ICONS[g]} ${s.goods[g]}`);
+        }
+        return parts.join(', ');
+      };
+      const isPl = this.lang === 'pl';
+      const lblProd = isPl ? 'Produkcja' : 'Produces';
+      const lblCost = isPl ? 'Koszt' : 'Cost';
+      const lblFree = isPl ? 'bez surowców' : 'no input materials';
+      let prodInfoText = '';
+      if (def.recipe) {
+        const outStr = formatIconGoods(def.recipe.outputs);
+        const inStr = formatIconGoods(def.recipe.inputs);
+        const lvlSpeed = ECONOMY.levelSpeedMul[Math.max(0, Math.min(4, b.level - 1))] ?? 1;
+        const effCycleS = def.recipe.cycleS / lvlSpeed;
+        const cycStr = effCycleS < 10 ? effCycleS.toFixed(1) : Math.round(effCycleS).toString();
+        const orderNote = isEquipShop ? (isPl ? ' · na zamówienie' : ' · on order') : '';
+        prodInfoText = `${lblProd}: ${outStr} · ${lblCost}: ${inStr || lblFree} (${cycStr} s${orderNote})`;
+      } else {
+        switch (b.type) {
+          case 'woodcutter':
+            prodInfoText = isPl
+              ? `${lblProd}: 1 ${GOOD_ICONS.timber} ${s.goods.timber} / drzewo · ${lblCost}: ${lblFree} (las ≤ 26 m)`
+              : `${lblProd}: 1 ${GOOD_ICONS.timber} ${s.goods.timber} / tree · ${lblCost}: ${lblFree} (forest ≤ 26 m)`;
+            break;
+          case 'forester':
+            prodInfoText = isPl
+              ? `${lblProd}: sadzi nowe drzewa (odnawia las) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: plants saplings (regrows forest) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'farm':
+            prodInfoText = isPl
+              ? `${lblProd}: ${ECONOMY.farmGrainPerStrip} ${GOOD_ICONS.grain} ${s.goods.grain} / pas (${b.strips.length}/12) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${ECONOMY.farmGrainPerStrip} ${GOOD_ICONS.grain} ${s.goods.grain} / strip (${b.strips.length}/12) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'vineyard':
+            prodInfoText = isPl
+              ? `${lblProd}: ${ECONOMY.vineyardGrapesPerStrip} ${GOOD_ICONS.grapes} ${s.goods.grapes} / pas (${b.strips.length}/12) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${ECONOMY.vineyardGrapesPerStrip} ${GOOD_ICONS.grapes} ${s.goods.grapes} / strip (${b.strips.length}/12) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'fisher':
+            prodInfoText = isPl
+              ? `${lblProd}: 1 ${GOOD_ICONS.fish} ${s.goods.fish} / połów · ${lblCost}: ${lblFree} (jezioro ≤ 16 m)`
+              : `${lblProd}: 1 ${GOOD_ICONS.fish} ${s.goods.fish} / catch · ${lblCost}: ${lblFree} (lake ≤ 16 m)`;
+            break;
+          case 'house': {
+            const cap = ECONOMY.houseCapacityByLevel[Math.max(0, Math.min(4, b.level - 1))] ?? 4;
+            prodInfoText = isPl
+              ? `${lblProd}: +${cap} osadników i podatki w ${GOOD_ICONS.gold} złocie · ${lblCost}: 1 racja żywności / 60 s (${GOOD_ICONS.wine} Wino: ×1,8 podatku)`
+              : `${lblProd}: +${cap} residents & ${GOOD_ICONS.gold} gold taxes · ${lblCost}: 1 food ration / 60 s (${GOOD_ICONS.wine} Wine: ×1.8 tax)`;
+            break;
+          }
+          case 'keep': {
+            const kl = ECONOMY.keepLevels[Math.max(0, Math.min(4, b.level - 1))]!;
+            prodInfoText = isPl
+              ? `${lblProd}: podatki, Pospolite ruszenie, zasięg budowy ${kl.reachM} m, limit armii · ${lblCost}: brak utrzymania`
+              : `${lblProd}: taxes, Militia levy, ${kl.reachM} m build reach, army cap · ${lblCost}: no upkeep`;
+            break;
+          }
+          case 'storehouse':
+            prodInfoText = isPl
+              ? `${lblProd}: magazyn osady (skraca trasy tragarzy) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: town depot (shortens carrier routes) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'market':
+            prodInfoText = isPl
+              ? `${lblProd}: handel partiami po 10 szt. (sprzedaż 60% / zakup 160%) · ${lblCost}: ${GOOD_ICONS.gold} złoto lub towary`
+              : `${lblProd}: trades 10-unit lots (sell 60% / buy 160%) · ${lblCost}: ${GOOD_ICONS.gold} gold or goods`;
+            break;
+          case 'chapel':
+            prodInfoText = isPl
+              ? `${lblProd}: +6 morale dla całej armii · ${lblCost}: ${lblFree}`
+              : `${lblProd}: +6 morale for all armies · ${lblCost}: ${lblFree}`;
+            break;
+          case 'well':
+            prodInfoText = isPl
+              ? `${lblProd}: +25% tempa pracy warsztatów w promieniu 40 m · ${lblCost}: ${lblFree}`
+              : `${lblProd}: +25% workshop speed within 40 m · ${lblCost}: ${lblFree}`;
+            break;
+          case 'cathedral':
+            prodInfoText = isPl
+              ? `${lblProd}: Wielka Budowla (+8 morale armii, +15% wzrostu osady) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: Great Building (+8 army morale, +15% town growth) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'townHall':
+            prodInfoText = isPl
+              ? `${lblProd}: Wielka Budowla (+25% podatków w ${GOOD_ICONS.gold} złocie) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: Great Building (+25% ${GOOD_ICONS.gold} gold taxes) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'manufactory':
+            prodInfoText = isPl
+              ? `${lblProd}: Wielka Budowla (+20% tempa produkcji wszystkich warsztatów) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: Great Building (+20% production speed for all workshops) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'barracks':
+            prodInfoText = isPl
+              ? `${lblProd}: szkoli oddziały do Poz.${b.level} i zleca uzbrojenie · ${lblCost}: ${GOOD_ICONS.gold} złoto + uzbrojenie oddziału`
+              : `${lblProd}: trains regiments up to L${b.level} & orders gear · ${lblCost}: ${GOOD_ICONS.gold} gold + unit equipment`;
+            break;
+          case 'gunFoundry': {
+            const gunsUnlocked =
+              b.level >= 5
+                ? isPl ? 'Armaty, Moździerze, Falkonety, Kolubryny, Konne i Polowe' : 'Cannons, Mortars, Falconets, Culverins, Horse & Field Guns'
+                : b.level >= 4
+                  ? isPl ? 'Armaty, Moździerze, Falkonety, Kolubryny' : 'Cannons, Mortars, Falconets, Culverins'
+                  : b.level >= 2
+                    ? isPl ? 'Armaty, Moździerze' : 'Cannons, Mortars'
+                    : isPl ? 'Armaty' : 'Cannons';
+            prodInfoText = isPl
+              ? `${lblProd}: odlewa artylerię (${gunsUnlocked}) · ${lblCost}: ${GOOD_ICONS.gold} złoto + ${GOOD_ICONS.iron} żelazo + ${GOOD_ICONS.timber} drewno / ${GOOD_ICONS.powder} proch`
+              : `${lblProd}: casts artillery (${gunsUnlocked}) · ${lblCost}: ${GOOD_ICONS.gold} gold + ${GOOD_ICONS.iron} iron + ${GOOD_ICONS.timber} timber / ${GOOD_ICONS.powder} powder`;
+            break;
+          }
+          case 'watchtower':
+            prodInfoText = isPl
+              ? `${lblProd}: obrona (+25 m zasięgu dla 4 obsadzonych łuczników/kuszników) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: defence (+25 m range for 4 garrisoned archers/crossbows) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'gate':
+            prodInfoText = isPl
+              ? `${lblProd}: brama w murze (przepuszcza swoich, blokuje wroga) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: fortified gate (opens for allies, blocks enemies) · ${lblCost}: ${lblFree}`;
+            break;
+          case 'ruin':
+            prodInfoText = isPl
+              ? `${lblProd}: ruina — po odbudowie działa jak Dom (+4 osadników) · ${lblCost} odbudowy: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`
+              : `${lblProd}: ruin — rebuilds into a House (+4 residents) · Rebuild ${lblCost}: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`;
+            break;
+          default:
+            prodInfoText = isPl
+              ? `${lblProd}: obiekt polowy (nie produkuje towarów) · ${lblCost}: brak`
+              : `${lblProd}: field structure (no goods produced) · ${lblCost}: none`;
+            break;
+        }
+      }
+
       let upgradeNoteText = '';
       let upgradeNoteWarn = false;
       if (b.side === 0 && b.type !== 'ruin' && def.maxLevel > 1) {
@@ -2018,9 +2208,10 @@ export class GameHud {
       const missingSig = Object.keys(uCheck.missing)
         .map((g) => `${g}:${uCheck.missing[g as GoodId]}`)
         .join(',');
+      const allOrderGoodsSig: readonly GoodId[] = [...EQUIPMENT_GOODS, 'muskets', 'powder'];
       const equipSig =
         b.type === 'barracks'
-          ? EQUIPMENT_GOODS.map((g) => {
+          ? allOrderGoodsSig.map((g) => {
               const wt = GOOD_TO_WORKSHOP[g];
               const sh = wt
                 ? state.buildings
@@ -2039,6 +2230,8 @@ export class GameHud {
       if (!force && bldSig === this.lastInspectorSig) {
         const existingHead = this.inspectorEl.querySelector('.insp-head');
         if (existingHead) existingHead.innerHTML = headHtml;
+        const existingProd = this.inspectorEl.querySelector('.insp-prod-info');
+        if (existingProd) existingProd.textContent = prodInfoText;
         const existingNote = this.inspectorEl.querySelector('.insp-upgrade-note');
         if (existingNote && upgradeNoteText) {
           existingNote.textContent = upgradeNoteText;
@@ -2053,6 +2246,11 @@ export class GameHud {
       head.className = 'insp-head';
       head.innerHTML = headHtml;
       this.inspectorEl.appendChild(head);
+
+      const prodInfo = document.createElement('div');
+      prodInfo.className = 'insp-prod-info';
+      prodInfo.textContent = prodInfoText;
+      this.inspectorEl.appendChild(prodInfo);
 
       if (b.side === 0) {
         const actRow = document.createElement('div');

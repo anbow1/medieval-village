@@ -580,6 +580,16 @@ export function stepAiForSide(
       }
     }
   }
+  // Keep AI Powder Mills producing field resupply powder when active firearm regiments need ammo
+  if (keepEra >= 2 && state.regiments.some((r) => r.side === side && UNIT_DEFS[r.unitType].firearm)) {
+    const pMills = sideBuildings.filter((b) => b.type === 'powderMill');
+    if (pMills.length > 0) {
+      const pendingPow = pMills.reduce((s, b) => s + (b.pendingOrders ?? 0), 0);
+      if ((stock.powder ?? 0) + pendingPow < 16) {
+        executeCommand(state, { type: 'orderEquipmentGood', side, good: 'powder', delta: 12 }, terrain, nav, forest, onNavDirty);
+      }
+    }
+  }
 
   // 3. Recruitment & Militia/Cross-Age modernization refitting
   const pop = countPopulation(state, side);

@@ -110,6 +110,7 @@ describe('Stage 6 living town economy & logistics', () => {
   it('starts all weapon/equipment buildings with 0 orders (idle) and regulates production via Barracks orderUnitEquipment', () => {
     const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 64 });
     const keep = sim.state.buildings.find((b) => b.side === 0 && b.type === 'keep')!;
+    keep.level = 4;
     const stock = sim.state.sides[0].stock;
     stock.gold = 3000;
     stock.timber = 400;
@@ -127,6 +128,7 @@ describe('Stage 6 living town economy & logistics', () => {
       b.buildProgress = 1;
       b.inputs.iron = 10;
       b.inputs.timber = 10;
+      b.inputs.stone = 10;
       b.inputs.hides = 10;
       b.inputs.grain = 10;
       expect(b.pendingOrders).toBe(0);

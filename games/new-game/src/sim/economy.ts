@@ -14,7 +14,6 @@ import {
   GOOD_TO_WORKSHOP,
   GREAT,
   isEquipmentWorkshop,
-  isFirearmWorkshop,
   KEEP_BAYS,
   MEDIEVAL_MAX_LEVEL,
   TRANSPORT_LEVELS,
@@ -1528,12 +1527,10 @@ export function stepEconomy(
       }
 
       const home = buildingById.get(worker.homeBuildingId);
-      const firearmSurgeMul = isFirearmWorkshop(b.type) && (b.pendingOrders ?? 0) > 0 ? 1.25 : 1.0;
       const speedMul =
         ECONOMY.levelSpeedMul[b.level - 1]! *
         (home?.hungry ? ECONOMY.hungryWorkSpeedMul : 1.0) *
         greatWorkSpeedFactor(state, b.side) *
-        firearmSurgeMul *
         (b.side !== 0 ? aiProdMul : 1.0);
 
       b.status = 'working';
@@ -1562,8 +1559,6 @@ export function stepEconomy(
             b.cycleTimerS = 0;
             b.status = 'idle';
           }
-        } else if (isFirearmWorkshop(b.type) && (b.pendingOrders ?? 0) > 0) {
-          b.pendingOrders = Math.max(0, (b.pendingOrders ?? 0) - Math.max(1, totalOut));
         }
       }
     } else if (def.workers > 0) {

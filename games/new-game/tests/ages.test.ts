@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { BUILDING_DEFS, ECONOMY, GREAT, START_AGE, UNIT_DEFS } from '../src/config.ts';
 import { countAliveSoldiers, spawnRegiment } from '../src/sim/combat.ts';
 import { inspectBuildingUpgrade } from '../src/sim/commands.ts';
-import { eraOfKeepLevel, eraOfSide, findKeep, greatTaxFactor, greatWorkSpeedFactor } from '../src/sim/economy.ts';
+import { eraOfKeepLevel, eraOfSide, findKeep, greatTaxFactor, greatWorkSpeedFactor, spawnCitizen } from '../src/sim/economy.ts';
 import { SimEngine } from '../src/sim/engine.ts';
 import { buildKeepLevelGeometry, KEEP_LEVEL_METRICS } from '../src/render/marchlandBuildings.ts';
 
@@ -486,5 +486,61 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     expect(dims[0]!.height).toBeGreaterThanOrEqual(9.5);
     expect(dims[4]!.height).toBeGreaterThanOrEqual(19.5);
     expect(dims[4]!.width).toBeLessThanOrEqual(18.0);
+  });
+
+  it('starts gunsmith and powderMill at 0 orders (idle) and produces only after orders from Production/Recruit/Barracks', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, disableAi: true, startAge: 2 });
+    const k0 = findKeep(sim.state, 0)!;
+    const stock = sim.state.sides[0].stock;
+    stock.gold = 2000;
+    stock.timber = 200;
+    stock.planks = 200;
+    stock.stone = 200;
+    stock.iron = 100;
+    stock.muskets = 0;
+    stock.powder = 0;
+
+    // Place & immediately complete a Gunsmith and a Powder Mill with stocked inputs
+    const gRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'gunsmith', x: k0.x + 22, z: k0.z - 16, yawRad: 0 });
+    const pRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'powderMill', x: k0.x + 22, z: k0.z + 16, yawRad: 0 });
+    expect(gRes.ok).toBe(true);
+    expect(pRes.ok).toBe(true);
+    const gunsmith = sim.state.buildings.find((b) => b.id === gRes.createdId)!;
+    const powderMill = sim.state.buildings.find((b) => b.id === pRes.createdId)!;
+    gunsmith.buildProgress = 1;
+    powderMill.buildProgress = 1;
+    gunsmith.inputs = { iron: 10, timber: 10 };
+    powderMill.inputs = { timber: 10, stone: 10 };
+    for (let i = 0; i < 6; i++) spawnCitizen(sim.state, 0, k0);
+
+    // Must start at 0 orders and produce NOTHING while pendingOrders === 0
+    expect(gunsmith.pendingOrders).toBe(0);
+    expect(powderMill.pendingOrders).toBe(0);
+    stepSeconds(sim, 25);
+    expect(gunsmith.status).toBe('idle');
+    expect(powderMill.status).toBe('idle');
+    expect(gunsmith.yard.muskets ?? 0).toBe(0);
+    expect(powderMill.yard.powder ?? 0).toBe(0);
+    expect(stock.muskets).toBe(0);
+    expect(stock.powder).toBe(0);
+
+    // Order via Production panel (`orderEquipmentGood` for powder) and Recruit/Barracks (`orderUnitEquipment` for musketeers)
+    expect(sim.execute({ type: 'orderEquipmentGood', side: 0, good: 'powder', delta: 4 }).ok).toBe(true);
+    expect(sim.execute({ type: 'orderUnitEquipment', side: 0, unitType: 'musketeers' }).ok).toBe(true);
+    expect(powderMill.pendingOrders).toBeGreaterThanOrEqual(4);
+    expect(gunsmith.pendingOrders).toBeGreaterThanOrEqual(12);
+
+    // Step simulation -> both workshops now receive workers, produce muskets & powder, and carriers haul them to Keep!
+    stepSeconds(sim, 55);
+    const totalMuskets = stock.muskets + (gunsmith.yard.muskets ?? 0);
+    const totalPowder = stock.powder + (powderMill.yard.powder ?? 0);
+    expect(totalMuskets).toBeGreaterThanOrEqual(1);
+    expect(totalPowder).toBeGreaterThanOrEqual(2);
+
+    // Clearing orders via orderEquipmentGood(delta: 0) halts workshop cleanly back to idle
+    expect(sim.execute({ type: 'orderEquipmentGood', side: 0, good: 'muskets', delta: 0 }).ok).toBe(true);
+    expect(gunsmith.pendingOrders).toBe(0);
+    stepSeconds(sim, 2);
+    expect(gunsmith.status).toBe('idle');
   });
 });
