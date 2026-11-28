@@ -1400,10 +1400,9 @@ export async function buildStage5World(
     if (m) o.material = upgradeFoliageTranslucency(m, skyUniforms, disposableMats, 0.32);
   });
 
-  // 3. Place Buildings: all non-animated buildings and wall segments are rendered dynamically by `simRenderer`
-  // (`DynBld_*` and `DynWalls`) from `state.buildings` & `state.walls` so there are zero duplicate GPU pipelines
-  // and zero ghost walls/buildings in Tutorial or Skirmish mode! Only buildings with articulated child sub-nodes
-  // (`windmill_l1` rotating sails and `gate_l1` opening oak gate leaves) use static LOD actors hooked to `staticBuildings`.
+  // 3. Place Buildings: all buildings (including spinning windmills) and wall segments are rendered dynamically by `simRenderer`
+  // (`MarchlandBld_*`, `DynBld_*`, and `DynWalls`) from `state.buildings` & `state.walls` so there are zero duplicate GPU pipelines
+  // and zero ghost walls/buildings in Tutorial or Skirmish mode! Only `gate_l1` (opening oak gate leaves) uses static LOD actors.
   const lodActors: LodActor[] = [];
   const multiLodBatches: MultiLodInstancedBatch[] = [];
   const windmillSails: Object3D[] = [];
@@ -1411,7 +1410,7 @@ export async function buildStage5World(
   const staticBuildings: StaticBuildingHook[] = [];
   const staticGates: GateLeafHook[] = [];
   const treeHooks: TreeBatchHook[] = [];
-  const animatedBuildingKinds = new Set<BuildingKind>(['windmill_l1', 'gate_l1']);
+  const animatedBuildingKinds = new Set<BuildingKind>(['gate_l1']);
 
   // Keep architectural timber framing, chapel belfries & watchtower galleries sharp across full RTS views
   const stage5BuildingLod: LodThresholds = { lod1M: 75, lod2M: 155, hysteresisM: 4.0 };

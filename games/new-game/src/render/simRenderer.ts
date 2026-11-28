@@ -13,6 +13,7 @@ import {
   Color,
   DoubleSide,
   DynamicDrawUsage,
+  Euler,
   Float32BufferAttribute,
   IcosahedronGeometry,
   InstancedBufferAttribute,
@@ -38,7 +39,12 @@ import type { BuildingKind } from '../sim/maps.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import type { PlacementGhostPreview } from './combatFx.ts';
-import { KEEP_LEVEL_METRICS, type MarchlandBuildingLevelKey } from './marchlandBuildings.ts';
+import {
+  KEEP_LEVEL_METRICS,
+  WINDMILL_SAILS_KEY,
+  WINDMILL_SAIL_PIVOT,
+  type MarchlandBuildingLevelKey,
+} from './marchlandBuildings.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
@@ -75,12 +81,22 @@ const ZERO_MAT = new Matrix4().makeScale(0, 0, 0);
 const TEMP_MAT = new Matrix4();
 const TEMP_POS = new Vector3();
 const TEMP_QUAT = new Quaternion();
+const TEMP_EULER = new Euler();
 const TEMP_SCALE = new Vector3();
 const UP = new Vector3(0, 1, 0);
 
 interface ExtractedPart {
   readonly geometry: BufferGeometry;
   readonly material: Material;
+}
+
+function isSailObj(o: Object3D): boolean {
+  let cur: Object3D | null = o;
+  while (cur) {
+    if (cur.name.toLowerCase().includes('sails')) return true;
+    cur = cur.parent;
+  }
+  return false;
 }
 
 /** Unpacks quantized Meshopt integer attributes cleanly to Float32 so applyMatrix4 never overflows Int16 and vertex layouts match BldBatch_*. */
@@ -105,11 +121,17 @@ function dequantizeGeometry(src: BufferGeometry): BufferGeometry {
   return geo;
 }
 
-function extractPartsFromRoot(root: Object3D, overrideMat?: Material): ExtractedPart[] {
+function extractPartsFromRoot(
+  root: Object3D,
+  overrideMat?: Material,
+  filter?: (o: Object3D) => boolean,
+  subtractPivot?: Vector3,
+): ExtractedPart[] {
   root.updateMatrixWorld(true);
   const parts: ExtractedPart[] = [];
   root.traverse((o) => {
     if (!(o instanceof Mesh)) return;
+    if (filter && !filter(o)) return;
     const rawMat = Array.isArray(o.material) ? o.material[0] : o.material;
     const mat = overrideMat ?? rawMat;
     if (!mat) return;
@@ -118,6 +140,9 @@ function extractPartsFromRoot(root: Object3D, overrideMat?: Material): Extracted
     if (overrideMat && !srcGeo.getAttribute('uv')) return;
     const g = dequantizeGeometry(srcGeo);
     g.applyMatrix4(o.matrixWorld);
+    if (subtractPivot) {
+      g.translate(-subtractPivot.x, -subtractPivot.y, -subtractPivot.z);
+    }
     parts.push({ geometry: g, material: mat });
   });
   return parts;
@@ -445,8 +470,15 @@ export function buildSimWorldRenderer(opts: {
     BuildingKind,
     { meshes: InstancedMesh[]; eraAttrs: InstancedBufferAttribute[]; cap: number }
   >();
+  let nativeSailPool: {
+    meshes: InstancedMesh[];
+    eraAttrs: InstancedBufferAttribute[];
+    cap: number;
+    pivot: readonly [number, number, number];
+  } | null = null;
   for (const [kind, tpl] of buildingTemplates) {
-    const parts = extractPartsFromRoot(tpl.lod0, dynBuildingMat);
+    const bodyFilter = kind === 'windmill_l1' ? (o: Object3D) => !isSailObj(o) : undefined;
+    const parts = extractPartsFromRoot(tpl.lod0, dynBuildingMat, bodyFilter);
     const cap =
       kind === 'house_l1' || kind === 'farm_l1' || kind === 'watchtower_l1' || kind === 'camp_tent_l1' || kind === 'ruin_house'
         ? 48
@@ -460,6 +492,37 @@ export function buildSimWorldRenderer(opts: {
     const meshes = createPreWarmedPool(scene, `DynBld_${kind}`, parts, cap, true);
     allMeshes.push(...meshes);
     dynamicBuildingPools.set(kind, { meshes, eraAttrs, cap });
+
+    // Extract articulated spinning sails for native windmill_l1 fallback (minimal preset)
+    if (kind === 'windmill_l1') {
+      tpl.lod0.updateMatrixWorld(true);
+      const measuredPivot = new Vector3(0, 6.95, 2.52);
+      let foundPivot = false;
+      tpl.lod0.traverse((o) => {
+        if (!foundPivot && o.name.toLowerCase().includes('sails')) {
+          o.getWorldPosition(measuredPivot);
+          foundPivot = true;
+        }
+      });
+      const sailParts = extractPartsFromRoot(tpl.lod0, dynBuildingMat, isSailObj, measuredPivot);
+      if (sailParts.length > 0) {
+        const sailCap = 24;
+        const sailEraAttrs: InstancedBufferAttribute[] = [];
+        for (const p of sailParts) {
+          p.geometry.computeBoundingBox();
+          sailEraAttrs.push(attachEraAttr(p.geometry, sailCap));
+          disposableGeos.push(p.geometry);
+        }
+        const sailMeshes = createPreWarmedPool(scene, 'DynWindmillSails', sailParts, sailCap, true);
+        allMeshes.push(...sailMeshes);
+        nativeSailPool = {
+          meshes: sailMeshes,
+          eraAttrs: sailEraAttrs,
+          cap: sailCap,
+          pivot: [measuredPivot.x, measuredPivot.y, measuredPivot.z],
+        };
+      }
+    }
   }
 
   // 1b. Pre-warmed high-detail L1/L2/L3 architectural pools from FPS/marchland with per-instance ERA_LOOK!
@@ -467,10 +530,39 @@ export function buildSimWorldRenderer(opts: {
     MarchlandBuildingLevelKey,
     { mesh: InstancedMesh; eraAttr: InstancedBufferAttribute; cap: number }
   >();
+  let marchlandSailPool: {
+    mesh: InstancedMesh;
+    eraAttr: InstancedBufferAttribute;
+    cap: number;
+    pivot: readonly [number, number, number];
+  } | null = null;
   if (marchlandBuildingLevels) {
     for (const [key, geo] of marchlandBuildingLevels) {
       geo.computeBoundingBox();
       disposableGeos.push(geo);
+      if (key === WINDMILL_SAILS_KEY) {
+        const cap = 24;
+        const eraAttr = attachEraAttr(geo, cap);
+        const im = new InstancedMesh(geo, dynBuildingMat, cap);
+        im.name = 'MarchlandBld_windmill_sails';
+        im.castShadow = true;
+        im.receiveShadow = true;
+        im.frustumCulled = false;
+        markStaticInstances(im);
+        im.setMatrixAt(0, ZERO_MAT);
+        im.count = 1;
+        im.instanceMatrix.needsUpdate = true;
+        scene.add(im);
+        allMeshes.push(im);
+        const rawPivot = geo.userData['pivot'] as readonly [number, number, number] | undefined;
+        marchlandSailPool = {
+          mesh: im,
+          eraAttr,
+          cap,
+          pivot: rawPivot ?? WINDMILL_SAIL_PIVOT,
+        };
+        continue;
+      }
       const cap = key.startsWith('house_') || key.startsWith('farm_') || key.startsWith('watchtower_') ? 48 : 20;
       const eraAttr = attachEraAttr(geo, cap);
       const im = new InstancedMesh(geo, dynBuildingMat, cap);
@@ -734,6 +826,8 @@ export function buildSimWorldRenderer(opts: {
   const stampedStripCounts = new Map<number, number>();
   const hiddenTreeIds = new Set<number>();
   const stampedRoadIndices = new Set<number>();
+  const windmillAngles = new Map<number, number>();
+  let lastWindmillSimTimeS = -1;
   let lastRevision = -1;
   let lastConstructingHash = -1;
   let lastGhostHash = -1;
@@ -747,6 +841,119 @@ export function buildSimWorldRenderer(opts: {
           if (sg.leafL) sg.leafL.rotation.y = -swing;
           if (sg.leafR) sg.leafR.rotation.y = swing;
         }
+      }
+    }
+
+    // Spin articulated windmill sails every frame (all tiers L1-L5, player & AI, high/low/minimal presets)
+    if (marchlandSailPool || nativeSailPool) {
+      if (lastWindmillSimTimeS >= 0 && state.timeS < lastWindmillSimTimeS) {
+        windmillAngles.clear();
+      }
+      const dtSim =
+        lastWindmillSimTimeS >= 0 && state.timeS >= lastWindmillSimTimeS
+          ? Math.min(0.25, state.timeS - lastWindmillSimTimeS)
+          : 0;
+      lastWindmillSimTimeS = state.timeS;
+
+      let mSailCount = 0;
+      let nSailCount = 0;
+
+      const pushSail = (
+        useMarchland: boolean,
+        bx: number,
+        by: number,
+        bz: number,
+        yawRad: number,
+        sc: number,
+        angle: number,
+        era: number,
+      ): void => {
+        if (useMarchland && marchlandSailPool) {
+          if (mSailCount >= marchlandSailPool.cap) return;
+          const [px, py, pz] = marchlandSailPool.pivot;
+          const cosY = Math.cos(yawRad);
+          const sinY = Math.sin(yawRad);
+          TEMP_POS.set(bx + (px * cosY + pz * sinY) * sc, by + py * sc, bz + (-px * sinY + pz * cosY) * sc);
+          TEMP_EULER.set(0, yawRad, angle, 'YXZ');
+          TEMP_QUAT.setFromEuler(TEMP_EULER);
+          TEMP_SCALE.set(sc, sc, sc);
+          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+          marchlandSailPool.mesh.setMatrixAt(mSailCount, TEMP_MAT);
+          marchlandSailPool.eraAttr.setX(mSailCount, era);
+          mSailCount++;
+        } else if (nativeSailPool) {
+          if (nSailCount >= nativeSailPool.cap) return;
+          const [px, py, pz] = nativeSailPool.pivot;
+          const cosY = Math.cos(yawRad);
+          const sinY = Math.sin(yawRad);
+          TEMP_POS.set(bx + (px * cosY + pz * sinY) * sc, by + py * sc, bz + (-px * sinY + pz * cosY) * sc);
+          TEMP_EULER.set(0, yawRad, angle, 'YXZ');
+          TEMP_QUAT.setFromEuler(TEMP_EULER);
+          TEMP_SCALE.set(sc, sc, sc);
+          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+          for (let pi = 0; pi < nativeSailPool.meshes.length; pi++) {
+            nativeSailPool.meshes[pi]!.setMatrixAt(nSailCount, TEMP_MAT);
+            nativeSailPool.eraAttrs[pi]?.setX(nSailCount, era);
+          }
+          nSailCount++;
+        }
+      };
+
+      for (const b of state.buildings) {
+        if (b.hp <= 0 || b.buildProgress < 1) continue;
+        if (b.type !== 'windmill' && b.type !== 'powderMill') continue;
+        // Skip only if handled by a visible un-upgraded static Stage 5 windmill actor
+        if (matchStaticBuilding(b.x, b.z) && b.upgradingToLevel === null && b.level === 1) continue;
+
+        const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+        const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
+        const hasMarchlandBody =
+          !b.isFortressDonzon &&
+          (marchlandLevelPools.has(`${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey) ||
+            marchlandLevelPools.has(`${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey));
+        // Dedicated Era 2-3 procedural powderMill mesh has its own architecture (no windmill sails);
+        // only attach native windmill sails when falling back to `windmill_l1` on minimal preset.
+        if (b.type === 'powderMill' && hasMarchlandBody) continue;
+
+        const speed = b.paused ? 0 : b.status === 'working' ? 1.25 : 0.42;
+        const prevAngle = windmillAngles.get(b.id) ?? ((b.id * 1.13) % (Math.PI * 2));
+        const angle = prevAngle - dtSim * speed;
+        windmillAngles.set(b.id, angle);
+
+        const y = terrain.heightAt(b.x, b.z);
+        const era = buildingVisualEra(b);
+        if (b.type === 'windmill' && hasMarchlandBody && marchlandSailPool) {
+          const sc = b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
+          pushSail(true, b.x, y, b.z, b.yawRad, sc, angle, era);
+        } else if (nativeSailPool) {
+          const sc = b.level >= 5 ? 1.32 : b.level === 4 ? 1.25 : b.level === 3 ? 1.18 : b.level === 2 ? 1.09 : 1.0;
+          pushSail(false, b.x, y, b.z, b.yawRad, sc, angle, era);
+        }
+      }
+
+      // Attach gently turning sails to live Windmill placement ghost preview too
+      if (
+        placementGhost &&
+        placementGhost.active &&
+        placementGhost.mode === 'building' &&
+        (placementGhost.buildingType === 'windmill' ||
+          (placementGhost.buildingType === 'powderMill' && !marchlandLevelPools.has('powderMill_1')))
+      ) {
+        const useMarchlandGhost =
+          placementGhost.buildingType === 'windmill' && marchlandLevelPools.has('windmill_1') && marchlandSailPool !== null;
+        const gy = terrain.heightAt(placementGhost.x, placementGhost.z) + 0.04;
+        const ghostAngle = -(state.timeS * 0.42 + 0.35);
+        const ghostEra = placementGhost.buildingType === 'powderMill' ? 2 : 1;
+        pushSail(useMarchlandGhost, placementGhost.x, gy, placementGhost.z, placementGhost.yawRad, 1.0, ghostAngle, ghostEra);
+      }
+
+      if (marchlandSailPool) {
+        commitPool([marchlandSailPool.mesh], mSailCount);
+        marchlandSailPool.eraAttr.needsUpdate = true;
+      }
+      if (nativeSailPool) {
+        commitPool(nativeSailPool.meshes, nSailCount);
+        for (const ea of nativeSailPool.eraAttrs) ea.needsUpdate = true;
       }
     }
 

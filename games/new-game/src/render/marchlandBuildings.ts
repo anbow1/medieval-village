@@ -15,6 +15,7 @@ import {
   Float32BufferAttribute,
   Mesh,
   SphereGeometry,
+  Vector3,
   type Material,
   type Object3D,
 } from 'three/webgpu';
@@ -134,13 +135,41 @@ function resolveSurfaceTag(matName: string): {
   };
 }
 
+export const WINDMILL_SAILS_KEY = 'windmill_sails' as const;
+export const WINDMILL_SAIL_PIVOT: readonly [number, number, number] = [0, 6.9, 2.0];
+
+function isUnderSailsNode(obj: Object3D): boolean {
+  let cur: Object3D | null = obj;
+  while (cur) {
+    if (cur.name.toLowerCase().includes('sails')) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /** Converts a loaded marchland building GLB scene into a single merged BufferGeometry for `surfaces.buildingMaterial`. */
-function convertMarchlandGlbToBuildingGeometry(root: Object3D): BufferGeometry | null {
+function convertMarchlandGlbToBuildingGeometry(
+  root: Object3D,
+  sailMode: 'all' | 'skipSails' | 'onlySails' = 'all',
+): BufferGeometry | null {
   root.updateMatrixWorld(true);
+  let sailPivot: Vector3 | null = null;
+  if (sailMode === 'onlySails') {
+    root.traverse((o) => {
+      if (!sailPivot && o.name.toLowerCase().includes('sails')) {
+        sailPivot = new Vector3();
+        o.getWorldPosition(sailPivot);
+      }
+    });
+  }
+
   const parts: BufferGeometry[] = [];
 
   root.traverse((obj) => {
     if (!(obj instanceof Mesh)) return;
+    const isSail = isUnderSailsNode(obj);
+    if (sailMode === 'skipSails' && isSail) return;
+    if (sailMode === 'onlySails' && !isSail) return;
     const srcGeo = obj.geometry as BufferGeometry;
     const posAttr = srcGeo.getAttribute('position');
     if (!posAttr || posAttr.count === 0) return;
@@ -157,6 +186,9 @@ function convertMarchlandGlbToBuildingGeometry(root: Object3D): BufferGeometry |
       }
     }
     g.applyMatrix4(obj.matrixWorld);
+    if (sailMode === 'onlySails' && sailPivot) {
+      g.translate(-sailPivot.x, -sailPivot.y, -sailPivot.z);
+    }
     if (!g.getAttribute('normal')) {
       g.computeVertexNormals();
     }
@@ -196,7 +228,7 @@ function convertMarchlandGlbToBuildingGeometry(root: Object3D): BufferGeometry |
       uv1[i * 2 + 1] = ironEnc;
 
       // Subtle architectural vertical AO so foundations & eaves read with crisp depth
-      const h01 = Math.max(0, Math.min(1, (y + 0.25) / 3.8));
+      const h01 = sailMode === 'onlySails' ? 0.85 : Math.max(0, Math.min(1, (y + 0.25) / 3.8));
       const ao = 0.80 + 0.20 * h01;
       col[i * 3] = tag.r * ao;
       col[i * 3 + 1] = tag.g * ao;
@@ -213,11 +245,15 @@ function convertMarchlandGlbToBuildingGeometry(root: Object3D): BufferGeometry |
   const merged = mergeGeometries(parts, false);
   for (const p of parts) p.dispose();
   if (!merged) return null;
+  if (sailMode === 'onlySails' && sailPivot) {
+    const pv = sailPivot as Vector3;
+    merged.userData['pivot'] = [pv.x, pv.y, pv.z];
+  }
   merged.computeBoundingSphere();
   return merged;
 }
 
-export type MarchlandBuildingLevelKey = `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}`;
+export type MarchlandBuildingLevelKey = `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}` | typeof WINDMILL_SAILS_KEY;
 
 /** Exact local-space chimney & flagpole coordinates for each Keep tier (L1..L5) so smoke & faction banners sit flush! */
 export interface KeepLevelMetric {
@@ -845,8 +881,13 @@ export async function loadMarchlandBuildingLevels(
       const job = jobs[cursor++]!;
       try {
         const gltf = await withTimeout(loader.loadGlb(job.url), 15000);
-        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene);
+        const isWindmill = job.key.startsWith('windmill_');
+        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, isWindmill ? 'skipSails' : 'all');
         if (geo) result.set(job.key, geo);
+        if (isWindmill && !result.has(WINDMILL_SAILS_KEY)) {
+          const sailGeo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'onlySails');
+          if (sailGeo) result.set(WINDMILL_SAILS_KEY, sailGeo);
+        }
         // Free raw GLB geometries immediately so peak memory stays low on 3 GB tablets
         gltf.scene.traverse((o) => {
           if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
