@@ -14,6 +14,7 @@ import {
   DataTexture,
   DoubleSide,
   DynamicDrawUsage,
+  Euler,
   Float32BufferAttribute,
   FloatType,
   InstancedBufferAttribute,
@@ -167,6 +168,7 @@ const ZERO_MAT = new Matrix4().makeScale(0, 0, 0);
 const TEMP_MAT = new Matrix4();
 const TEMP_POS = new Vector3();
 const TEMP_QUAT = new Quaternion();
+const TEMP_EULER = new Euler();
 const TEMP_SCALE = new Vector3(1, 1, 1);
 const UP = new Vector3(0, 1, 0);
 
@@ -760,6 +762,80 @@ function pushArmingSword(
   pushBox(buf, x, y + 0.53, z + 0.08, 0.048, 0.048, 0.030, 0xcba648, 0.82, 0.32, 0.0, partVec);
 }
 
+/**
+ * Sculpted Era 2 Cuirassier kit mounted on the watertight seated `rider.json` body:
+ *   - Brass-crested cuirassier helmet comb + front brow plate + sweeping horsehair plume
+ *   - Brass shoulder scale straps over the polished steel cuirass
+ *   - Drawn heavy cavalry broadsword (palasz) held forward in the right hand
+ */
+function pushCuirassierKit(
+  buf: RawVertBuf,
+  dy: number,
+  dz: number,
+  weaponPart: readonly [number, number, number, number],
+): void {
+  const staticPart: readonly [number, number, number, number] = [0, 0, 0, 0];
+  const colBrass = new Color(0xd8b044);
+  const colHair = new Color(0x1b191e);
+  const colTuft = new Color(0xb82428);
+  const colSteel = new Color(0xd2d7de);
+
+  // 1. Brass helmet comb crest arching front-to-back over crown (rider head top Y=1.80, center Z=-0.095)
+  const hx = 0;
+  const hy = 1.78 + dy;
+  const hz = -0.095 + dz;
+  pushBox(buf, hx, hy + 0.06, hz, 0.052, 0.11, 0.24, 0xd8b044, 0.90, 0.25, 0.0, staticPart);
+  pushBox(buf, hx, hy + 0.12, hz - 0.04, 0.036, 0.07, 0.16, 0xe2be56, 0.92, 0.24, 0.0, staticPart);
+  // Front brass brow peak / brim visor & crimson front rosette tuft
+  pushBox(buf, hx, hy - 0.10, hz - 0.12, 0.22, 0.028, 0.09, 0x22242a, 0.65, 0.38, 0.0, staticPart);
+  pushBox(buf, hx, hy - 0.08, hz - 0.11, 0.21, 0.022, 0.04, 0xd8b044, 0.90, 0.26, 0.0, staticPart);
+  pushBox(buf, hx, hy + 0.15, hz - 0.10, 0.048, 0.10, 0.048, colTuft.getHex(), 0.0, 0.85, 0.0, staticPart);
+
+  // 2. Sweeping black horsehair mane/plume cascading behind the helmet comb (+Z is rear)
+  const plumeSegs: readonly (readonly [number, number, number, number, number])[] = [
+    [hy + 0.11, hz + 0.12, 0.058, 0.075, 0.12],
+    [hy + 0.03, hz + 0.20, 0.066, 0.11, 0.10],
+    [hy - 0.08, hz + 0.24, 0.062, 0.13, 0.08],
+    [hy - 0.19, hz + 0.25, 0.048, 0.11, 0.06],
+  ];
+  for (const [py, pz, pw, ph, pd] of plumeSegs) {
+    pushBox(buf, hx, py, pz, pw, ph, pd, colHair.getHex(), 0.04, 0.84, 0.0, staticPart);
+  }
+
+  // 3. Brass cuirass shoulder scale straps (epaulettes)
+  pushBox(buf, -0.17, 1.50 + dy, -0.07 + dz, 0.11, 0.036, 0.16, colBrass.getHex(), 0.88, 0.28, 0.0, staticPart);
+  pushBox(buf, 0.17, 1.50 + dy, -0.07 + dz, 0.11, 0.036, 0.16, colBrass.getHex(), 0.88, 0.28, 0.0, staticPart);
+
+  // 4. Drawn heavy cavalry broadsword (palasz) held forward-upward in right hand (rider right hand ≈ [0.32, 1.03, -0.43])
+  const gx = 0.32;
+  const gy = 1.04 + dy;
+  const gz = -0.42 + dz;
+  // Brass basket hilt & leather grip
+  pushBox(buf, gx, gy, gz, 0.034, 0.13, 0.034, 0x2b1d14, 0.0, 0.86, 0.0, weaponPart);
+  pushBox(buf, gx, gy + 0.07, gz - 0.02, 0.11, 0.065, 0.11, colBrass.getHex(), 0.90, 0.26, 0.0, weaponPart);
+  // Gleaming straight steel palasz blade angled forward (-Z) and upward (+Y)
+  const bladeTilt = 0.68; // ~39 deg forward from vertical
+  const ct = Math.cos(bladeTilt);
+  const st = Math.sin(bladeTilt);
+  const bPt = (lx: number, s: number, lz: number): [number, number, number] => [
+    gx + lx,
+    gy + 0.09 + s * ct + lz * st,
+    gz - 0.02 - s * st + lz * ct,
+  ];
+  const bLen = 0.94;
+  const hw0 = 0.022;
+  const hw1 = 0.011;
+  const ht = 0.006;
+  // Front & back faces of steel blade + tapered diamond tip
+  pushQuad(buf, bPt(-hw0, 0, ht), bPt(hw0, 0, ht), bPt(hw1, bLen - 0.12, ht), bPt(-hw1, bLen - 0.12, ht), colSteel, 0.95, 0.22, 0.0, weaponPart);
+  pushQuad(buf, bPt(hw0, 0, -ht), bPt(-hw0, 0, -ht), bPt(-hw1, bLen - 0.12, -ht), bPt(hw1, bLen - 0.12, -ht), colSteel, 0.95, 0.22, 0.0, weaponPart);
+  pushQuad(buf, bPt(hw0, 0, -ht), bPt(hw0, 0, ht), bPt(hw1, bLen - 0.12, ht), bPt(hw1, bLen - 0.12, -ht), colSteel, 0.95, 0.22, 0.0, weaponPart);
+  pushQuad(buf, bPt(-hw0, 0, ht), bPt(-hw0, 0, -ht), bPt(-hw1, bLen - 0.12, -ht), bPt(-hw1, bLen - 0.12, ht), colSteel, 0.95, 0.22, 0.0, weaponPart);
+  const tip = bPt(0, bLen, 0);
+  pushTri(buf, bPt(-hw1, bLen - 0.12, ht), bPt(hw1, bLen - 0.12, ht), tip, colSteel, 0.96, 0.20, 0.0, weaponPart);
+  pushTri(buf, bPt(hw1, bLen - 0.12, -ht), bPt(-hw1, bLen - 0.12, -ht), tip, colSteel, 0.96, 0.20, 0.0, weaponPart);
+}
+
 /** Cuts a saddle blanket (lightCav) or full caparison with gilt hem (heavyCav) from the warhorse's own skinned mesh. */
 function buildCaparison(horse: RiggedModel, heavy: boolean) {
   const sy = horse.saddle?.y ?? 1.4;
@@ -885,6 +961,7 @@ function buildMountedPool(
   horse: RiggedModel,
   rider: BodyModel,
   modern = false,
+  cuirassierKit = false,
 ): SkinnedUnitPool | null {
   const named = (nm: string): Clip | null => horse.clips.find((c) => c.name === nm) ?? null;
   const idle = named('idle');
@@ -920,6 +997,8 @@ function buildMountedPool(
     // Primary polearm: Heavy Knight = 3.35 m sculpted war lance with steel vamplate & swallowtail pennon; Light Cav = 2.55 m spear
     const poleLen = heavy ? 3.35 : 2.55;
     pushWarLance(extras, 0.33, shY - 0.42, sz - 0.14, poleLen, heavy, weaponPart);
+  } else if (cuirassierKit) {
+    pushCuirassierKit(extras, dy, dz, weaponPart);
   }
 
   // Side arming sword / saber in leather scabbard at left hip
@@ -989,13 +1068,85 @@ function buildMountedPool(
   let cursor = nh + nc;
   for (let k = 0; k < nr; k++) {
     const v = rider.triangles[k]!;
+    const ryRaw = rider.positions[v * 3 + 1]!;
+    const rzRaw = rider.positions[v * 3 + 2]!;
+    const limb = rider.limbs[v] ?? 0;
     pos[cursor * 3] = rider.positions[v * 3]!;
-    pos[cursor * 3 + 1] = rider.positions[v * 3 + 1]! + dy;
-    pos[cursor * 3 + 2] = rider.positions[v * 3 + 2]! + dz;
+    pos[cursor * 3 + 1] = ryRaw + dy;
+    pos[cursor * 3 + 2] = rzRaw + dz;
     nor[cursor * 3] = rider.normals[v * 3]!;
     nor[cursor * 3 + 1] = rider.normals[v * 3 + 1]!;
     nor[cursor * 3 + 2] = rider.normals[v * 3 + 2]!;
-    if (modern) {
+    if (cuirassierKit) {
+      if (limb === 3 || limb === 4) {
+        // Era 2 uniform coat sleeves in faction colour + dark leather gauntlets near hands
+        if (ryRaw < 1.14) {
+          col[cursor * 3] = 0.24;
+          col[cursor * 3 + 1] = 0.21;
+          col[cursor * 3 + 2] = 0.19;
+          surf[cursor * 3] = 0.08;
+          surf[cursor * 3 + 1] = 0.68;
+          surf[cursor * 3 + 2] = 0;
+        } else {
+          col[cursor * 3] = 0.86;
+          col[cursor * 3 + 1] = 0.86;
+          col[cursor * 3 + 2] = 0.88;
+          surf[cursor * 3] = 0.04;
+          surf[cursor * 3 + 1] = 0.78;
+          surf[cursor * 3 + 2] = 0.85;
+        }
+      } else if (ryRaw > 1.56) {
+        // Burnished dark-steel cuirassier helmet dome with warm face below brow
+        if (ryRaw < 1.65 && rzRaw < -0.10) {
+          col[cursor * 3] = 0.76;
+          col[cursor * 3 + 1] = 0.58;
+          col[cursor * 3 + 2] = 0.46;
+          surf[cursor * 3] = 0.0;
+          surf[cursor * 3 + 1] = 0.78;
+          surf[cursor * 3 + 2] = 0;
+        } else {
+          col[cursor * 3] = 0.30;
+          col[cursor * 3 + 1] = 0.33;
+          col[cursor * 3 + 2] = 0.38;
+          surf[cursor * 3] = 0.86;
+          surf[cursor * 3 + 1] = 0.26;
+          surf[cursor * 3 + 2] = 0;
+        }
+      } else if (ryRaw >= 1.00) {
+        // Mirror-polished steel breastplate & backplate cuirass with brass waist trim
+        if (ryRaw < 1.055) {
+          col[cursor * 3] = 0.85;
+          col[cursor * 3 + 1] = 0.68;
+          col[cursor * 3 + 2] = 0.28;
+          surf[cursor * 3] = 0.88;
+          surf[cursor * 3 + 1] = 0.28;
+          surf[cursor * 3 + 2] = 0;
+        } else {
+          col[cursor * 3] = 0.78;
+          col[cursor * 3 + 1] = 0.81;
+          col[cursor * 3 + 2] = 0.86;
+          surf[cursor * 3] = 0.90;
+          surf[cursor * 3 + 1] = 0.22;
+          surf[cursor * 3 + 2] = 0;
+        }
+      } else if (ryRaw >= 0.73) {
+        // Crisp buff-cream cavalry breeches
+        col[cursor * 3] = 0.90;
+        col[cursor * 3 + 1] = 0.87;
+        col[cursor * 3 + 2] = 0.80;
+        surf[cursor * 3] = 0.02;
+        surf[cursor * 3 + 1] = 0.82;
+        surf[cursor * 3 + 2] = 0;
+      } else {
+        // Tall polished black leather riding jackboots
+        col[cursor * 3] = 0.13;
+        col[cursor * 3 + 1] = 0.12;
+        col[cursor * 3 + 2] = 0.13;
+        surf[cursor * 3] = 0.18;
+        surf[cursor * 3 + 1] = 0.42;
+        surf[cursor * 3 + 2] = 0;
+      }
+    } else if (modern) {
       col[cursor * 3] = rider.colours[v * 3]!;
       col[cursor * 3 + 1] = rider.colours[v * 3 + 1]!;
       col[cursor * 3 + 2] = rider.colours[v * 3 + 2]!;
@@ -1003,9 +1154,9 @@ function buildMountedPool(
       surf[cursor * 3 + 1] = rider.surface[v * 2 + 1]!;
       // Paint Era 2-3 rider torso coat in subtle faction colour so all 3 lords read cleanly!
       const isTorso =
-        rider.limbs[v] === 0 &&
-        rider.positions[v * 3 + 1]! > rider.pivots.hipY - 0.08 &&
-        rider.positions[v * 3 + 1]! < rider.pivots.shoulderY - 0.02;
+        limb === 0 &&
+        ryRaw > rider.pivots.hipY - 0.08 &&
+        ryRaw < rider.pivots.shoulderY - 0.02;
       surf[cursor * 3 + 2] = isTorso && rider.surface[v * 2]! < 0.35 ? 0.65 : 0;
     } else {
       // Light cavalry gets leather-brown armour tint; heavy knights keep polished steel plate!
@@ -1017,7 +1168,7 @@ function buildMountedPool(
       surf[cursor * 3 + 1] = heavy ? rider.surface[v * 2 + 1]! : 0.82;
       surf[cursor * 3 + 2] = 0;
     }
-    const p = ARM_PARTS[rider.limbs[v] ?? 0]!;
+    const p = ARM_PARTS[limb]!;
     part[cursor * 4] = p[0];
     part[cursor * 4 + 1] = p[1];
     part[cursor * 4 + 2] = p[2];
@@ -1422,22 +1573,26 @@ function buildPropMesh(
   const col = new Float32Array(n * 3);
   const cleanNormals = sanitizeNormals(model.normals);
 
-  // Tip handcart so handles rise into carrier's hands (from FPS/marchland peopleView.ts)
-  const cosA = tipBarrow ? Math.cos(-0.42) : 1;
-  const sinA = tipBarrow ? Math.sin(-0.42) : 0;
+  // Tip handcart UPWARD (+0.34 rad around wheel axle at z=+0.59, y=+0.18) so handles rise cleanly into
+  // the carrier's outstretched hands (y≈0.82..0.92 m, z≈0.29..0.47 m), support legs lift ~0.32 m off the ground,
+  // and the front wheel rests flush on y=0.00 m ahead of the carrier (z≈1.68 m).
+  const cosA = tipBarrow ? Math.cos(0.34) : 1;
+  const sinA = tipBarrow ? Math.sin(0.34) : 0;
 
   for (let k = 0; k < n; k++) {
     const v = model.triangles[k]!;
-    const px = model.positions[v * 3]! * scale;
+    const rawX = model.positions[v * 3]!;
+    const px = tipBarrow ? (rawX - 0.015) * (scale * 0.85) : rawX * scale;
     let py = model.positions[v * 3 + 1]! * scale;
     let pz = model.positions[v * 3 + 2]! * scale;
     let ny = cleanNormals[v * 3 + 1]!;
     let nz = cleanNormals[v * 3 + 2]!;
     if (tipBarrow) {
-      const ry = py - 0.18 * scale;
+      const wheelY = 0.18 * scale;
+      const ry = py - wheelY;
       const rz = pz - 0.59 * scale;
-      py = 0.18 * scale + ry * cosA - rz * sinA;
-      pz = 1.18 + ry * sinA + rz * cosA;
+      py = wheelY + ry * cosA - rz * sinA - 0.022;
+      pz = 1.68 + ry * sinA + rz * cosA;
       const tny = ny * cosA - nz * sinA;
       const tnz = ny * sinA + nz * cosA;
       ny = tny;
@@ -1590,7 +1745,7 @@ export async function buildMarchlandUnits(
             'townswoman-worker.json',
           ];
 
-  const totalSteps = 9 + 6 + 12 + folkFiles.length;
+  const totalSteps = 9 + 5 + 12 + folkFiles.length;
   let doneSteps = 0;
   const stepDone = () => {
     doneSteps++;
@@ -1634,11 +1789,12 @@ export async function buildMarchlandUnits(
   });
 
   // Mounted units + draft horse share warhorse.json & medieval/era riders (including Hospitaller knight_rider.json!)
-  const [riderM, knightRiderM, warhorseM, cuirassierM, dragoonM, hussarM] = await Promise.all([
+  // Cuirassiers use the watertight seated `rider.json` body with polished steel cuirass & sculpted brass-crested plumed helm
+  // instead of the over-decimated photogrammetry `cuirassier_rider.json` (which had missing triangles).
+  const [riderM, knightRiderM, warhorseM, dragoonM, hussarM] = await Promise.all([
     fetchJson<BodyModel>(`${base}/soldiers/rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/knight_rider.json`).finally(stepDone),
     fetchJson<RiggedModel>(`${base}/soldiers/warhorse.json`).finally(stepDone),
-    fetchJson<BodyModel>(`${base}/soldiers/cuirassier_rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/dragoon_rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/hussar_rider.json`).finally(stepDone),
   ]);
@@ -1648,12 +1804,10 @@ export async function buildMarchlandUnits(
     const heavyRider = knightRiderM ?? riderM;
     const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, heavyRider, Boolean(knightRiderM));
     if (hc) unitPools.set('heavyCav', hc);
+    const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, riderM, true, true);
+    if (cr) unitPools.set('cuirassiers', cr);
   }
   if (warhorseM) {
-    if (cuirassierM) {
-      const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, cuirassierM, true);
-      if (cr) unitPools.set('cuirassiers', cr);
-    }
     if (dragoonM) {
       const dr = buildMountedPool(scene, 'ML_Unit_dragoons', false, warhorseM, dragoonM, true);
       if (dr) unitPools.set('dragoons', dr);
@@ -1688,7 +1842,7 @@ export async function buildMarchlandUnits(
   if (mortarM) engines.set('mortar', buildEnginePool(scene, 'ML_Engine_mortar', mortarM));
   if (artillerymanM) artilleryCrewPool = buildFolkPool(scene, 'ML_ArtilleryCrew', artillerymanM);
   if (limberM) limberMesh = buildPropMesh(scene, 'ML_ArtilleryLimbers', limberM, 0, 0, 0, 1.0, false, 64);
-  if (handcartM) handcartMesh = buildPropMesh(scene, 'ML_Handcarts', handcartM, 0, 0, 0, 1.2, true);
+  if (handcartM) handcartMesh = buildPropMesh(scene, 'ML_Handcarts', handcartM, 0, 0, 0, 1.15, true);
   if (wagonM) wagonMesh = buildPropMesh(scene, 'ML_Wagons', wagonM, 1.0, 0, -0.3, 1.0, false);
   if (pigM) pigMesh = buildPropMesh(scene, 'ML_LivestockPigs', pigM, 0, 0, 0, 1.0, false);
   for (let gi = 0; gi < GOOD_PROP_KINDS.length; gi++) {
@@ -2193,12 +2347,29 @@ export async function buildMarchlandUnits(
       const cosY = Math.cos(c.yawRad);
       const sinY = Math.sin(c.yawRad);
 
+      // Compute gentle terrain-following pitch & stride bob for L2 handcart carriers
+      let cartSlopePitch = 0;
+      let cartBob = 0;
+      if (isCarrier && c.carryJob !== null && tLvl === 2) {
+        const wheelGroundY = heightAt(c.x + sinY * 1.72, c.z + cosY * 1.72);
+        cartSlopePitch = Math.max(-0.32, Math.min(0.32, Math.atan2(y - wheelGroundY, 1.72)));
+        cartBob = moving ? Math.abs(Math.sin(strideM * 3.8)) * 0.02 : 0;
+      }
+
       // Render real 3D carried resource bundle (in arms, L2 handcart bed, or L3 wagon bed!)
       if (c.carryingGood !== null) {
         const gKind = mapGoodToProp(c.carryingGood);
         const baseScale = GOOD_PROP_SCALES[gKind].carry;
         if (isCarrier && c.carryJob !== null && tLvl === 2) {
-          pushGood(c.carryingGood, c.x + sinY * 1.18, y + 0.56, c.z + cosY * 1.18, c.yawRad, baseScale * 1.15);
+          const bedDist = 1.02;
+          pushGood(
+            c.carryingGood,
+            c.x + sinY * bedDist,
+            y + 0.68 - Math.sin(cartSlopePitch) * bedDist + cartBob,
+            c.z + cosY * bedDist,
+            c.yawRad,
+            baseScale * 1.12,
+          );
         } else if (isCarrier && c.carryJob !== null && tLvl === 3) {
           pushGood(
             c.carryingGood,
@@ -2217,8 +2388,9 @@ export async function buildMarchlandUnits(
       // Render L2 Handcart or L3 Horse & Wagon for active carriers!
       if (isCarrier && c.carryJob !== null) {
         if (tLvl === 2 && handcartMesh && handcartCount < CART_CAP) {
-          TEMP_POS.set(c.x, y, c.z);
-          TEMP_QUAT.setFromAxisAngle(UP, c.yawRad);
+          TEMP_POS.set(c.x, y + cartBob, c.z);
+          TEMP_EULER.set(cartSlopePitch, c.yawRad, 0, 'YXZ');
+          TEMP_QUAT.setFromEuler(TEMP_EULER);
           TEMP_SCALE.set(1, 1, 1);
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           handcartMesh.setMatrixAt(handcartCount++, TEMP_MAT);
