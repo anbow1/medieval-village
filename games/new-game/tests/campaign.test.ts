@@ -192,6 +192,26 @@ describe('Stage 6 campaign missions 1-5, defence, tutorial & deterministic save/
     stepSeconds(m6, 1.0);
     expect(m6.state.scenario.outcome).toBe('victory');
     expect(m6.state.scenario.outcomeReason).toBe('bastionCaptured');
+
+    // --- Mission 7: The Grand Battery (Era 3 Keep L5, Manufactory, Line Infantry, Riflemen, Hussars, Horse & Field Guns!) ---
+    const m7 = new SimEngine({ mapId: 'openField', mode: 'campaign', missionId: 7, seed: 107 });
+    expect(m7.state.buildings.find((b) => b.side === 0 && b.type === 'keep')?.level).toBe(5);
+    expect(m7.state.buildings.some((b) => b.side === 0 && b.type === 'manufactory')).toBe(true);
+    expect(m7.state.regiments.some((r) => r.side === 0 && r.unitType === 'lineInfantry')).toBe(true);
+    expect(m7.state.regiments.some((r) => r.side === 0 && r.unitType === 'riflemen')).toBe(true);
+    expect(m7.state.regiments.some((r) => r.side === 0 && r.unitType === 'hussars')).toBe(true);
+    expect(m7.state.regiments.some((r) => r.side === 0 && r.unitType === 'horseGuns')).toBe(true);
+    expect(m7.state.regiments.some((r) => r.side === 0 && r.unitType === 'fieldGuns')).toBe(true);
+    const m7Targets = m7.state.regiments.filter(
+      (r) => r.side === 1 && (r.scenarioTag === 'm7_guard' || r.scenarioTag === 'm7_battery'),
+    );
+    expect(m7Targets.length).toBeGreaterThanOrEqual(6);
+    for (const r of m7Targets) {
+      for (const s of r.soldiers) s.alive = false;
+    }
+    stepSeconds(m7, 1.0);
+    expect(m7.state.scenario.outcome).toBe('victory');
+    expect(m7.state.scenario.outcomeReason).toBe('imperialCorpsBroken');
   }, 15_000);
 
   it('spawns Era 2-3 firearm regiments in Defence mode when startAge >= 2', () => {

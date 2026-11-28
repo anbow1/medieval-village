@@ -63,7 +63,7 @@ function parsePersonality(raw: string | null): AiPersonality {
 
 function parseMission(raw: string | null): CampaignMissionId | undefined {
   const n = Number(raw);
-  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5 || n === 6) return n;
+  if (n === 1 || n === 2 || n === 3 || n === 4 || n === 5 || n === 6 || n === 7) return n;
   return undefined;
 }
 

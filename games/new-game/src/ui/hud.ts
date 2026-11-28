@@ -1148,6 +1148,16 @@ export class GameHud {
         btn.addEventListener('click', () => this.cb.onSelectTool(isSel ? null : it.tool));
         infraRow.appendChild(btn);
       }
+      if (this.latestState?.roads.some((r) => r.planned && (r.side ?? 0) === 0)) {
+        const cancelRdBtn = document.createElement('button');
+        cancelRdBtn.className = 'rts-item-btn rts-item-sm';
+        cancelRdBtn.innerHTML = `<span>✕ ${s.cancelPlannedRoadsBtn}</span>`;
+        cancelRdBtn.addEventListener('click', () => {
+          this.cb.onExecute({ type: 'cancelPlannedRoads', side: 0 });
+          this.rebuildDrawer(false);
+        });
+        infraRow.appendChild(cancelRdBtn);
+      }
       this.drawerBodyEl.appendChild(infraRow);
 
       // Buildings in selected branch
@@ -1460,6 +1470,28 @@ export class GameHud {
       w.textContent = s.armyStarving;
       this.objStripEl.appendChild(w);
     }
+    const lowPowderReg = state.regiments.some(
+      (r) =>
+        r.side === 0 &&
+        countAliveSoldiers(r) > 0 &&
+        UNIT_DEFS[r.unitType].firearm &&
+        !r.noUpkeep &&
+        (r.ammoVolleys ?? 8) <= 2,
+    );
+    if (lowPowderReg && (p0.stock.powder ?? 0) < 4) {
+      const w = document.createElement('span');
+      w.className = 'obj-chip warn';
+      w.textContent = `🧨 ${s.lowPowderWarning}`;
+      this.objStripEl.appendChild(w);
+    }
+    const plannedCount = state.roads.filter((r) => r.planned && (r.side ?? 0) === 0).length;
+    if (plannedCount > 0) {
+      const cBtn = document.createElement('button');
+      cBtn.className = 'hud-btn hud-btn-sm';
+      cBtn.textContent = `✕ ${s.cancelPlannedRoadsBtn} (${plannedCount})`;
+      cBtn.addEventListener('click', () => this.cb.onExecute({ type: 'cancelPlannedRoads', side: 0 }));
+      this.objStripEl.appendChild(cBtn);
+    }
 
     // Keep Build menu upper-right building count badges updated live in-place without interrupting hover clicks!
     if (this.activeTab === 'build') {
@@ -1520,6 +1552,9 @@ export class GameHud {
           sideNum === 0
             ? `⏳ ${eraName}`
             : `⏳ ${factionLabel(sideNum)} → ${eraName}`;
+      } else if (al.kind === 'lowPowder') {
+        const uName = s.units[al.detail as UnitTypeId] ?? al.detail;
+        label = `🧨 ${s.lowPowderWarning}: ${uName}`;
       }
       btn.textContent = label;
       btn.addEventListener('click', () => this.cb.onJumpCamera(al.x, al.z));
@@ -1618,7 +1653,7 @@ export class GameHud {
       const isPose = this.activeTool?.kind === 'regimentPose';
       const savedForms = state.sides[0].savedFormations ?? [];
       const savedSig = savedForms.map((f) => `${f.id}:${f.slots.length}`).join('|');
-      const regSig = `r:${ids.join(',')}:${primary.unitType}:${primary.formation}:${primaryRanks}:${primary.width}:${primary.stance}:${primary.holdFire}:${Boolean(primary.dismounted)}:${primary.routing}:${Boolean(primary.shattered)}:${Boolean(primary.limbered)}:${isPose}:${savedSig}:${this.lang}`;
+      const regSig = `r:${ids.join(',')}:${primary.unitType}:${primary.formation}:${primaryRanks}:${primary.width}:${primary.stance}:${primary.holdFire}:${Boolean(primary.dismounted)}:${primary.routing}:${Boolean(primary.shattered)}:${Boolean(primary.limbered)}:${String(primary.manualLimbered ?? '')}:${isPose}:${savedSig}:${this.lang}`;
 
       const ammoMax = primary.maxAmmoVolleys ?? 0;
       const ammoCur = primary.ammoVolleys !== undefined ? Math.ceil(primary.ammoVolleys) : 0;
@@ -1755,6 +1790,19 @@ export class GameHud {
           this.refreshInspector(true);
         });
         actRow.appendChild(dmBtn);
+      }
+
+      // Artillery manual Limber / Unlimber toggle
+      if (def.limberS) {
+        const isLimbered = Boolean(primary.limbered || primary.limberTarget === 'limbered' || primary.manualLimbered === true);
+        const lmBtn = document.createElement('button');
+        lmBtn.className = `insp-btn ${isLimbered ? 'active' : ''}`;
+        lmBtn.textContent = isLimbered ? `⚙ ${s.unlimberBtn}` : `⚙ ${s.limberBtn}`;
+        lmBtn.addEventListener('click', () => {
+          this.cb.onExecute({ type: 'setGunLimber', side: 0, regimentIds: ids, limbered: !isLimbered });
+          this.refreshInspector(true);
+        });
+        actRow.appendChild(lmBtn);
       }
 
       if (def.ranged) {
@@ -2252,7 +2300,7 @@ export class GameHud {
 
     const row = document.createElement('div');
     row.className = 'btn-row';
-    if (isWin && sc.mode === 'campaign' && sc.missionId !== null && sc.missionId < 6) {
+    if (isWin && sc.mode === 'campaign' && sc.missionId !== null && sc.missionId < 7) {
       const nextBtn = document.createElement('button');
       nextBtn.className = 'btn btn-primary';
       nextBtn.textContent = s.nextMissionBtn;
@@ -2413,7 +2461,7 @@ export class GameHud {
       startPanel.innerHTML = `<h2>${s.startCampaignBtn}</h2>`;
       const mList = document.createElement('div');
       mList.className = 'campaign-list';
-      for (const mId of [1, 2, 3, 4, 5, 6] as CampaignMissionId[]) {
+      for (const mId of [1, 2, 3, 4, 5, 6, 7] as CampaignMissionId[]) {
         const mt = s.missions[mId];
         const stars = prog.stars[mId] ?? 0;
         const card = document.createElement('button');
@@ -2438,6 +2486,7 @@ export class GameHud {
         4: 'valley',
         5: 'fortress',
         6: 'fortress',
+        7: 'openField',
       };
       const row = document.createElement('div');
       row.className = 'btn-row';

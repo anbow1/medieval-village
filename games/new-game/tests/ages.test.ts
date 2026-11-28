@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILDING_DEFS, ECONOMY, GREAT, START_AGE, UNIT_DEFS } from '../src/config.ts';
 import { countAliveSoldiers, spawnRegiment } from '../src/sim/combat.ts';
@@ -378,5 +380,74 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     stepSeconds(aiSim, 3.5);
     expect(aiPikes.stance).toBe('pikeWall');
     expect(aiSwd.stance).toBe('shieldWall');
+  });
+
+  it('verifies warhorse.json trot clip and limber.json prop asset integrity', () => {
+    const horsePath = resolve(process.cwd(), 'public/assets/marchland/soldiers/warhorse.json');
+    const horse = JSON.parse(readFileSync(horsePath, 'utf-8')) as {
+      bones: string[];
+      clips: { name: string; start: number; frames: number; fps: number; travelM?: number }[];
+      frames: number[];
+    };
+    const trot = horse.clips.find((c) => c.name === 'trot');
+    expect(trot).toBeDefined();
+    expect(trot!.frames).toBe(24);
+    const totalFrames = horse.clips.reduce((acc, c) => Math.max(acc, c.start + c.frames), 0);
+    expect(horse.bones.length).toBe(40);
+    expect(horse.frames.length).toBe(totalFrames * horse.bones.length * 12);
+
+    const limberPath = resolve(process.cwd(), 'public/assets/marchland/props/limber.json');
+    const limber = JSON.parse(readFileSync(limberPath, 'utf-8')) as {
+      size: [number, number, number];
+      positions: number[];
+      normals: number[];
+      colours: number[];
+      triangles: number[];
+    };
+    expect(limber.triangles.length).toBeGreaterThanOrEqual(600);
+    expect(limber.triangles.length % 3).toBe(0);
+    expect(limber.positions.length).toBeGreaterThanOrEqual(600);
+    expect(limber.normals.length).toBe(limber.positions.length);
+    expect(limber.colours.length).toBe(limber.positions.length);
+  });
+
+  it('supports manual setGunLimber, cancelPlannedRoads, lowPowder alert, and AI artillery retreat + anti-cav escort', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, disableAi: true, startAge: 3 });
+    const k0 = findKeep(sim.state, 0)!;
+
+    // 1. Manual gun limber & unlimber toggle
+    const hg = spawnRegiment(sim.state, 0, 'horseGuns', -30, 0, Math.PI * 0.5);
+    expect(hg.limbered).toBe(false);
+    expect(sim.execute({ type: 'setGunLimber', side: 0, regimentIds: [hg.id], limbered: true }).ok).toBe(true);
+    stepSeconds(sim, 6.0);
+    expect(hg.limbered).toBe(true);
+    expect(sim.execute({ type: 'setGunLimber', side: 0, regimentIds: [hg.id], limbered: false }).ok).toBe(true);
+    stepSeconds(sim, 6.0);
+    expect(hg.limbered).toBe(false);
+
+    // 2. Cancel planned roads removes only planned side-0 roads
+    sim.state.sides[0].stock.stone = 0;
+    const pavedCount = sim.state.roads.filter((r) => !r.planned).length;
+    expect(sim.execute({ type: 'placeRoad', side: 0, x0: k0.x + 12, z0: k0.z, x1: k0.x + 36, z1: k0.z }).reason).toBe('planned');
+    expect(sim.state.roads.some((r) => r.planned)).toBe(true);
+    expect(sim.execute({ type: 'cancelPlannedRoads', side: 0 }).ok).toBe(true);
+    expect(sim.state.roads.some((r) => r.planned)).toBe(false);
+    expect(sim.state.roads.length).toBe(pavedCount);
+
+    // 3. Low powder alert fires when firearm ammo <= 2 and town powder stock < 4
+    const musk = spawnRegiment(sim.state, 0, 'musketeers', 0, 20, Math.PI * 0.5);
+    musk.ammoVolleys = 1;
+    sim.state.sides[0].stock.powder = 1;
+    stepSeconds(sim, 0.5);
+    expect(sim.state.alerts.some((a) => a.side === 0 && a.kind === 'lowPowder')).toBe(true);
+
+    // 4. AI artillery retreat & anti-cavalry escort reflex
+    const aiSim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, difficulty: 'normal', seed: 77, startAge: 3 });
+    const aiGun = spawnRegiment(aiSim.state, 1, 'fieldGuns', 20, 0, -Math.PI * 0.5);
+    const aiEscort = spawnRegiment(aiSim.state, 1, 'pikemen', 35, 10, -Math.PI * 0.5);
+    const playerCav = spawnRegiment(aiSim.state, 0, 'hussars', -10, 0, Math.PI * 0.5);
+    stepSeconds(aiSim, 3.5);
+    expect(aiGun.order?.kind).toBe('fallbackKeep');
+    expect(aiEscort.order?.targetRegimentId).toBe(playerCav.id);
   });
 });

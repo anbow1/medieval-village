@@ -150,6 +150,7 @@ export class Game {
   private simSpeed: 0.5 | 1 | 2 = 1;
   private speedAccum = 0;
   private recordedVictory = false;
+  private lastPlayedAlertId = 0;
 
   private benchSession: BenchSession | null = null;
   private lastBenchResult: BenchResult | null = null;
@@ -441,12 +442,21 @@ export class Game {
     }
     this.sound.updateAmbient(baseDtS, nearestTreeD);
 
+    // Play celebratory fanfare when Side 0 advances an Era or completes a Great Building!
+    for (const al of this.sim.state.alerts) {
+      if (al.id <= this.lastPlayedAlertId) continue;
+      this.lastPlayedAlertId = al.id;
+      if (al.side === 0 && (al.kind === 'eraAdvanced' || al.kind === 'greatBuilding')) {
+        this.sound.playUi('fanfare');
+      }
+    }
+
     // Record campaign victory unlock & carry-over automatically!
     const sc = this.sim.state.scenario;
     if (!this.recordedVictory && sc.mode === 'campaign' && sc.missionId !== null && sc.outcome === 'victory') {
       this.recordedVictory = true;
       recordMissionVictory(sc.missionId, (sc.starsEarned || 1) as 1 | 2 | 3, buildCampaignCarryOver(this.sim.state));
-      this.sound.playUi('horn');
+      this.sound.playUi('fanfare');
     }
 
     this.lighting.advanceAtmosphere(baseDtS * Math.max(0.5, this.simSpeed));
@@ -508,6 +518,7 @@ export class Game {
       carryOver,
     });
     this.recordedVictory = false;
+    this.lastPlayedAlertId = 0;
     this.inputCtrl.selectedRegimentIds.clear();
     this.inputCtrl.selectedBuildingId = null;
     this.inputCtrl.setPlacementTool(null);
@@ -533,7 +544,7 @@ export class Game {
 
   private launchNextCampaignMission(): void {
     const cur = this.sim.state.scenario.missionId;
-    if (!cur || cur >= 6) return;
+    if (!cur || cur >= 7) return;
     const next = (cur + 1) as CampaignMissionId;
     const missionMaps: Record<CampaignMissionId, MapLayoutId> = {
       1: 'crossing',
@@ -542,6 +553,7 @@ export class Game {
       4: 'valley',
       5: 'fortress',
       6: 'fortress',
+      7: 'openField',
     };
     this.launchMatch({
       mode: 'campaign',

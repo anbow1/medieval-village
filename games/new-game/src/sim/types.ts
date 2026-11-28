@@ -15,7 +15,7 @@ export type GameMode = 'skirmish' | 'defence' | 'tutorial' | 'campaign';
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type AiPersonality = 'builder' | 'raider' | 'knight';
 export type KeepSlot = 0 | 1 | 2;
-export type CampaignMissionId = 1 | 2 | 3 | 4 | 5 | 6;
+export type CampaignMissionId = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export type FormationKind = 'line' | 'column' | 'schiltron' | 'wedge' | 'loose' | 'square';
 export type StanceKind = 'hold' | 'guard' | 'skirmish' | 'shieldWall' | 'pikeWall' | 'volleyFire';
@@ -282,6 +282,8 @@ export interface RegimentEntity {
   limberTimerS?: number;
   /** Target state of active limbering/unlimbering transition. */
   limberTarget?: 'limbered' | 'unlimbered';
+  /** Optional player override (true = force limbered to flee; false = stay unlimbered; null/undefined = auto). */
+  manualLimbered?: boolean | null;
   /** Number of times this regiment has routed in battle (3 routs or <25% strength shatters permanently). */
   routCount?: number;
   /** Permanently broken — will never rally and disbands upon reaching own Keep/edge. */
@@ -362,7 +364,8 @@ export interface AlertEvent {
     | 'missionInfo'
     | 'townFell'
     | 'eraAdvanced'
-    | 'greatBuilding';
+    | 'greatBuilding'
+    | 'lowPowder';
   readonly x: number;
   readonly z: number;
   readonly detail: string;
@@ -566,6 +569,8 @@ export type SimCommand =
   | { readonly type: 'setStance'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly stance: StanceKind }
   | { readonly type: 'setHoldFire'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly holdFire: boolean }
   | { readonly type: 'setDismounted'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly dismounted: boolean }
+  | { readonly type: 'setGunLimber'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly limbered: boolean }
+  | { readonly type: 'cancelPlannedRoads'; readonly side: SideId }
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
   | { readonly type: 'upgradeTransport'; readonly side: SideId }
   | { readonly type: 'ungarrisonWatchtower'; readonly side: SideId; readonly buildingId: number }

@@ -101,7 +101,7 @@ interface SkinnedUnitPool {
   readonly draw: Clip | null;
   readonly shield: boolean;
   readonly reach: number;
-  readonly horse?: { readonly idle: Clip; readonly walk: Clip; readonly gallop: Clip; readonly graze: Clip | null };
+  readonly horse?: { readonly idle: Clip; readonly walk: Clip; readonly trot: Clip | null; readonly gallop: Clip; readonly graze: Clip | null };
   readonly mounted: boolean;
 }
 
@@ -1138,7 +1138,7 @@ function buildMountedPool(
     draw: null,
     shield: true,
     reach: idle.start,
-    horse: { idle, walk, gallop, graze: named('graze') },
+    horse: { idle, walk, trot: named('trot'), gallop, graze: named('graze') },
     mounted: true,
   };
 }
@@ -1540,7 +1540,7 @@ function buildDraftHorsePool(scene: Scene, horse: RiggedModel): SkinnedUnitPool 
     draw: null,
     shield: false,
     reach: idle.start,
-    horse: { idle, walk, gallop, graze: named('graze') },
+    horse: { idle, walk, trot: named('trot'), gallop, graze: named('graze') },
     mounted: true,
   };
 }
@@ -1569,6 +1569,7 @@ export async function buildMarchlandUnits(
   const goodMeshes = new Map<GoodPropKind, InstancedMesh>();
   let handcartMesh: InstancedMesh | null = null;
   let wagonMesh: InstancedMesh | null = null;
+  let limberMesh: InstancedMesh | null = null;
   let pigMesh: InstancedMesh | null = null;
   let draftHorsePool: SkinnedUnitPool | null = null;
 
@@ -1589,7 +1590,7 @@ export async function buildMarchlandUnits(
             'townswoman-worker.json',
           ];
 
-  const totalSteps = 9 + 6 + 11 + folkFiles.length;
+  const totalSteps = 9 + 6 + 12 + folkFiles.length;
   let doneSteps = 0;
   const stepDone = () => {
     doneSteps++;
@@ -1664,14 +1665,15 @@ export async function buildMarchlandUnits(
     draftHorsePool = buildDraftHorsePool(scene, warhorseM);
   }
 
-  // Small prop JSONs (all 6 artillery models: cannon, mortar, falconet, culverin, horsegun, fieldgun + carts/wagons/pigs/goods + artilleryman crew)
-  const [cannonM, falconetM, culverinM, horsegunM, fieldgunM, mortarM, handcartM, wagonM, pigM, goodsModels, artillerymanM] = await Promise.all([
+  // Small prop JSONs (all 6 artillery models: cannon, mortar, falconet, culverin, horsegun, fieldgun + limber/carts/wagons/pigs/goods + artilleryman crew)
+  const [cannonM, falconetM, culverinM, horsegunM, fieldgunM, mortarM, limberM, handcartM, wagonM, pigM, goodsModels, artillerymanM] = await Promise.all([
     fetchJson<PropModel>(`${base}/props/cannon.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/falconet.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/culverin.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/horsegun.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/fieldgun.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/mortar.json`).finally(stepDone),
+    fetchJson<PropModel>(`${base}/props/limber.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/handcart.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/wagon.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/pig.json`).finally(stepDone),
@@ -1685,6 +1687,7 @@ export async function buildMarchlandUnits(
   if (fieldgunM) engines.set('fieldgun', buildEnginePool(scene, 'ML_Engine_fieldgun', fieldgunM));
   if (mortarM) engines.set('mortar', buildEnginePool(scene, 'ML_Engine_mortar', mortarM));
   if (artillerymanM) artilleryCrewPool = buildFolkPool(scene, 'ML_ArtilleryCrew', artillerymanM);
+  if (limberM) limberMesh = buildPropMesh(scene, 'ML_ArtilleryLimbers', limberM, 0, 0, 0, 1.0, false, 64);
   if (handcartM) handcartMesh = buildPropMesh(scene, 'ML_Handcarts', handcartM, 0, 0, 0, 1.2, true);
   if (wagonM) wagonMesh = buildPropMesh(scene, 'ML_Wagons', wagonM, 1.0, 0, -0.3, 1.0, false);
   if (pigM) pigMesh = buildPropMesh(scene, 'ML_LivestockPigs', pigM, 0, 0, 0, 1.0, false);
@@ -1784,7 +1787,9 @@ export async function buildMarchlandUnits(
         return cycle(h.gallop, strideM / ((h.gallop.travelM ?? 0) > 0.5 ? h.gallop.travelM! : GALLOP_CYCLE_M));
       }
       if (isMoving) {
-        // Intermediate trot gait (2.0..4.2 m/s): brisker 1.45x walk cadence distinct from slow walk & full gallop!
+        if (speed > TROT_FROM_MS && h.trot) {
+          return cycle(h.trot, strideM / Math.max(0.8, h.trot.travelM ?? 2.05));
+        }
         const trotMul = speed > TROT_FROM_MS ? 1.45 : 1.0;
         return cycle(h.walk, (strideM * trotMul) / Math.max(0.5, h.walk.travelM ?? 1));
       }
@@ -2245,7 +2250,8 @@ export async function buildMarchlandUnits(
       }
     }
 
-    // 2a-bis. Animated draft horse teams (2 or 4 horses in pairs) ahead of limbered / limbering Era 2-3 guns!
+    // 2a-bis. Artillery Limber + Animated draft horse teams (2 or 4 horses in pairs) ahead of limbered / limbering Era 2-3 guns!
+    let limberCount = 0;
     if (draftHorsePool && draftHorsePool.horse) {
       const horseCapTotal = CART_CAP + 64;
       const dP = draftHorsePool.place.array as Float32Array;
@@ -2264,8 +2270,18 @@ export async function buildMarchlandUnits(
           const gunStride = tr ? Math.max(s.travelM, tr.strideM) : s.travelM;
           const dx = Math.sin(s.yawRad);
           const dz = Math.cos(s.yawRad);
+          // 2-wheeled Artillery Limber coupled between the gun trail and the wheel-pair horses!
+          if (limberMesh && limberCount < 64) {
+            const lx = s.x + dx * 1.95;
+            const lz = s.z + dz * 1.95;
+            TEMP_POS.set(lx, heightAt(lx, lz), lz);
+            TEMP_QUAT.setFromAxisAngle(UP, s.yawRad + Math.PI);
+            TEMP_SCALE.set(1, 1, 1);
+            TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+            limberMesh.setMatrixAt(limberCount++, TEMP_MAT);
+          }
           for (let h = 0; h < teamHorses && draftHorseCount < horseCapTotal; h++) {
-            const along = 2.6 + Math.floor(h / 2) * 2.4;
+            const along = (limberMesh ? 3.85 : 2.6) + Math.floor(h / 2) * 2.35;
             const across = h % 2 === 0 ? 0.58 : -0.58;
             const hx = s.x + dx * along + dz * across;
             const hz = s.z + dz * along - dx * across;
@@ -2276,11 +2292,13 @@ export async function buildMarchlandUnits(
             dS[draftHorseCount] = reg.side;
             const phaseOff = s.slotIndex * 0.41 + h * 0.23;
             dF[draftHorseCount] =
-              gunSpd > 2.4
+              gunSpd > 3.2
                 ? cycle(hClips.gallop, gunStride / GALLOP_CYCLE_M + phaseOff)
-                : gunSpd > 0.22
-                  ? cycle(hClips.walk, gunStride / Math.max(0.5, hClips.walk.travelM ?? 1.1) + phaseOff)
-                  : cycle(hClips.idle, simClockS / (hClips.idle.frames / draftHorsePool.fps) + phaseOff);
+                : gunSpd > 1.55 && hClips.trot
+                  ? cycle(hClips.trot, gunStride / Math.max(0.8, hClips.trot.travelM ?? 2.05) + phaseOff)
+                  : gunSpd > 0.22
+                    ? cycle(hClips.walk, gunStride / Math.max(0.5, hClips.walk.travelM ?? 1.1) + phaseOff)
+                    : cycle(hClips.idle, simClockS / (hClips.idle.frames / draftHorsePool.fps) + phaseOff);
             draftHorseCount++;
           }
         }
@@ -2449,6 +2467,18 @@ export async function buildMarchlandUnits(
       wagonMesh.instanceMatrix.needsUpdate = true;
     }
 
+    if (limberMesh) {
+      if (limberCount === 0) {
+        limberMesh.setMatrixAt(0, ZERO_MAT);
+        limberMesh.count = 1;
+        limberMesh.visible = false;
+      } else {
+        limberMesh.visible = true;
+        limberMesh.count = limberCount;
+      }
+      limberMesh.instanceMatrix.needsUpdate = true;
+    }
+
     // 5. Animated Livestock & Ambient Animals: wandering pigs in Pig Farm pens + grazing horses in Stable paddocks!
     let pigCount = 0;
     const hashAnimal = (a: number, b: number, c: number): number => {
@@ -2580,6 +2610,11 @@ export async function buildMarchlandUnits(
       scene.remove(wagonMesh);
       wagonMesh.geometry.dispose();
       (wagonMesh.material as MeshStandardNodeMaterial).dispose();
+    }
+    if (limberMesh) {
+      scene.remove(limberMesh);
+      limberMesh.geometry.dispose();
+      (limberMesh.material as MeshStandardNodeMaterial).dispose();
     }
     if (pigMesh) {
       scene.remove(pigMesh);

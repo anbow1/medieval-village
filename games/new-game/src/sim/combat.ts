@@ -894,6 +894,18 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
         const dirX = fdx / fLen;
         const dirZ = fdz / fLen;
         const rollDist = p.rollDistM!;
+        // Visual dust splashes where the roundshot bounces & skids across the turf!
+        const puffCount = rollDist >= 8 ? 3 : 2;
+        for (let pi = 1; pi <= puffCount; pi++) {
+          const dist = (rollDist * pi) / (puffCount + 0.25);
+          state.fxEvents.push({
+            kind: 'arrowHit',
+            x: p.targetX + dirX * dist,
+            y: p.targetY,
+            z: p.targetZ + dirZ * dist,
+            intensity: Math.max(0.5, 0.85 - pi * 0.12),
+          });
+        }
         let rollHits = 0;
         for (const reg of state.regiments) {
           if (rollHits >= GUNS.rollMaxHits) break;
@@ -1186,6 +1198,11 @@ export function stepCombat(
           wantsMove = Math.hypot(ord.x - reg.x, ord.z - reg.z) > 2.5;
         }
       }
+      if (reg.manualLimbered === true) {
+        wantsMove = true;
+      } else if (reg.manualLimbered === false && !wantsMove) {
+        wantsMove = false;
+      }
       gunBusy = stepGunLimber(reg, def, wantsMove, dtS);
     }
 
@@ -1387,7 +1404,12 @@ export function stepCombat(
               recordConsumed(sideState, 'powder', 1);
             }
             reg.ammoVolleys = Math.min(maxAmmo, reg.ammoVolleys + (nearDepot ? 2 : 1));
+          } else if (!reg.noUpkeep && (reg.ammoVolleys ?? 0) <= 2 && (sideState.stock.powder ?? 0) < 4) {
+            pushAlert(state, reg.side, 'lowPowder', reg.x, reg.z, reg.unitType);
           }
+        }
+        if (!reg.noUpkeep && (reg.ammoVolleys ?? 0) <= 2 && (state.sides[reg.side].stock.powder ?? 0) < 4) {
+          pushAlert(state, reg.side, 'lowPowder', reg.x, reg.z, reg.unitType);
         }
       } else {
         reg.ammoResupplyTimerS = 0;

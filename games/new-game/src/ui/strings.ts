@@ -140,6 +140,10 @@ export interface Strings {
   readonly limberingLabel: string;
   readonly unlimberingLabel: string;
   readonly limberedLabel: string;
+  readonly limberBtn: string;
+  readonly unlimberBtn: string;
+  readonly cancelPlannedRoadsBtn: string;
+  readonly lowPowderWarning: string;
   readonly formations: Record<FormationKind, string>;
   readonly stances: Record<StanceKind, string>;
   readonly ranksLabel: string;
@@ -244,7 +248,7 @@ const EN: Strings = {
     skirmish: 'Skirmish',
     defence: 'Defence (25m + 10 Waves)',
     tutorial: 'Tutorial (7 Steps)',
-    campaign: 'Campaign (6 Missions)',
+    campaign: 'Campaign (7 Missions)',
   },
   difficultyNames: {
     easy: 'Easy',
@@ -343,6 +347,10 @@ const EN: Strings = {
   limberingLabel: 'Limbering',
   unlimberingLabel: 'Unlimbering',
   limberedLabel: 'Limbered',
+  limberBtn: 'Limber',
+  unlimberBtn: 'Unlimber',
+  cancelPlannedRoadsBtn: 'Cancel Planned Roads',
+  lowPowderWarning: 'LOW POWDER',
   formations: {
     line: 'Line',
     column: 'Column',
@@ -509,7 +517,7 @@ const EN: Strings = {
     insufficientResources: 'Not enough gold',
   },
 
-  startCampaignBtn: 'Campaign (5 Missions)',
+  startCampaignBtn: 'Campaign (7 Missions)',
   startSkirmishBtn: 'Skirmish',
   startDefenceBtn: 'Defence',
   startTutorialBtn: 'Tutorial',
@@ -559,6 +567,11 @@ const EN: Strings = {
       title: 'VI. The Gunpowder Bastion',
       objective: 'Silence the Era 2 bastion cannons and defeat the Gunpowder Guard.',
       briefing: 'A new age has dawned. Command an Early Modern host of Musketeers, Dragoons, Cuirassiers and field guns against a fortified gunpowder bastion. Keep your Powder Mill supplied and form Squares against enemy cavalry sorties!',
+    },
+    7: {
+      title: 'VII. The Grand Battery',
+      objective: 'Break the 19th-Century Imperial Grand Battery and defeat the Crimson Corps.',
+      briefing: 'Steel and blackpowder rule the open field. Command Line Infantry, Riflemen, Hussars, Horse Guns and Field Guns in a decisive Era 3 clash. Watch your flanks for a Hussar charge at minute 8 and keep your Manufactory and Powder Mill running!',
     },
   },
   tutorialSteps: {
@@ -629,7 +642,7 @@ const PL: Strings = {
     skirmish: 'Potyczka',
     defence: 'Obrona (25 min + 10 fal)',
     tutorial: 'Samouczek (7 kroków)',
-    campaign: 'Kampania (5 misji)',
+    campaign: 'Kampania (7 misji)',
   },
   difficultyNames: {
     easy: 'Łatwy',
@@ -728,6 +741,10 @@ const PL: Strings = {
   limberingLabel: 'Zaprzęga',
   unlimberingLabel: 'Odprzęga',
   limberedLabel: 'W zaprzęgu',
+  limberBtn: 'Zaprzęgnij',
+  unlimberBtn: 'Rozstaw',
+  cancelPlannedRoadsBtn: 'Anuluj plan. drogi',
+  lowPowderWarning: 'BRAK PROCHU',
   formations: {
     line: 'Linia',
     column: 'Kolumna',
@@ -894,7 +911,7 @@ const PL: Strings = {
     insufficientResources: 'Za mało złota',
   },
 
-  startCampaignBtn: 'Kampania (5 misji)',
+  startCampaignBtn: 'Kampania (7 misji)',
   startSkirmishBtn: 'Potyczka',
   startDefenceBtn: 'Obrona',
   startTutorialBtn: 'Samouczek',
@@ -944,6 +961,11 @@ const PL: Strings = {
       title: 'VI. Bastion Epoki Prochu',
       objective: 'Uciszyć działa bastionu Epoki 2 i pokonać Gwardię Prochową.',
       briefing: 'Nadeszła nowa epoka. Poprowadź wczesnonowożytną armię muszkieterów, dragonów, kirasjerów i dział polowych przeciw ufortyfikowanemu bastionowi. Dbaj o dostawy prochu z Prochowni i formuj Czworobok przeciw wypadom jazdy!',
+    },
+    7: {
+      title: 'VII. Pole Artylerii',
+      objective: 'Przełam XIX-wieczną Wielką Baterię i rozbij Korpus Karmazynu.',
+      briefing: 'Stal i proch rządzą otwartym polem. Poprowadź Piechotę Liniową, Strzelców, Huzarów, Artylerię Konną i Polową w decydującej bitwie Epoki 3. Pilnuj skrzydeł przed szarżą huzarów w 8. minucie i utrzymuj produkcję Manufaktury oraz Prochowni!',
     },
   },
   tutorialSteps: {

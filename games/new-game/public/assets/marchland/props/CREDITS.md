@@ -29,6 +29,7 @@ for the game). All licensed **CC BY 4.0**.
 All under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
 - `mortar.json` — the mortar: **"Medieval Mortier"** by **ViktorKom**
   (https://sketchfab.com/3d-models/medieval-mortier-a931843c33b048359019263b70168207).
+- `limber.json` — the 2-wheeled artillery limber & ammunition chest hitched between limbered field guns and their horse team: procedural game mesh (CC0).
 
 ## goods/ (CC0)
 

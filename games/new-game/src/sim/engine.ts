@@ -185,7 +185,8 @@ export class SimEngine {
     const difficulty = options.difficulty ?? 'normal';
     const aiPersonality = options.aiPersonality ?? (['builder', 'raider', 'knight'] as const)[seed % 3]!;
     const sideCount: 2 | 3 = this.layout.sideCount === 3 ? 3 : 2;
-    const startAge: EraNumber = mode === 'campaign' ? (missionId === 6 ? 2 : 1) : (options.startAge ?? 1);
+    const startAge: EraNumber =
+      mode === 'campaign' ? (missionId === 7 ? 3 : missionId === 6 ? 2 : 1) : (options.startAge ?? 1);
     const fastAges = Boolean(options.fastAges);
     const side2 = createSideState(2, 'normal');
     if (sideCount < 3) side2.absent = true;

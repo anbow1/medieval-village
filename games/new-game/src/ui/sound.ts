@@ -15,6 +15,7 @@ export type SoundKind =
   | 'mortarFire'
   | 'impact'
   | 'horn'
+  | 'fanfare'
   | 'hammer'
   | 'chop'
   | 'uiClick'
@@ -73,11 +74,12 @@ function bakeProceduralBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
     swordClash: 0.28,
     arrowFire: 0.16,
     crossbowFire: 0.12,
-    gunshot: 0.32,
+    gunshot: 0.28,
     cannonFire: 0.95,
     mortarFire: 0.72,
     impact: 0.42,
     horn: 0.95,
+    fanfare: 1.15,
     hammer: 0.14,
     chop: 0.18,
     uiClick: 0.06,
@@ -90,6 +92,7 @@ function bakeProceduralBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
   const rand = makeBufferRng(kind.charCodeAt(0) * 997 + len);
 
   let lp = 0;
+  let hpPrev = 0;
   for (let i = 0; i < len; i++) {
     const t = i / sr;
     const u = i / len;
@@ -118,10 +121,14 @@ function bakeProceduralBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
         break;
       }
       case 'gunshot': {
-        lp = lp * 0.72 + n * 0.28;
-        const crack = n * Math.exp(-t * 28) * 0.75;
-        const thump = Math.sin(2 * Math.PI * (145 * Math.exp(-t * 9)) * t) * Math.exp(-t * 14) * 0.55;
-        sample = crack + lp * Math.exp(-t * 9) * 0.4 + thump;
+        // Crisp high-pass blackpowder musket crack (distinct from low-rumble cannonFire!)
+        const hp = n - hpPrev * 0.62;
+        hpPrev = n;
+        lp = lp * 0.62 + n * 0.38;
+        const crack = hp * Math.exp(-t * 42) * 0.95;
+        const snapPop = Math.sin(2 * Math.PI * (340 * Math.exp(-t * 24) + 120) * t) * Math.exp(-t * 26) * 0.52;
+        const echoTail = lp * Math.exp(-t * 12) * 0.32;
+        sample = Math.tanh((crack + snapPop + echoTail) * 1.15);
         break;
       }
       case 'cannonFire': {
@@ -153,6 +160,29 @@ function bakeProceduralBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
           Math.sin(2 * Math.PI * f * 3 * t) * 0.18 +
           Math.sin(2 * Math.PI * f * 4 * t) * 0.08;
         sample = Math.tanh(brass * 1.25) * env * 0.55;
+        break;
+      }
+      case 'fanfare': {
+        // Celebratory medieval brass arpeggio triad (C4 -> E4 -> G4 -> C5) for Era Advance & Great Buildings
+        const notes: readonly (readonly [number, number, number])[] = [
+          [0.0, 0.24, 261.63],
+          [0.18, 0.24, 329.63],
+          [0.36, 0.28, 392.0],
+          [0.54, 0.58, 523.25],
+        ];
+        let sum = 0;
+        for (const [start, hold, hz] of notes) {
+          if (t < start) continue;
+          const nt = t - start;
+          const nEnv = Math.min(1, nt / 0.035) * Math.exp(-Math.max(0, nt - hold * 0.6) * 5.2);
+          const f = hz * (1 + 0.005 * Math.sin(2 * Math.PI * 5.5 * nt));
+          const voice =
+            Math.sin(2 * Math.PI * f * nt) * 0.52 +
+            Math.sin(2 * Math.PI * f * 2 * nt) * 0.3 +
+            Math.sin(2 * Math.PI * f * 3 * nt) * 0.16;
+          sum += voice * nEnv;
+        }
+        sample = Math.tanh(sum * 0.85) * 0.52;
         break;
       }
       case 'hammer': {
@@ -276,6 +306,7 @@ export class SoundEngine {
         'mortarFire',
         'impact',
         'horn',
+        'fanfare',
         'hammer',
         'chop',
         'uiClick',
@@ -350,14 +381,14 @@ export class SoundEngine {
   }
 
   /** Plays a non-positional UI cue immediately (works even during Active Pause). */
-  playUi(kind: 'uiClick' | 'uiError' | 'horn'): void {
+  playUi(kind: 'uiClick' | 'uiError' | 'horn' | 'fanfare'): void {
     if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
     const buf = this.pickBuffer(kind);
     if (!buf) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.value = kind === 'horn' ? 0.36 : 0.42;
+    g.gain.value = kind === 'horn' ? 0.36 : kind === 'fanfare' ? 0.46 : 0.42;
     src.connect(g);
     g.connect(this.masterGain);
     src.start();

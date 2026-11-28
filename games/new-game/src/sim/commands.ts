@@ -842,14 +842,14 @@ export function executeCommand(
           reg.orderQueue = [];
           reg.path = [];
           if (
-            reg.stance === 'pikeWall' &&
-            (resolvedOrder.kind === 'march' ||
-              resolvedOrder.kind === 'run' ||
-              resolvedOrder.kind === 'attack' ||
-              resolvedOrder.kind === 'charge' ||
-              resolvedOrder.kind === 'fallbackKeep')
+            resolvedOrder.kind === 'march' ||
+            resolvedOrder.kind === 'run' ||
+            resolvedOrder.kind === 'attack' ||
+            resolvedOrder.kind === 'charge' ||
+            resolvedOrder.kind === 'fallbackKeep'
           ) {
-            reg.stance = 'guard';
+            reg.manualLimbered = null;
+            if (reg.stance === 'pikeWall') reg.stance = 'guard';
           }
         }
         issued++;
@@ -1070,6 +1070,33 @@ export function executeCommand(
       }
       if (updated > 0) state.visualRevision++;
       return { ok: updated > 0, reason: updated > 0 ? 'ok' : 'notThisUnit' };
+    }
+
+    case 'setGunLimber': {
+      let updated = 0;
+      for (const rId of cmd.regimentIds) {
+        const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+        if (!reg) continue;
+        const def = UNIT_DEFS[reg.unitType];
+        if (!def.limberS) continue;
+        reg.manualLimbered = cmd.limbered;
+        if (cmd.limbered) {
+          // Clear firing/attack order so gun hitches up immediately ready to relocate!
+          reg.order = null;
+          reg.orderQueue = [];
+          reg.path = [];
+        }
+        updated++;
+      }
+      return { ok: updated > 0, reason: updated > 0 ? 'ok' : 'notThisUnit' };
+    }
+
+    case 'cancelPlannedRoads': {
+      const before = state.roads.length;
+      state.roads = state.roads.filter((rd) => !(rd.planned && (rd.side ?? 0) === cmd.side));
+      const removed = before - state.roads.length;
+      if (removed > 0) state.visualRevision++;
+      return { ok: removed > 0, reason: removed > 0 ? 'ok' : 'noPlannedRoads' };
     }
 
     case 'setGoodPriority': {

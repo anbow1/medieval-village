@@ -697,6 +697,49 @@ export function stepAiForSide(
         executeCommand(state, { type: 'setStance', side, regimentIds: [r.id], stance: 'volleyFire' }, terrain, nav, forest, onNavDirty);
       }
     }
+
+    // 4.0b Artillery protection: retreat threatened guns from nearby enemy cavalry (< 48 m) & dispatch an anti-cav escort!
+    for (const gun of ownRegs) {
+      if (UNIT_DEFS[gun.unitType].unitClass !== 'siege') continue;
+      const nearCav = allHostileRegs
+        .filter((e) => UNIT_DEFS[e.unitType].unitClass === 'cavalry' && !e.dismounted && Math.hypot(e.x - gun.x, e.z - gun.z) < 48)
+        .sort((a, b) => Math.hypot(a.x - gun.x, a.z - gun.z) - Math.hypot(b.x - gun.x, b.z - gun.z))[0];
+      if (!nearCav) continue;
+      if (gun.order?.kind !== 'fallbackKeep') {
+        executeCommand(
+          state,
+          { type: 'issueOrder', side, regimentIds: [gun.id], order: { kind: 'fallbackKeep', x: keep.x, z: keep.z } },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
+      const escort = ownRegs
+        .filter(
+          (r) =>
+            r.id !== gun.id &&
+            (r.unitType === 'pikemen' || r.unitType === 'halberdiers' || r.unitType === 'lineInfantry') &&
+            r.order?.targetRegimentId !== nearCav.id &&
+            Math.hypot(r.x - gun.x, r.z - gun.z) < 90,
+        )
+        .sort((a, b) => Math.hypot(a.x - gun.x, a.z - gun.z) - Math.hypot(b.x - gun.x, b.z - gun.z))[0];
+      if (escort) {
+        executeCommand(
+          state,
+          {
+            type: 'issueOrder',
+            side,
+            regimentIds: [escort.id],
+            order: { kind: 'attack', x: nearCav.x, z: nearCav.z, targetRegimentId: nearCav.id },
+          },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
+    }
   }
 
   // 4a. Defend Keep if ANY enemy enters < 95 m (keep braced Pike Wall / Square holding steady!)

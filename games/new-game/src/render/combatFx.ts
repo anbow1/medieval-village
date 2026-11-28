@@ -34,7 +34,7 @@ import {
 import { abs, attribute, dot, float, normalView, pow, vec3 } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
-import { BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
+import { BUILDING_DEFS, GUNS, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
 import type { FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
 import { computeFormationSlotOffset, countAliveSoldiers } from '../sim/combat.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
@@ -464,6 +464,21 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   ringGeo.rotateX(-Math.PI * 0.5);
   geos.push(ringGeo);
   const ringMesh = makeInstanced(scene, 'Fx_TacticalRings', ringGeo, ringMat, 256, false);
+
+  // 9. Tactical Ground Lines & Survey Stakes (artillery ±15° firing cone, min/max range arcs & 3D planned road dashes; cap 256)
+  const lineGeo = new BoxGeometry(1, 0.04, 1);
+  geos.push(lineGeo);
+  const lineMat = new MeshBasicNodeMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+  });
+  lineMat.name = 'MarchlandCombatFxLines';
+  mats.push(lineMat);
+  const tacticalLineMesh = makeInstanced(scene, 'Fx_TacticalLines', lineGeo, lineMat, 256, false);
+  tacticalLineMesh.renderOrder = 5;
+  const colPlannedRoad = new Color(0xdcd7c8);
 
   // Active particle pools (bounded, zero GC thrash)
   const puffs: PuffParticle[] = [];
@@ -1028,6 +1043,94 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       flashCount++;
     }
 
+    // 6. Tactical Ground Lines: Selected Artillery ±15° firing cone (min/max range) + 3D Planned Road survey dashes
+    let lineCount = 0;
+    const pushGroundSegment = (x0: number, z0: number, x1: number, z1: number, width: number, col: Color): void => {
+      if (lineCount >= 256) return;
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.08) return;
+      const mx = (x0 + x1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      TEMP_POS.set(mx, heightAt(mx, mz) + 0.16, mz);
+      TEMP_QUAT.setFromAxisAngle(UP, Math.atan2(dx, dz));
+      TEMP_SCALE.set(width, 1, len);
+      TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+      tacticalLineMesh.setMatrixAt(lineCount, TEMP_MAT);
+      tacticalLineMesh.setColorAt(lineCount, col);
+      lineCount++;
+    };
+
+    for (const reg of state.regiments) {
+      if (reg.side !== 0 || !selectedRegimentIds.has(reg.id) || reg.garrisonedInBuildingId !== null) continue;
+      if (countAliveSoldiers(reg) === 0) continue;
+      const def = UNIT_DEFS[reg.unitType];
+      if (def.unitClass !== 'siege' || !def.ranged) continue;
+      const minR = Math.max(4, def.ranged.minRangeM);
+      const maxR = def.ranged.maxRangeM;
+      const arcHalf = GUNS.arcRad;
+      const arcCol = reg.limbered || (reg.limberTimerS ?? 0) > 0 ? COL_OCHRE : COL_GOLD;
+
+      // Left & right ±15° boundary rays split into 4 terrain-draped segments each
+      for (const sideSign of [-1, 1] as const) {
+        const ang = reg.yawRad + sideSign * arcHalf;
+        const sx = Math.sin(ang);
+        const sz = Math.cos(ang);
+        const raySegs = 4;
+        for (let ri = 0; ri < raySegs; ri++) {
+          const r0 = minR + ((maxR - minR) * ri) / raySegs;
+          const r1 = minR + ((maxR - minR) * (ri + 0.82)) / raySegs;
+          pushGroundSegment(reg.x + sx * r0, reg.z + sz * r0, reg.x + sx * r1, reg.z + sz * r1, 0.34, arcCol);
+        }
+      }
+      // Outer max-range firing arc
+      const arcSegs = 6;
+      for (let ai = 0; ai < arcSegs; ai++) {
+        const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / arcSegs;
+        const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / arcSegs;
+        pushGroundSegment(
+          reg.x + Math.sin(a0) * maxR,
+          reg.z + Math.cos(a0) * maxR,
+          reg.x + Math.sin(a1) * maxR,
+          reg.z + Math.cos(a1) * maxR,
+          0.52,
+          arcCol,
+        );
+      }
+      // Inner dead-zone arc (red) for mortars & field artillery minimum range
+      if (def.ranged.minRangeM >= 8) {
+        const minSegs = 4;
+        for (let ai = 0; ai < minSegs; ai++) {
+          const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / minSegs;
+          const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / minSegs;
+          pushGroundSegment(
+            reg.x + Math.sin(a0) * minR,
+            reg.z + Math.cos(a0) * minR,
+            reg.x + Math.sin(a1) * minR,
+            reg.z + Math.cos(a1) * minR,
+            0.42,
+            COL_INVALID,
+          );
+        }
+      }
+    }
+
+    // 3D survey dashes along planned roads awaiting stone
+    for (const rd of state.roads) {
+      if (!rd.planned) continue;
+      const dx = rd.x1 - rd.x0;
+      const dz = rd.z1 - rd.z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 1) continue;
+      const ux = dx / len;
+      const uz = dz / len;
+      for (let d = 0.6; d < len - 0.4 && lineCount < 256; d += 5.2) {
+        const dEnd = Math.min(len - 0.2, d + 2.6);
+        pushGroundSegment(rd.x0 + ux * d, rd.z0 + uz * d, rd.x0 + ux * dEnd, rd.z0 + uz * dEnd, 0.85, colPlannedRoad);
+      }
+    }
+
     finalizeBatch(horseMesh, horseCount);
     finalizeBatch(cannonMesh, cannonCount);
     finalizeBatch(crateMesh, crateCount);
@@ -1039,6 +1142,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     finalizeBatch(bannerMeshes[1], bannerCounts[1]);
     finalizeBatch(bannerMeshes[2], bannerCounts[2]);
     finalizeBatch(ringMesh, ringCount);
+    finalizeBatch(tacticalLineMesh, lineCount);
   };
 
   return {
@@ -1057,6 +1161,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         bannerMeshes[1],
         bannerMeshes[2],
         ringMesh,
+        tacticalLineMesh,
       ]) {
         scene.remove(m);
       }

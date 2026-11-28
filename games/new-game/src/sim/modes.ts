@@ -160,9 +160,10 @@ export function applyMissionSetup(
     state.sides[0].stock.gold = Math.max(state.sides[0].stock.gold, carryOver.gold + 200);
     for (let i = 0; i < carryOver.regiments.length; i++) {
       const cr = carryOver.regiments[i]!;
-      const sx = missionId === 5 ? -24 + (i % 4) * 16 : px + 24 + (i % 4) * 11;
-      const sz = missionId === 5 ? 142 + Math.floor(i / 4) * 12 : pz - 16 + Math.floor(i / 4) * 14;
-      const syaw = missionId === 5 ? Math.PI : Math.PI * 0.5;
+      const isFortressCamp = missionId === 5 || missionId === 6;
+      const sx = isFortressCamp ? -24 + (i % 4) * 16 : px + 24 + (i % 4) * 11;
+      const sz = isFortressCamp ? 142 + Math.floor(i / 4) * 12 : pz - 16 + Math.floor(i / 4) * 14;
+      const syaw = isFortressCamp ? Math.PI : Math.PI * 0.5;
       spawnRegiment(state, 0, cr.unitType, sx, sz, syaw, {
         count: cr.aliveMen,
         kills: cr.kills,
@@ -427,6 +428,114 @@ export function applyMissionSetup(
     spawnRegiment(state, 1, 'musketeers', 32, -8, 0, { count: scaleEnemyMen(16), noUpkeep: true, scenarioTag: 'm6_bailey' });
 
     pushAlert(state, 0, 'missionInfo', 0, 160, 'M6: Silence the Era 2 bastion culverins & crush the Gunpowder Guard');
+  } else if (missionId === 7) {
+    // Mission 7: Grand Battery (Era 3 — 19th Century open-field decisive battle on 'openField')
+    const keepL5Hp = ECONOMY.keepLevels[4]!.maxHp;
+    const p0Keep = findKeep(state, 0);
+    const p1Keep = findKeep(state, 1);
+    const px = p0Keep?.x ?? -145;
+    const pz = p0Keep?.z ?? 0;
+    const ex = p1Keep?.x ?? 145;
+    const ez = p1Keep?.z ?? 0;
+
+    for (const b of state.buildings) {
+      if (b.type === 'keep') {
+        b.level = 5;
+        b.maxHp = keepL5Hp;
+        b.hp = keepL5Hp;
+      } else if (b.type === 'barracks') {
+        b.level = 5;
+      }
+    }
+
+    // Add Era 3 military-industrial base for Player (Gun Foundry L5, Gunsmith, Powder Mill, Manufactory)
+    const m7Sites: readonly (readonly [BuildingTypeId, number, number, 1 | 2 | 3 | 4 | 5])[] = [
+      ['gunFoundry', px + 20, pz - 18, 5],
+      ['gunsmith', px + 18, pz + 18, 5],
+      ['powderMill', px - 18, pz + 20, 5],
+      ['manufactory', px - 22, pz - 20, 5],
+    ];
+    for (const [bType, bx, bz, lvl] of m7Sites) {
+      const bDef = BUILDING_DEFS[bType];
+      state.buildings.push({
+        id: state.nextEntityId++,
+        side: 0,
+        type: bType,
+        level: lvl,
+        x: bx,
+        z: bz,
+        yawRad: Math.PI * 0.5,
+        hp: bDef.maxHp * 2,
+        maxHp: bDef.maxHp * 2,
+        buildProgress: 1,
+        buildCostNeeded: {},
+        buildCostDelivered: {},
+        upgradingToLevel: null,
+        upgradeTimerS: 0,
+        paused: false,
+        status: 'idle',
+        inputs: {},
+        yard: {},
+        pendingOrders: 0,
+        residents: 0,
+        houseFoodRations: 0,
+        houseWineCasks: 0,
+        hungry: false,
+        growthTimerS: 0,
+        cycleTimerS: 0,
+        yardFullTimerS: 0,
+        strips: [],
+        recruitQueue: [],
+        fireCooldownS: 0,
+        garrisonRegimentIds: [],
+        garrisonType: null,
+        garrisonCount: 0,
+      });
+    }
+    state.sides[0].hasManufactory = true;
+
+    const stock = state.sides[0].stock;
+    stock.gold = Math.max(stock.gold, Math.round(1100 * diffCfg.playerStockMul));
+    stock.timber = Math.max(stock.timber, Math.round(180 * diffCfg.playerStockMul));
+    stock.planks = Math.max(stock.planks, Math.round(140 * diffCfg.playerStockMul));
+    stock.stone = Math.max(stock.stone, Math.round(140 * diffCfg.playerStockMul));
+    stock.iron = Math.max(stock.iron, Math.round(110 * diffCfg.playerStockMul));
+    stock.bread = Math.max(stock.bread, Math.round(100 * diffCfg.playerStockMul));
+    stock.muskets = Math.max(stock.muskets, Math.round(48 * diffCfg.playerStockMul));
+    stock.powder = Math.max(stock.powder, Math.round(96 * diffCfg.playerStockMul));
+
+    // Player Era 3 Grand Corps: Line Infantry, Riflemen, Hussars, Horse Guns & Field Guns!
+    spawnRegiment(state, 0, 'fieldGuns', px + 40, pz - 8, Math.PI * 0.5, { count: 2 });
+    spawnRegiment(state, 0, 'horseGuns', px + 40, pz + 10, Math.PI * 0.5, { count: 2 });
+    if (state.regiments.filter((r) => r.side === 0 && UNIT_DEFS[r.unitType].unitClass !== 'siege').length === 0) {
+      const corps: readonly [UnitTypeId, number, number][] = [
+        ['lineInfantry', px + 54, pz - 16],
+        ['lineInfantry', px + 54, pz + 16],
+        ['riflemen', px + 62, pz - 32],
+        ['riflemen', px + 62, pz + 32],
+        ['hussars', px + 46, pz - 42],
+        ['hussars', px + 46, pz + 42],
+      ];
+      for (const [ut, rx, rz] of corps) {
+        spawnRegiment(state, 0, ut, rx, rz, Math.PI * 0.5, { count: 14 });
+      }
+    }
+
+    // Crimson Era 3 Imperial Corps & Grand Battery across the open field!
+    spawnRegiment(state, 1, 'fieldGuns', ex - 44, ez - 12, -Math.PI * 0.5, { count: 2, noUpkeep: true, scenarioTag: 'm7_battery' });
+    spawnRegiment(state, 1, 'fieldGuns', ex - 44, ez + 12, -Math.PI * 0.5, { count: 2, noUpkeep: true, scenarioTag: 'm7_battery' });
+    spawnRegiment(state, 1, 'horseGuns', ex - 36, ez, -Math.PI * 0.5, { count: 2, noUpkeep: true, scenarioTag: 'm7_battery' });
+    spawnRegiment(state, 1, 'lineInfantry', ex - 58, ez - 22, -Math.PI * 0.5, { count: scaleEnemyMen(16), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'lineInfantry', ex - 58, ez, -Math.PI * 0.5, { count: scaleEnemyMen(16), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'lineInfantry', ex - 58, ez + 22, -Math.PI * 0.5, { count: scaleEnemyMen(16), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'riflemen', ex - 68, ez - 36, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'riflemen', ex - 68, ez + 36, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'cuirassiers', ex - 50, ez - 46, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'cuirassiers', ex - 50, ez + 46, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_guard' });
+    spawnRegiment(state, 1, 'hussars', ex - 30, ez - 66, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_flank' });
+    spawnRegiment(state, 1, 'hussars', ex - 30, ez + 66, -Math.PI * 0.5, { count: scaleEnemyMen(12), noUpkeep: true, scenarioTag: 'm7_flank' });
+
+    pushAlert(state, 0, 'missionInfo', px, pz, 'M7: Break the Imperial Grand Battery & destroy the Crimson Era 3 Corps');
   }
 }
 
@@ -816,6 +925,48 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
           sc.fortressBreachedAtS <= 720 &&
           sc.playerCannonsLost === 0;
         sc.starsEarned = fastAndSafe ? 3 : 2;
+      }
+      return;
+    }
+
+    if (m === 7) {
+      const p0Regs = state.regiments.filter((r) => r.side === 0 && countAliveSoldiers(r) > 0);
+      if (!p0Keep) {
+        sc.outcome = 'defeat';
+        sc.outcomeReason = 'keepLost';
+        return;
+      }
+      if (p0Regs.length === 0) {
+        sc.playerNoRegimentsS += dtS;
+        if (sc.playerNoRegimentsS >= 60) {
+          sc.outcome = 'defeat';
+          sc.outcomeReason = 'armyLost';
+          return;
+        }
+      } else {
+        sc.playerNoRegimentsS = 0;
+      }
+
+      // Trigger 1: Minute 8 Hussar flank charge sweeping toward player artillery/Keep!
+      if (state.timeS >= 480 && !sc.firedTriggers.includes('m7_flank')) {
+        sc.firedTriggers.push('m7_flank');
+        const flankers = state.regiments.filter((r) => r.scenarioTag === 'm7_flank' && countAliveSoldiers(r) > 0);
+        const playerGun = p0Regs.find((r) => UNIT_DEFS[r.unitType].unitClass === 'siege');
+        if (flankers.length > 0) {
+          orderRegimentsTo(flankers, playerGun ? playerGun.x : p0Keep.x, playerGun ? playerGun.z : p0Keep.z, playerGun ? undefined : p0Keep.id);
+          pushAlert(state, 0, 'waveIncoming', flankers[0]!.x, flankers[0]!.z, 'Crimson Hussars charging your flanks!');
+        }
+      }
+
+      // Victory: Crimson Keep destroyed OR all Imperial Guard & Grand Battery regiments defeated!
+      const enemyKeep = findKeep(state, 1);
+      const imperialLeft = state.regiments.filter(
+        (r) => (r.scenarioTag === 'm7_guard' || r.scenarioTag === 'm7_battery') && countAliveSoldiers(r) > 0,
+      );
+      if (!enemyKeep || imperialLeft.length === 0) {
+        sc.outcome = 'victory';
+        sc.outcomeReason = 'imperialCorpsBroken';
+        sc.starsEarned = sc.playerCannonsLost === 0 && state.sides[0].buildingsLost === 0 ? 3 : 2;
       }
       return;
     }
