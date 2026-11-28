@@ -12,12 +12,14 @@
 import {
   BoxGeometry,
   BufferAttribute,
+  BufferGeometry,
   Color,
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
   DynamicDrawUsage,
   Euler,
+  Float32BufferAttribute,
   IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -28,10 +30,26 @@ import {
   RingGeometry,
   SphereGeometry,
   Vector3,
-  type BufferGeometry,
   type Scene,
 } from 'three/webgpu';
-import { abs, attribute, dot, float, normalView, pow, vec3 } from 'three/tsl';
+import {
+  abs,
+  attribute,
+  clamp,
+  cos,
+  dot,
+  float,
+  max,
+  mix,
+  normalView,
+  positionLocal,
+  pow,
+  sin,
+  smoothstep,
+  uniform,
+  uv,
+  vec3,
+} from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
 import { BUILDING_DEFS, GUNS, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
@@ -263,61 +281,232 @@ function buildArtilleryGeometry(): BufferGeometry {
   return mergePartGeos(parts);
 }
 
-/** Medieval regiment banner standard with distinct heraldic silhouette per faction (gonfalon, swallowtail, guidon). */
-function buildBannerGeometry(shape: 'gonfalon' | 'swallowtail' | 'guidon'): BufferGeometry {
+/**
+ * Realistic tessellated medieval & Early Modern heraldic standard (oak pole, brass spear finial,
+ * mounting rings, and 14x8 subdivided cloth grid with heraldic border/stripes and per-vertex `aCloth`
+ * weights `[flutter01, tintMix]` so the GPU TSL wind shader ripples the fabric while keeping the pole rigid).
+ */
+export function buildBannerGeometry(shape: 'gonfalon' | 'swallowtail' | 'guidon'): BufferGeometry {
   const parts: BufferGeometry[] = [];
-  const pole = new CylinderGeometry(0.032, 0.042, 3.45, 6);
-  pole.translate(0, 1.725, 0);
-  parts.push(pole);
 
-  const finial = new ConeGeometry(0.075, 0.28, 5);
-  finial.translate(0, 3.58, 0);
-  parts.push(finial);
+  const addRigidPart = (raw: BufferGeometry, hex: number): void => {
+    const g = raw.index ? raw.toNonIndexed() : raw.clone();
+    raw.dispose();
+    if (!g.getAttribute('normal')) g.computeVertexNormals();
+    const count = g.getAttribute('position').count;
+    if (!g.getAttribute('uv')) {
+      g.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
+    }
+    const c = new Color(hex);
+    const colArr = new Float32Array(count * 3);
+    const clothArr = new Float32Array(count * 2); // [0, 0] -> rigid, untinted by faction color
+    for (let i = 0; i < count; i++) {
+      colArr[i * 3] = c.r;
+      colArr[i * 3 + 1] = c.g;
+      colArr[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new Float32BufferAttribute(colArr, 3));
+    g.setAttribute('aCloth', new Float32BufferAttribute(clothArr, 2));
+    for (const k of Object.keys(g.attributes)) {
+      if (k !== 'position' && k !== 'normal' && k !== 'uv' && k !== 'color' && k !== 'aCloth') {
+        g.deleteAttribute(k);
+      }
+    }
+    parts.push(g);
+  };
 
-  const crossbar = new CylinderGeometry(0.025, 0.025, 0.95, 5);
-  crossbar.rotateZ(Math.PI * 0.5);
-  crossbar.translate(0.45, 3.24, 0);
-  parts.push(crossbar);
+  // Tapered oak spear pole (3.55 m) + brass spearhead finial + decorative collar rings
+  const pole = new CylinderGeometry(0.028, 0.04, 3.55, 7);
+  pole.translate(0, 1.775, 0);
+  addRigidPart(pole, 0x5d3f25);
 
+  const collar = new CylinderGeometry(0.056, 0.056, 0.08, 8);
+  collar.translate(0, 3.52, 0);
+  addRigidPart(collar, 0xcfa94a);
+
+  const finial = new ConeGeometry(0.068, 0.34, 6);
+  finial.translate(0, 3.72, 0);
+  addRigidPart(finial, 0xd8b85c);
+
+  // Small brass binding rings attaching cloth edge to the pole
+  for (const ry of [3.34, 2.98, 2.62]) {
+    const ring = new CylinderGeometry(0.044, 0.044, 0.045, 7);
+    ring.translate(0, ry, 0);
+    addRigidPart(ring, 0xc49c3e);
+  }
   if (shape === 'gonfalon') {
-    // Side 0 (Cobalt): tall rectangular medieval gonfalon with twin bottom lappets
-    const cloth = new BoxGeometry(0.86, 0.92, 0.045);
-    cloth.translate(0.44, 2.76, 0);
-    parts.push(cloth);
-    const lapL = new BoxGeometry(0.32, 0.34, 0.042);
-    lapL.translate(0.24, 2.15, 0);
-    parts.push(lapL);
-    const lapR = new BoxGeometry(0.32, 0.34, 0.042);
-    lapR.translate(0.64, 2.15, 0);
-    parts.push(lapR);
-  } else if (shape === 'swallowtail') {
-    // Side 1 (Crimson): split twin-tail swallowtail war pennant
-    const cloth = new BoxGeometry(0.84, 0.68, 0.045);
-    cloth.translate(0.43, 2.88, 0);
-    parts.push(cloth);
-    const tailTop = new ConeGeometry(0.18, 0.56, 4);
-    tailTop.rotateZ(-Math.PI * 0.5);
-    tailTop.scale(1.0, 1.0, 0.2);
-    tailTop.translate(1.06, 3.04, 0);
-    parts.push(tailTop);
-    const tailBot = new ConeGeometry(0.18, 0.56, 4);
-    tailBot.rotateZ(-Math.PI * 0.5);
-    tailBot.scale(1.0, 1.0, 0.2);
-    tailBot.translate(1.06, 2.72, 0);
-    parts.push(tailBot);
-  } else {
-    // Side 2 (Ochre): long tapered triangular cavalry guidon
-    const cloth = new BoxGeometry(0.48, 0.68, 0.045);
-    cloth.translate(0.25, 2.88, 0);
-    parts.push(cloth);
-    const tip = new ConeGeometry(0.34, 0.95, 4);
-    tip.rotateZ(-Math.PI * 0.5);
-    tip.scale(1.0, 1.0, 0.16);
-    tip.translate(0.95, 2.88, 0);
-    parts.push(tip);
+    // Short top crossbar finial for medieval gonfalon
+    const bar = new CylinderGeometry(0.02, 0.02, 0.38, 6);
+    bar.rotateZ(Math.PI * 0.5);
+    bar.translate(0.19, 3.38, 0);
+    addRigidPart(bar, 0xc7a042);
   }
 
-  return mergePartGeos(parts);
+  // Subdivided 14x8 fluttering cloth mesh extending along +X from the pole
+  const nx = 14;
+  const ny = 8;
+  const clothLen = shape === 'guidon' ? 1.58 : shape === 'swallowtail' ? 1.46 : 1.32;
+  const yCenter = shape === 'gonfalon' ? 2.86 : 2.94;
+  const baseHeight = shape === 'gonfalon' ? 0.94 : shape === 'swallowtail' ? 0.82 : 0.78;
+  const xStart = 0.04;
+
+  const isCellSolid = (uc: number, vc: number): boolean => {
+    if (shape === 'gonfalon') {
+      // Three distinct streaming medieval tongues on the trailing third (u > 0.68)
+      if (uc > 0.68) {
+        const inGap1 = vc > 0.28 && vc < 0.37;
+        const inGap2 = vc > 0.63 && vc < 0.72;
+        if (inGap1 || inGap2) return false;
+      }
+      return true;
+    }
+    if (shape === 'swallowtail') {
+      // Deep crisp V-notch cut from the trailing edge (u > 0.54)
+      if (uc > 0.54) {
+        const notchHalf = ((uc - 0.54) / 0.46) * 0.39;
+        if (Math.abs(vc - 0.5) < notchHalf) return false;
+      }
+      return true;
+    }
+    // Cavalry guidon: small forked split at the very tip (u > 0.76)
+    if (uc > 0.76) {
+      const forkHalf = ((uc - 0.76) / 0.24) * 0.26;
+      if (Math.abs(vc - 0.5) < forkHalf) return false;
+    }
+    return true;
+  };
+
+  const sampleClothVertex = (
+    u: number,
+    v: number,
+  ): { x: number; y: number; z: number; r: number; g: number; b: number; tintMix: number } => {
+    const x = xStart + u * clothLen;
+    let halfH = baseHeight * 0.5;
+    if (shape === 'guidon') {
+      // Taper gracefully from hoist (u=0) to narrow forked tip (u=1)
+      halfH = baseHeight * 0.5 * (1.0 - 0.74 * Math.pow(u, 0.92));
+    } else if (shape === 'gonfalon' && u > 0.72) {
+      // Slight taper at tongue tips
+      halfH *= 1.0 - 0.06 * ((u - 0.72) / 0.28);
+    }
+    // Gentle catenary gravity droop + subtle static ripple so paused flags still look like soft cloth
+    const droop = -0.11 * u * u;
+    const y = yCenter + (v - 0.5) * 2.0 * halfH + droop;
+    const z = Math.sin(u * Math.PI * 1.35) * 0.025 * u;
+
+    // Heraldic motif & gold hem trim encoded in vertex color + tintMix
+    const borderEdge = v < 0.11 || v > 0.89 || u < 0.055 || (u > 0.93 && shape !== 'guidon');
+    let r = 0.95;
+    let g = 0.94;
+    let b = 0.91;
+    let tintMix = 1.0;
+
+    // Subtle fabric crease AO near the hoist
+    const hoistAo = 0.82 + 0.18 * Math.min(1, u * 4.0);
+    r *= hoistAo;
+    g *= hoistAo;
+    b *= hoistAo;
+
+    if (borderEdge) {
+      // Woven gold brocade border trim
+      r = 0.82;
+      g = 0.64;
+      b = 0.22;
+      tintMix = 0.18;
+    } else if (shape === 'gonfalon') {
+      // Pale silver-gold Nordic/heraldic cross on Cobalt gonfalon
+      const onCross = (Math.abs(u - 0.34) < 0.065 && v > 0.16 && v < 0.84) || (Math.abs(v - 0.5) < 0.085 && u > 0.10 && u < 0.62);
+      if (onCross) {
+        r = 0.92;
+        g = 0.84;
+        b = 0.58;
+        tintMix = 0.12;
+      }
+    } else if (shape === 'swallowtail') {
+      // Bold central heraldic chevron/band across Crimson swallowtail
+      if (Math.abs(v - 0.5) < 0.11 && u > 0.08 && u < 0.56) {
+        r = 0.88;
+        g = 0.74;
+        b = 0.34;
+        tintMix = 0.22;
+      }
+    } else {
+      // Diagonal cavalry stripe on Ochre guidon
+      if (Math.abs(v - (0.35 + u * 0.3)) < 0.12 && u > 0.1 && u < 0.74) {
+        r = 0.24;
+        g = 0.21;
+        b = 0.18;
+        tintMix = 0.35;
+      }
+    }
+
+    return { x, y, z, r, g, b, tintMix };
+  };
+
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uvs: number[] = [];
+  const col: number[] = [];
+  const clothAttr: number[] = [];
+
+  const pushTri = (u0: number, v0: number, u1: number, v1: number, u2: number, v2: number): void => {
+    const p0 = sampleClothVertex(u0, v0);
+    const p1 = sampleClothVertex(u1, v1);
+    const p2 = sampleClothVertex(u2, v2);
+    const ax = p1.x - p0.x;
+    const ay = p1.y - p0.y;
+    const az = p1.z - p0.z;
+    const bx = p2.x - p0.x;
+    const by = p2.y - p0.y;
+    const bz = p2.z - p0.z;
+    let nxV = ay * bz - az * by;
+    let nyV = az * bx - ax * bz;
+    let nzV = ax * by - ay * bx;
+    const nLen = Math.hypot(nxV, nyV, nzV) || 1;
+    nxV /= nLen;
+    nyV /= nLen;
+    nzV /= nLen;
+
+    for (const [pt, uu, vv] of [
+      [p0, u0, v0],
+      [p1, u1, v1],
+      [p2, u2, v2],
+    ] as const) {
+      pos.push(pt.x, pt.y, pt.z);
+      nor.push(nxV, nyV, nzV);
+      uvs.push(uu, vv);
+      col.push(pt.r, pt.g, pt.b);
+      clothAttr.push(uu, pt.tintMix);
+    }
+  };
+
+  for (let ix = 0; ix < nx; ix++) {
+    const u0 = ix / nx;
+    const u1 = (ix + 1) / nx;
+    const uc = (u0 + u1) * 0.5;
+    for (let iy = 0; iy < ny; iy++) {
+      const v0 = iy / ny;
+      const v1 = (iy + 1) / ny;
+      const vc = (v0 + v1) * 0.5;
+      if (!isCellSolid(uc, vc)) continue;
+      pushTri(u0, v0, u1, v0, u1, v1);
+      pushTri(u0, v0, u1, v1, u0, v1);
+    }
+  }
+
+  const clothGeo = new BufferGeometry();
+  clothGeo.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  clothGeo.setAttribute('normal', new Float32BufferAttribute(nor, 3));
+  clothGeo.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+  clothGeo.setAttribute('color', new Float32BufferAttribute(col, 3));
+  clothGeo.setAttribute('aCloth', new Float32BufferAttribute(clothAttr, 2));
+  parts.push(clothGeo);
+
+  const merged = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (!merged) throw new Error('Failed to merge realistic banner geometry');
+  merged.computeBoundingSphere();
+  return merged;
 }
 
 function makeInstanced(
@@ -449,15 +638,72 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   const flashMesh = makeInstanced(scene, 'Fx_MuzzleFlash', flashGeo, flashMat, 36, false);
   flashMesh.renderOrder = 7;
 
-  // 7. Distinct Regiment Heraldic Standards per faction (Side 0 gonfalon, Side 1 swallowtail, Side 2 guidon; cap 64 each)
-  const bannerGeo0 = buildBannerGeometry('gonfalon');
-  const bannerGeo1 = buildBannerGeometry('swallowtail');
-  const bannerGeo2 = buildBannerGeometry('guidon');
-  geos.push(bannerGeo0, bannerGeo1, bannerGeo2);
+  // 7. Realistic Wind-Rippling Heraldic Standards per faction (Side 0 gonfalon, Side 1 swallowtail, Side 2 guidon; cap 64 each)
+  const uBannerTime = uniform(0);
+  const bannerMat = new MeshStandardNodeMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.08,
+    side: DoubleSide,
+  });
+  bannerMat.name = 'MarchlandCombatFxClothBanner';
+  {
+    const clothInfo = attribute('aCloth', 'vec2');
+    const w = clothInfo.x;
+    const tintMix = clothInfo.y;
+    const windInfo = attribute('aWind', 'vec2');
+    const phase = windInfo.x;
+    const boost = windInfo.y;
+    const gust = float(0.76).add(sin(uBannerTime.mul(1.4).add(phase.mul(0.7))).mul(0.28)).mul(boost);
+    const arg1 = w.mul(7.6).sub(uBannerTime.mul(7.2)).add(phase);
+    const arg2 = w.mul(16.2).sub(uBannerTime.mul(12.4)).add(uv().y.mul(3.4)).add(phase.mul(1.9));
+    const waveZ = sin(arg1).mul(0.185).add(sin(arg2).mul(0.055)).mul(pow(max(w, float(0.0001)), float(1.18))).mul(gust);
+    const pullX = abs(waveZ).mul(-0.26);
+    const droopMod = max(float(0.25), float(1.15).sub(gust.mul(0.42)));
+    const waveY = cos(arg1.mul(0.85)).mul(0.048).mul(w).mul(gust).sub(w.mul(w).mul(0.12).mul(droopMod));
+    bannerMat.positionNode = positionLocal.add(vec3(pullX, waveY, waveZ));
+
+    const baseCol = attribute('color', 'vec3');
+    const tintCol = attribute('aTint', 'vec3');
+    const foldWave = float(0.87).add(cos(arg1).mul(0.15)).add(cos(arg2).mul(0.05));
+    const foldShade = mix(float(1.0), foldWave, smoothstep(float(0.04), float(0.22), w));
+    const finalCol = mix(baseCol, baseCol.mul(tintCol), tintMix).mul(foldShade);
+    bannerMat.colorNode = clamp(finalCol, vec3(0.015), vec3(0.96));
+  }
+  mats.push(bannerMat);
+
+  const makeBannerPool = (
+    name: string,
+    shape: 'gonfalon' | 'swallowtail' | 'guidon',
+  ): { mesh: InstancedMesh; tintAttr: InstancedBufferAttribute; windAttr: InstancedBufferAttribute } => {
+    const geo = buildBannerGeometry(shape);
+    const tintArr = new Float32Array(64 * 3);
+    tintArr[0] = 1;
+    tintArr[1] = 1;
+    tintArr[2] = 1;
+    const tintAttr = new InstancedBufferAttribute(tintArr, 3);
+    tintAttr.setUsage(DynamicDrawUsage);
+    const windArr = new Float32Array(64 * 2);
+    windArr[0] = 0;
+    windArr[1] = 1;
+    const windAttr = new InstancedBufferAttribute(windArr, 2);
+    windAttr.setUsage(DynamicDrawUsage);
+    geo.setAttribute('aTint', tintAttr);
+    geo.setAttribute('aWind', windAttr);
+    geos.push(geo);
+    const mesh = makeInstanced(scene, name, geo, bannerMat, 64, true);
+    return { mesh, tintAttr, windAttr };
+  };
+
+  const bannerPools = [
+    makeBannerPool('Fx_RegimentBanners_Cobalt', 'gonfalon'),
+    makeBannerPool('Fx_RegimentBanners_Crimson', 'swallowtail'),
+    makeBannerPool('Fx_RegimentBanners_Ochre', 'guidon'),
+  ] as const;
   const bannerMeshes: readonly [InstancedMesh, InstancedMesh, InstancedMesh] = [
-    makeInstanced(scene, 'Fx_RegimentBanners_Cobalt', bannerGeo0, solidMat, 64, false),
-    makeInstanced(scene, 'Fx_RegimentBanners_Crimson', bannerGeo1, solidMat, 64, false),
-    makeInstanced(scene, 'Fx_RegimentBanners_Ochre', bannerGeo2, solidMat, 64, false),
+    bannerPools[0].mesh,
+    bannerPools[1].mesh,
+    bannerPools[2].mesh,
   ];
 
   // 8. Sleek Tactical Ground Rings (cap 256)
@@ -607,6 +853,13 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     if (!paused && dtS > 0) {
       animClockS += dtS;
     }
+    uBannerTime.value = animClockS;
+
+    // Global battlefield wind vector (shifts organically over time so all banners flutter in unison!)
+    const windAngle = 0.42 + Math.sin(animClockS * 0.28) * 0.16;
+    const windSpeed = 4.2 + Math.sin(animClockS * 0.55) * 1.1;
+    const windX = Math.cos(windAngle) * windSpeed;
+    const windZ = Math.sin(windAngle) * windSpeed;
 
     let horseCount = 0;
     let cannonCount = 0;
@@ -659,28 +912,37 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         }
       }
 
-      // Regiment heraldic standard (distinct shape per faction; taller gold-trimmed standard for the Army Captain!)
+      // Regiment heraldic standard: aligns with global wind + unit travel slipstream, ripples physically in TSL!
       const bSide = reg.side;
       const bIdx = bannerCounts[bSide];
       if (bIdx < 64) {
-        const bMesh = bannerMeshes[bSide];
+        const pool = bannerPools[bSide];
         const by = heightAt(reg.x, reg.z);
-        const flutter = Math.sin(animClockS * 4.5 + reg.id * 1.7) * 0.14;
+        // Apparent wind = ambient wind minus regiment travel velocity (charging cavalry streams its banner backward!)
+        const appX = windX - Math.sin(reg.yawRad) * reg.currentSpeedMs * 0.72;
+        const appZ = windZ - Math.cos(reg.yawRad) * reg.currentSpeedMs * 0.72;
+        const appSpeed = Math.hypot(appX, appZ);
+        const flagYaw = Math.atan2(-appZ, appX) + Math.sin(animClockS * 2.1 + reg.id * 1.9) * 0.08;
+        const poleTilt = Math.min(0.18, reg.currentSpeedMs * 0.022);
         TEMP_POS.set(reg.x, by, reg.z);
-        TEMP_QUAT.setFromAxisAngle(UP, reg.yawRad + flutter);
+        TEMP_EULER.set(0, flagYaw, poleTilt, 'YXZ');
+        TEMP_QUAT.setFromEuler(TEMP_EULER);
         const capMul = reg.isArmyCaptain && !reg.routing ? 1.24 : 1.0;
-        const moraleScale = (reg.routing ? 0.72 : 0.88 + (reg.morale / Math.max(1, reg.maxMorale)) * 0.22) * capMul;
+        const moraleScale = (reg.routing ? 0.76 : 0.90 + (reg.morale / Math.max(1, reg.maxMorale)) * 0.18) * capMul;
         TEMP_SCALE.set(moraleScale, moraleScale, moraleScale);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
-        bMesh.setMatrixAt(bIdx, TEMP_MAT);
+        pool.mesh.setMatrixAt(bIdx, TEMP_MAT);
+
         const col = reg.routing ? COL_ROUT : bSide === 0 ? COL_COBALT : bSide === 1 ? COL_CRIMSON : COL_OCHRE;
         if (!reg.routing && (reg.isArmyCaptain || reg.veteranTier > 0)) {
-          const goldBlend = reg.isArmyCaptain ? 0.52 : reg.veteranTier === 2 ? 0.42 : 0.22;
+          const goldBlend = reg.isArmyCaptain ? 0.36 : reg.veteranTier === 2 ? 0.28 : 0.15;
           COL_TMP.copy(col).lerp(COL_GOLD, goldBlend);
-          bMesh.setColorAt(bIdx, COL_TMP);
         } else {
-          bMesh.setColorAt(bIdx, col);
+          COL_TMP.copy(col);
         }
+        pool.tintAttr.setXYZ(bIdx, COL_TMP.r, COL_TMP.g, COL_TMP.b);
+        const gustBoost = Math.max(0.7, Math.min(1.85, (appSpeed / 4.2) * (reg.routing ? 0.75 : 1.0)));
+        pool.windAttr.setXY(bIdx, (reg.id * 2.37) % 6.283, gustBoost);
         bannerCounts[bSide] = bIdx + 1;
       }
 
@@ -698,12 +960,13 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       }
     }
 
-    // Heraldic faction standard flying atop each standing Keep (tracks L1..L5 tower/dome crest!)
+    // Heraldic faction standard flying atop each standing Keep (tracks L1..L5 tower/dome crest & high-altitude wind!)
     for (const b of state.buildings) {
       if (b.type !== 'keep' || b.hp <= 0 || b.buildProgress < 1 || b.isFortressDonzon) continue;
       const bSide = b.side;
       const bIdx = bannerCounts[bSide];
       if (bIdx >= 64) continue;
+      const pool = bannerPools[bSide];
       const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
       const km = KEEP_LEVEL_METRICS[kl];
       const c = Math.cos(b.yawRad);
@@ -711,17 +974,18 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       const wx = b.x + km.bannerX * c + km.bannerZ * s;
       const wz = b.z - km.bannerX * s + km.bannerZ * c;
       const wy = heightAt(b.x, b.z) + km.bannerY;
-      const flutter = Math.sin(animClockS * 3.8 + b.id * 2.1) * 0.16;
-      const scale = 0.85 + kl * 0.1;
+      const flagYaw = Math.atan2(-windZ, windX) + Math.sin(animClockS * 1.9 + b.id * 2.1) * 0.09;
+      const scale = 0.92 + kl * 0.1;
       TEMP_POS.set(wx, wy, wz);
-      TEMP_QUAT.setFromAxisAngle(UP, b.yawRad + Math.PI * 0.5 + flutter);
+      TEMP_QUAT.setFromAxisAngle(UP, flagYaw);
       TEMP_SCALE.set(scale, scale, scale);
       TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
-      const bMesh = bannerMeshes[bSide];
-      bMesh.setMatrixAt(bIdx, TEMP_MAT);
+      pool.mesh.setMatrixAt(bIdx, TEMP_MAT);
       const col = bSide === 0 ? COL_COBALT : bSide === 1 ? COL_CRIMSON : COL_OCHRE;
-      COL_TMP.copy(col).lerp(COL_GOLD, kl >= 4 ? 0.25 : 0.12);
-      bMesh.setColorAt(bIdx, COL_TMP);
+      COL_TMP.copy(col).lerp(COL_GOLD, kl >= 4 ? 0.18 : 0.08);
+      pool.tintAttr.setXYZ(bIdx, COL_TMP.r, COL_TMP.g, COL_TMP.b);
+      // Rooftop flags catch brisker wind!
+      pool.windAttr.setXY(bIdx, (b.id * 3.13) % 6.283, 1.32);
       bannerCounts[bSide] = bIdx + 1;
     }
 
@@ -1166,9 +1430,18 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     finalizeBatch(shellMesh, shellCount);
     finalizeBatch(puffMesh, puffCount);
     finalizeBatch(flashMesh, flashCount);
-    finalizeBatch(bannerMeshes[0], bannerCounts[0]);
-    finalizeBatch(bannerMeshes[1], bannerCounts[1]);
-    finalizeBatch(bannerMeshes[2], bannerCounts[2]);
+    for (let bi = 0; bi < 3; bi++) {
+      const bp = bannerPools[bi]!;
+      const cnt = bannerCounts[bi]!;
+      const uploadCnt = Math.max(1, cnt);
+      bp.tintAttr.clearUpdateRanges();
+      bp.tintAttr.addUpdateRange(0, uploadCnt * 3);
+      bp.tintAttr.needsUpdate = true;
+      bp.windAttr.clearUpdateRanges();
+      bp.windAttr.addUpdateRange(0, uploadCnt * 2);
+      bp.windAttr.needsUpdate = true;
+      finalizeBatch(bp.mesh, cnt);
+    }
     finalizeBatch(ringMesh, ringCount);
     finalizeBatch(tacticalLineMesh, lineCount);
   };

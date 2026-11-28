@@ -6,6 +6,7 @@ import { countAliveSoldiers, spawnRegiment } from '../src/sim/combat.ts';
 import { inspectBuildingUpgrade } from '../src/sim/commands.ts';
 import { eraOfKeepLevel, eraOfSide, findKeep, greatTaxFactor, greatWorkSpeedFactor, spawnCitizen } from '../src/sim/economy.ts';
 import { SimEngine } from '../src/sim/engine.ts';
+import { buildBannerGeometry } from '../src/render/combatFx.ts';
 import { buildKeepLevelGeometry, KEEP_LEVEL_METRICS } from '../src/render/marchlandBuildings.ts';
 
 function stepSeconds(sim: SimEngine, seconds: number): void {
@@ -542,5 +543,29 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     expect(gunsmith.pendingOrders).toBe(0);
     stepSeconds(sim, 2);
     expect(gunsmith.status).toBe('idle');
+  });
+
+  it('builds tessellated wind-rippling cloth standards (gonfalon, swallowtail, guidon) with rigid poles and fluttering tails', () => {
+    for (const shape of ['gonfalon', 'swallowtail', 'guidon'] as const) {
+      const geo = buildBannerGeometry(shape);
+      const pos = geo.getAttribute('position');
+      const cloth = geo.getAttribute('aCloth');
+      expect(pos.count).toBeGreaterThan(300);
+      expect(geo.getAttribute('normal')).toBeDefined();
+      expect(geo.getAttribute('uv')).toBeDefined();
+      expect(geo.getAttribute('color')).toBeDefined();
+      expect(cloth).toBeDefined();
+
+      let rigidVerts = 0;
+      let maxFlutter = 0;
+      for (let i = 0; i < cloth.count; i++) {
+        const w = cloth.getX(i);
+        if (w === 0) rigidVerts++;
+        if (w > maxFlutter) maxFlutter = w;
+      }
+      expect(rigidVerts).toBeGreaterThan(40); // oak pole + finial + rings stay rigid
+      expect(maxFlutter).toBeCloseTo(1.0, 2); // trailing cloth edge reaches full flutter weight 1.0
+      geo.dispose();
+    }
   });
 });
