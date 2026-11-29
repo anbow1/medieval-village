@@ -120,13 +120,13 @@ describe('Stage 5 full 560 x 560 m Campaign & Skirmish maps', () => {
       const ox = keep.x + 16;
       const oz = keep.z;
 
-      // 1. No town building sits on any of the 3 grid streets: Main Street (z = oz, x >= ox - 6), West Cross (x = ox - 4), East Cross (x = ox + 20)
+      // 1. No town building sits on any of the 3 grid streets: Main Street (z = oz, x >= ox - 6), West Cross (x = ox - 4), East Cross (x = ox + 26)
       for (const b of townBlds) {
         if (b.kind !== 'keep_l1') {
           expect(Math.abs(b.z - oz), `${b.kind} on ${mapId} must not sit on Main High Street`).toBeGreaterThanOrEqual(7);
         }
         expect(Math.abs(b.x - (ox - 4)), `${b.kind} on ${mapId} must not sit on West Cross Street`).toBeGreaterThanOrEqual(6);
-        expect(Math.abs(b.x - (ox + 20)), `${b.kind} on ${mapId} must not sit on East Cross Street`).toBeGreaterThanOrEqual(6);
+        expect(Math.abs(b.x - (ox + 26)), `${b.kind} on ${mapId} must not sit on East Cross Street`).toBeGreaterThanOrEqual(6);
       }
 
       // 2. Every town building has an orthogonal street-aligned orientation and its doorway (+Z local) faces toward its street
@@ -134,9 +134,9 @@ describe('Stage 5 full 560 x 560 m Campaign & Skirmish maps', () => {
         const doorX = b.x + Math.sin(b.yawRad) * 5;
         const doorZ = b.z + Math.cos(b.yawRad) * 5;
         if (Math.abs(Math.sin(b.yawRad)) > 0.5) {
-          // Faces East/West onto Cross Street (x = ox - 4 or x = ox + 20)
-          const before = Math.min(Math.abs(b.x - (ox - 4)), Math.abs(b.x - (ox + 20)));
-          const after = Math.min(Math.abs(doorX - (ox - 4)), Math.abs(doorX - (ox + 20)));
+          // Faces East/West onto Cross Street (x = ox - 4 or x = ox + 26)
+          const before = Math.min(Math.abs(b.x - (ox - 4)), Math.abs(b.x - (ox + 26)));
+          const after = Math.min(Math.abs(doorX - (ox - 4)), Math.abs(doorX - (ox + 26)));
           expect(after, `${b.kind} doorway on ${mapId} should face toward cross street`).toBeLessThan(before);
         } else {
           // Faces North/South onto Main High Street (z = oz)
@@ -192,6 +192,59 @@ describe('Stage 5 full 560 x 560 m Campaign & Skirmish maps', () => {
       expect(southWall, `Gate at (${g.x}, ${g.z}) must connect tightly on south side`).toBe(true);
     }
   });
+
+  it('never overlaps starting buildings with each other, walls, or trees across all 7 campaign missions and showcase maps', async () => {
+    const { SimEngine } = await import('../src/sim/engine.ts');
+    const { BUILDING_DEFS, ECONOMY } = await import('../src/config.ts');
+    const campaignSpecs: readonly (readonly [1 | 2 | 3 | 4 | 5 | 6 | 7, typeof ALL_MAP_IDS[number]])[] = [
+      [1, 'crossing'],
+      [2, 'crossing'],
+      [3, 'valley'],
+      [4, 'valley'],
+      [5, 'fortress'],
+      [6, 'fortress'],
+      [7, 'openField'],
+    ];
+
+    const verifyNoOverlaps = (label: string, sim: InstanceType<typeof SimEngine>): void => {
+      const bs = sim.state.buildings;
+      for (let i = 0; i < bs.length; i++) {
+        const a = bs[i]!;
+        const ra = BUILDING_DEFS[a.type].radiusM;
+        for (let j = i + 1; j < bs.length; j++) {
+          const b = bs[j]!;
+          const rb = BUILDING_DEFS[b.type].radiusM;
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          const minD = ra + rb + ECONOMY.minBuildingClearanceM;
+          expect(
+            dist,
+            `${label}: ${a.type}(${a.x},${a.z}) overlaps ${b.type}(${b.x},${b.z}) (${dist.toFixed(2)} < ${minD.toFixed(2)})`,
+          ).toBeGreaterThanOrEqual(minD);
+        }
+        if (a.type !== 'watchtower') {
+          for (const w of sim.state.walls) {
+            expect(
+              Math.hypot(a.x - w.x, a.z - w.z),
+              `${label}: ${a.type}(${a.x},${a.z}) overlaps wall(${w.x.toFixed(1)},${w.z.toFixed(1)})`,
+            ).toBeGreaterThanOrEqual(ra + 1.0);
+          }
+        }
+        for (const t of sim.state.trees) {
+          expect(
+            Math.hypot(a.x - t.x, a.z - t.z),
+            `${label}: ${a.type}(${a.x},${a.z}) has tree inside footprint`,
+          ).toBeGreaterThanOrEqual(ra);
+        }
+      }
+    };
+
+    for (const [missionId, mapId] of campaignSpecs) {
+      verifyNoOverlaps(`Campaign M${missionId} (${mapId})`, new SimEngine({ mapId, mode: 'campaign', missionId }));
+    }
+    for (const mapId of ALL_MAP_IDS) {
+      verifyNoOverlaps(`Showcase (${mapId})`, new SimEngine({ mapId, mode: 'skirmish', showcaseMode: true }));
+    }
+  }, 45000);
 });
 
 

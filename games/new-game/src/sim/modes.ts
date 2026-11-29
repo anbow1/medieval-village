@@ -54,7 +54,82 @@ export function buildCampaignCarryOver(state: SimWorldState): CampaignCarryOver 
   };
 }
 
-/** Applies Campaign Mission 1–5 starting units, scenario flags, ruins, walls, and carry-over armies! */
+/** Places a completed mission-specific building while guaranteeing >= minBuildingClearanceM from every existing building. */
+function placeMissionBuilding(
+  state: SimWorldState,
+  side: SideId,
+  bType: BuildingTypeId,
+  x: number,
+  z: number,
+  yawRad: number,
+  level: 1 | 2 | 3 | 4 | 5,
+): BuildingEntity {
+  const bDef = BUILDING_DEFS[bType];
+  const r = bDef.radiusM;
+  const isClear = (cx: number, cz: number): boolean => {
+    for (const b of state.buildings) {
+      if (b.hp <= 0) continue;
+      const minD = r + BUILDING_DEFS[b.type].radiusM + ECONOMY.minBuildingClearanceM;
+      if (Math.hypot(cx - b.x, cz - b.z) < minD) return false;
+    }
+    return true;
+  };
+  let px = x;
+  let pz = z;
+  if (!isClear(px, pz)) {
+    outer: for (let rad = 4; rad <= 40; rad += 4) {
+      for (let a = 0; a < 16; a++) {
+        const ang = (a / 16) * Math.PI * 2;
+        const cx = Math.round(x + Math.cos(ang) * rad);
+        const cz = Math.round(z + Math.sin(ang) * rad);
+        if (isClear(cx, cz)) {
+          px = cx;
+          pz = cz;
+          break outer;
+        }
+      }
+    }
+  }
+  const hpMul = level >= 4 ? 2 : 1;
+  const bld: BuildingEntity = {
+    id: state.nextEntityId++,
+    side,
+    type: bType,
+    level,
+    x: px,
+    z: pz,
+    yawRad,
+    hp: bDef.maxHp * hpMul,
+    maxHp: bDef.maxHp * hpMul,
+    buildProgress: 1,
+    buildCostNeeded: {},
+    buildCostDelivered: {},
+    upgradingToLevel: null,
+    upgradeTimerS: 0,
+    paused: false,
+    status: 'idle',
+    inputs: {},
+    yard: {},
+    pendingOrders: 0,
+    residents: 0,
+    houseFoodRations: 0,
+    houseWineCasks: 0,
+    hungry: false,
+    growthTimerS: 0,
+    cycleTimerS: 0,
+    yardFullTimerS: 0,
+    strips: [],
+    recruitQueue: [],
+    fireCooldownS: 0,
+    garrisonRegimentIds: [],
+    garrisonType: null,
+    garrisonCount: 0,
+  };
+  state.buildings.push(bld);
+  return bld;
+}
+
+/** Applies Campaign Mission 1–7 starting units, scenario flags, ruins, walls, and carry-over armies! */
 export function applyMissionSetup(
   state: SimWorldState,
   missionId: CampaignMissionId,
@@ -76,15 +151,7 @@ export function applyMissionSetup(
     });
     state.citizens = state.citizens.filter((c) => !removedIds.has(c.homeBuildingId));
 
-    // Shift market slightly west if right next to Keep spot (118, 0) so buildings never overlap
-    for (const b of state.buildings) {
-      if (b.type === 'market' && Math.hypot(b.x - 118, b.z) < 12) {
-        b.x = 102;
-        b.z = -11;
-      }
-    }
-
-    // Place Player Keep right in the conquered central city with 8 starting residents!
+    // Place Player Keep right in the conquered central city plaza (118, 0) with 8 starting residents!
     const keepDef = BUILDING_DEFS.keep;
     const conqueredKeep: BuildingEntity = {
       id: state.nextEntityId++,
@@ -176,16 +243,16 @@ export function applyMissionSetup(
     // Mission 1: Tribute — 30 min deadline; visible Crimson host across the river watching!
     state.scenario.deadlineS = CAMPAIGN.m1DeadlineS;
     const enemyUnits: readonly (readonly [UnitTypeId, number, number])[] = [
-      ['heavyCav', 96, -18],
-      ['heavyCav', 96, 22],
-      ['swordsmen', 86, -8],
-      ['swordsmen', 86, 8],
-      ['swordsmen', 102, 0],
-      ['halberdiers', 102, -14],
-      ['halberdiers', 102, 16],
-      ['crossbowmen', 114, -10],
-      ['crossbowmen', 114, 4],
-      ['crossbowmen', 114, 18],
+      ['heavyCav', 92, -22],
+      ['heavyCav', 92, 32],
+      ['swordsmen', 86, -4],
+      ['swordsmen', 86, 12],
+      ['swordsmen', 100, 6],
+      ['halberdiers', 94, -2],
+      ['halberdiers', 94, 14],
+      ['crossbowmen', 108, -2],
+      ['crossbowmen', 112, 6],
+      ['crossbowmen', 108, 14],
     ];
     for (const [ut, x, z] of enemyUnits) {
       spawnRegiment(state, 1, ut, x, z, -Math.PI * 0.5, { count: scaleEnemyMen(18), noUpkeep: true, scenarioTag: 'm1_invader' });
@@ -214,11 +281,11 @@ export function applyMissionSetup(
       }
     };
     // North, South, East perimeter + Western front wings leaving a 12 m entrance gap at (78, 0..12)
-    addPalisadeLine(78, -16, 122, -16);
-    addPalisadeLine(78, 28, 122, 28);
-    addPalisadeLine(122, -16, 122, 28);
-    addPalisadeLine(78, -16, 78, -2);
-    addPalisadeLine(78, 14, 78, 28);
+    addPalisadeLine(78, -18, 132, -18);
+    addPalisadeLine(78, 30, 132, 30);
+    addPalisadeLine(132, -18, 132, 30);
+    addPalisadeLine(78, -18, 78, -2);
+    addPalisadeLine(78, 14, 78, 30);
     state.visualRevision++;
 
     spawnRegiment(state, 1, 'swordsmen', 92, 0, -Math.PI * 0.5, { count: scaleEnemyMen(16), noUpkeep: true, scenarioTag: 'm2_camp' });
@@ -344,47 +411,13 @@ export function applyMissionSetup(
       }
     }
 
-    // Add Era 2 Gunsmith & Powder Mill in player's southern siege camp so powder logistics run smoothly from minute 1!
+    // Add Era 2 Gunsmith & Powder Mill in player's southern siege camp (cleanly south of camp tents at z = 172!)
     const campSites: readonly (readonly [BuildingTypeId, number, number])[] = [
-      ['gunsmith', -34, 174],
-      ['powderMill', 34, 174],
+      ['gunsmith', -34, 188],
+      ['powderMill', 34, 188],
     ];
     for (const [bType, bx, bz] of campSites) {
-      const bDef = BUILDING_DEFS[bType];
-      state.buildings.push({
-        id: state.nextEntityId++,
-        side: 0,
-        type: bType,
-        level: 4,
-        x: bx,
-        z: bz,
-        yawRad: Math.PI,
-        hp: bDef.maxHp * 2,
-        maxHp: bDef.maxHp * 2,
-        buildProgress: 1,
-        buildCostNeeded: {},
-        buildCostDelivered: {},
-        upgradingToLevel: null,
-        upgradeTimerS: 0,
-        paused: false,
-        status: 'idle',
-        inputs: {},
-        yard: {},
-        pendingOrders: 0,
-        residents: 0,
-        houseFoodRations: 0,
-        houseWineCasks: 0,
-        hungry: false,
-        growthTimerS: 0,
-        cycleTimerS: 0,
-        yardFullTimerS: 0,
-        strips: [],
-        recruitQueue: [],
-        fireCooldownS: 0,
-        garrisonRegimentIds: [],
-        garrisonType: null,
-        garrisonCount: 0,
-      });
+      placeMissionBuilding(state, 0, bType, bx, bz, Math.PI, 4);
     }
 
     // Generous Era 2 war chest scaled by difficulty
@@ -433,9 +466,9 @@ export function applyMissionSetup(
     const keepL5Hp = ECONOMY.keepLevels[4]!.maxHp;
     const p0Keep = findKeep(state, 0);
     const p1Keep = findKeep(state, 1);
-    const px = p0Keep?.x ?? -145;
+    const px = p0Keep?.x ?? -134;
     const pz = p0Keep?.z ?? 0;
-    const ex = p1Keep?.x ?? 145;
+    const ex = p1Keep?.x ?? 136;
     const ez = p1Keep?.z ?? 0;
 
     for (const b of state.buildings) {
@@ -448,49 +481,15 @@ export function applyMissionSetup(
       }
     }
 
-    // Add Era 3 military-industrial base for Player (Gun Foundry L5, Gunsmith, Powder Mill, Manufactory)
-    const m7Sites: readonly (readonly [BuildingTypeId, number, number, 1 | 2 | 3 | 4 | 5])[] = [
-      ['gunFoundry', px + 20, pz - 18, 5],
-      ['gunsmith', px + 18, pz + 18, 5],
-      ['powderMill', px - 18, pz + 20, 5],
-      ['manufactory', px - 22, pz - 20, 5],
+    // Add Era 3 military-industrial annex along the clear open eastern flank of the town (zero overlap with houses/trees!)
+    const m7Sites: readonly (readonly [BuildingTypeId, number, number, number, 1 | 2 | 3 | 4 | 5])[] = [
+      ['gunFoundry', px + 50, pz - 28, 0.0, 5],
+      ['manufactory', px + 68, pz - 28, 0.0, 5],
+      ['gunsmith', px + 50, pz + 28, Math.PI, 5],
+      ['powderMill', px + 68, pz + 28, Math.PI, 5],
     ];
-    for (const [bType, bx, bz, lvl] of m7Sites) {
-      const bDef = BUILDING_DEFS[bType];
-      state.buildings.push({
-        id: state.nextEntityId++,
-        side: 0,
-        type: bType,
-        level: lvl,
-        x: bx,
-        z: bz,
-        yawRad: Math.PI * 0.5,
-        hp: bDef.maxHp * 2,
-        maxHp: bDef.maxHp * 2,
-        buildProgress: 1,
-        buildCostNeeded: {},
-        buildCostDelivered: {},
-        upgradingToLevel: null,
-        upgradeTimerS: 0,
-        paused: false,
-        status: 'idle',
-        inputs: {},
-        yard: {},
-        pendingOrders: 0,
-        residents: 0,
-        houseFoodRations: 0,
-        houseWineCasks: 0,
-        hungry: false,
-        growthTimerS: 0,
-        cycleTimerS: 0,
-        yardFullTimerS: 0,
-        strips: [],
-        recruitQueue: [],
-        fireCooldownS: 0,
-        garrisonRegimentIds: [],
-        garrisonType: null,
-        garrisonCount: 0,
-      });
+    for (const [bType, bx, bz, yaw, lvl] of m7Sites) {
+      placeMissionBuilding(state, 0, bType, bx, bz, yaw, lvl);
     }
     state.sides[0].hasManufactory = true;
 
@@ -504,17 +503,17 @@ export function applyMissionSetup(
     stock.muskets = Math.max(stock.muskets, Math.round(48 * diffCfg.playerStockMul));
     stock.powder = Math.max(stock.powder, Math.round(96 * diffCfg.playerStockMul));
 
-    // Player Era 3 Grand Corps: Line Infantry, Riflemen, Hussars, Horse Guns & Field Guns!
-    spawnRegiment(state, 0, 'fieldGuns', px + 40, pz - 8, Math.PI * 0.5, { count: 2 });
-    spawnRegiment(state, 0, 'horseGuns', px + 40, pz + 10, Math.PI * 0.5, { count: 2 });
+    // Player Era 3 Grand Corps deployed cleanly on the open plain in front of the industrial annex!
+    spawnRegiment(state, 0, 'fieldGuns', px + 68, pz - 8, Math.PI * 0.5, { count: 2 });
+    spawnRegiment(state, 0, 'horseGuns', px + 68, pz + 8, Math.PI * 0.5, { count: 2 });
     if (state.regiments.filter((r) => r.side === 0 && UNIT_DEFS[r.unitType].unitClass !== 'siege').length === 0) {
       const corps: readonly [UnitTypeId, number, number][] = [
-        ['lineInfantry', px + 54, pz - 16],
-        ['lineInfantry', px + 54, pz + 16],
-        ['riflemen', px + 62, pz - 32],
-        ['riflemen', px + 62, pz + 32],
-        ['hussars', px + 46, pz - 42],
-        ['hussars', px + 46, pz + 42],
+        ['lineInfantry', px + 80, pz - 14],
+        ['lineInfantry', px + 80, pz + 14],
+        ['riflemen', px + 80, pz - 36],
+        ['riflemen', px + 80, pz + 36],
+        ['hussars', px + 66, pz - 46],
+        ['hussars', px + 66, pz + 46],
       ];
       for (const [ut, rx, rz] of corps) {
         spawnRegiment(state, 0, ut, rx, rz, Math.PI * 0.5, { count: 14 });
