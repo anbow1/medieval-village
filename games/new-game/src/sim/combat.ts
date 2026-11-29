@@ -862,23 +862,23 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
       // Accuracy & cover modifiers (loose formation −40%, forest cover −35%)
       let acc =
         p.kind === 'cannonball'
-          ? 0.58
+          ? 0.38
           : p.kind === 'mortar'
-            ? 0.65
+            ? 0.42
             : p.kind === 'musketball'
-              ? 0.36
+              ? 0.26
               : p.kind === 'bolt'
-                ? 0.26
-                : 0.145;
+                ? 0.20
+                : 0.125;
       acc *= p.shooterAccuracyMul;
       if (reg.formation === 'loose') acc *= 1 - COMBAT.missileLooseReduction;
       if (nav.isForestCellAt(reg.x, reg.z)) {
         if (!p.ignoresForestCover) acc *= 1 - COMBAT.missileForestCover;
         if (reg.unitType === 'riflemen') acc *= 1 - COMBAT.riflemenForestCoverBonus;
       }
-      // Shorter range is noticeably more accurate
+      // Realistic historical dispersion: close-range volleys are deadly, long-range shots drop off sharply!
       const flightDist = Math.hypot(p.targetX - p.startX, p.targetZ - p.startZ);
-      acc *= Math.max(0.75, Math.min(1.25, 1.25 - flightDist / 160));
+      acc *= Math.max(0.42, Math.min(1.22, 1.22 - flightDist / 105));
 
       const isFirearm = p.kind === 'musketball';
       const isSiege = p.kind === 'cannonball' || p.kind === 'mortar';
@@ -1662,14 +1662,17 @@ export function stepCombat(
               const sy = terrain.heightAt(s.x, s.z) + (regEffClass === 'cavalry' ? 2.0 : 1.45);
               const ty = terrain.heightAt(tgtPos.x, tgtPos.z) + 1.05;
               const elevSpreadMul = def.firearm && elevAdvantage ? 0.85 : 1.0;
+              const distSpreadMul = 0.75 + dist / 90;
               const spread =
                 (rSpec.kind === 'mortar'
-                  ? 2.6
+                  ? 4.2
                   : rSpec.kind === 'cannonball'
-                    ? 1.8
+                    ? 3.2
                     : rSpec.kind === 'musketball'
-                      ? 2.2 * (rSpec.spreadFactor ?? 1.0)
-                      : 2.8) * elevSpreadMul;
+                      ? 3.4 * (rSpec.spreadFactor ?? 1.0)
+                      : 3.8) *
+                elevSpreadMul *
+                distSpreadMul;
               const tx = tgtPos.x + (nextSimRand(state) - 0.5) * spread;
               const tz = tgtPos.z + (nextSimRand(state) - 0.5) * spread;
               const flightS = Math.max(0.08, dist / rSpec.projectileSpeedMs);

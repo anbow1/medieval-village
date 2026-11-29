@@ -193,7 +193,7 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     const finalSwdHp = swd.soldiers.reduce((s, sol) => s + (sol.alive ? sol.hp : 0), 0);
     expect(sawMusketBall).toBe(true);
     expect(sawMusketShot).toBe(true);
-    expect(finalSwdHp).toBeLessThan(initialSwdHp * 0.75);
+    expect(finalSwdHp).toBeLessThan(initialSwdHp * 0.82);
     expect(countAliveSoldiers(msk)).toBeGreaterThan(0);
   });
 
