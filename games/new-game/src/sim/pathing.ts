@@ -6,7 +6,7 @@
 //   - Deterministic crossing queue ensures multiple regiments march smoothly through river fords & 6 m gates
 //     without clipping water or walls!
 
-import { ECONOMY, WORLD } from '../config.ts';
+import { BUILDING_DEFS, ECONOMY, WORLD, type BuildingTypeId } from '../config.ts';
 import type { TerrainField } from './terrain.ts';
 import type { BuildingEntity, GateEntity, RoadSegmentRecord, SideId, WallSegmentEntity } from './types.ts';
 
@@ -21,6 +21,17 @@ export const CELL_GATE_S0 = 1 << 4;
 export const CELL_GATE_S1 = 1 << 5;
 export const CELL_WALL = 1 << 6;
 export const CELL_GATE_S2 = 1 << 7;
+
+/**
+ * Canonical solid masonry/plinth collision radius for a building, shared by BOTH the 2 m A* NavGrid
+ * and citizen collision resolution so A* never plots waypoints inside a building's solid push-out zone.
+ */
+export function buildingSolidRadiusM(type: BuildingTypeId): number {
+  if (type === 'keep') return 7.0;
+  if (type === 'well') return 1.85;
+  if (type === 'gate' || type === 'ruin') return 0;
+  return Math.max(2.75, BUILDING_DEFS[type].radiusM * 0.78);
+}
 
 export interface PathPoint {
   readonly x: number;
@@ -118,12 +129,12 @@ export class NavGrid {
       this.stampRoad(rd.x0, rd.z0, rd.x1, rd.z1, rd.widthM);
     }
 
-    // 3. Buildings block interior cells (leave doorway apron & narrow town alleys walkable for A*)
+    // 3. Buildings block their exact solid masonry/plinth footprint (matching citizen collision!)
     for (const b of buildings) {
       if (b.hp <= 0) continue;
-      if (b.type === 'gate' || b.type === 'ruin') continue;
-      const rM = b.type === 'keep' ? 5.6 : b.type === 'well' ? 1.8 : 2.9;
-      this.stampCircleFlag(b.x, b.z, rM, CELL_BLOCKED);
+      const solidR = buildingSolidRadiusM(b.type);
+      if (solidR <= 0) continue;
+      this.stampCircleFlag(b.x, b.z, solidR + 0.15, CELL_BLOCKED);
     }
 
     // 4. Walls block everyone
@@ -241,20 +252,66 @@ export class NavGrid {
     return (f & CELL_WATER) !== 0;
   }
 
-  /** Finds nearest walkable cell within `maxRadiusCells` around `(gx, gz)`. */
-  private findNearestWalkable(gx: number, gz: number, side: SideId, maxRadiusCells = 12): [number, number] | null {
+  /**
+   * Finds nearest walkable cell within `maxRadiusCells` around `(gx, gz)`, minimizing Euclidean distance
+   * (with optional bias toward `(preferGx, preferGz)` so blocked building targets snap to the side facing the unit!).
+   */
+  private findNearestWalkable(
+    gx: number,
+    gz: number,
+    side: SideId,
+    maxRadiusCells = 12,
+    preferGx?: number,
+    preferGz?: number,
+  ): [number, number] | null {
     if (this.isWalkableCell(gx, gz, side)) return [gx, gz];
+    let best: [number, number] | null = null;
+    let bestScore = Infinity;
+    let firstHitR = -1;
     for (let r = 1; r <= maxRadiusCells; r++) {
+      if (firstHitR >= 0 && r > firstHitR + 1) break;
       for (let dz = -r; dz <= r; dz++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) !== r && Math.abs(dz) !== r) continue;
           const nx = gx + dx;
           const nz = gz + dz;
-          if (this.isWalkableCell(nx, nz, side)) return [nx, nz];
+          if (!this.isWalkableCell(nx, nz, side)) continue;
+          if (firstHitR < 0) firstHitR = r;
+          let score = dx * dx + dz * dz;
+          if (preferGx !== undefined && preferGz !== undefined) {
+            const pDx = nx - preferGx;
+            const pDz = nz - preferGz;
+            score += Math.hypot(pDx, pDz) * 0.28;
+          }
+          if (score < bestScore) {
+            bestScore = score;
+            best = [nx, nz];
+          }
         }
       }
     }
-    return null;
+    return best;
+  }
+
+  /** Returns the nearest walkable world coordinate to `(x, z)` (used to unstick units if a building is placed on top of them). */
+  nearestWalkableWorld(
+    x: number,
+    z: number,
+    side: SideId,
+    preferX?: number,
+    preferZ?: number,
+    maxRadiusCells = 12,
+  ): PathPoint | null {
+    const cell = this.findNearestWalkable(
+      this.worldToCell(x),
+      this.worldToCell(z),
+      side,
+      maxRadiusCells,
+      preferX !== undefined ? this.worldToCell(preferX) : undefined,
+      preferZ !== undefined ? this.worldToCell(preferZ) : undefined,
+    );
+    if (!cell) return null;
+    return { x: this.cellToWorld(cell[0]), z: this.cellToWorld(cell[1]) };
   }
 
   /**
@@ -269,8 +326,12 @@ export class NavGrid {
     side: SideId,
     maxExpansions = 18_000,
   ): PathPoint[] {
-    const sRaw = this.findNearestWalkable(this.worldToCell(startX), this.worldToCell(startZ), side, 10);
-    const gRaw = this.findNearestWalkable(this.worldToCell(goalX), this.worldToCell(goalZ), side, 12);
+    const startGx = this.worldToCell(startX);
+    const startGz = this.worldToCell(startZ);
+    const goalGx = this.worldToCell(goalX);
+    const goalGz = this.worldToCell(goalZ);
+    const sRaw = this.findNearestWalkable(startGx, startGz, side, 10, goalGx, goalGz);
+    const gRaw = this.findNearestWalkable(goalGx, goalGz, side, 12, sRaw ? sRaw[0] : startGx, sRaw ? sRaw[1] : startGz);
     if (!sRaw || !gRaw) return [{ x: goalX, z: goalZ }];
 
     const [sx, sz] = sRaw;

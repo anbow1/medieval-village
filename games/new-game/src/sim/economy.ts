@@ -21,7 +21,7 @@ import {
   type GoodId,
   type ResourceMap,
 } from '../config.ts';
-import type { NavGrid } from './pathing.ts';
+import { buildingSolidRadiusM, type NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
 import type {
@@ -361,12 +361,25 @@ function moveCitizenToward(
 
   if (usePathing) {
     const last = c.path[c.path.length - 1];
-    if (!last || Math.hypot(last.x - tx, last.z - tz) > arrivalRadiusM + 4.5) {
-      if (directDist > arrivalRadiusM + 8) {
-        c.path = nav.findPath(c.x, c.z, tx, tz, c.side, 4000);
-      } else {
+    const first = c.path[0];
+    const firstBlocked =
+      first !== undefined &&
+      (c.path.length > 1 || Math.hypot(first.x - tx, first.z - tz) > 0.5) &&
+      !nav.isWalkableAt(first.x, first.z, c.side);
+    const goalShifted = !last || Math.hypot(last.x - tx, last.z - tz) > arrivalRadiusM + 5.5;
+    if (goalShifted || firstBlocked) {
+      // Only skip A* if the straight approach segment up to `arrivalRadiusM` is genuinely clear of buildings/walls/water!
+      const tClear = Math.max(0, 1 - (arrivalRadiusM * 0.85) / Math.max(0.01, directDist));
+      const ax = c.x + (tx - c.x) * tClear;
+      const az = c.z + (tz - c.z) * tClear;
+      if (nav.isWalkableAt(c.x, c.z, c.side) && nav.hasSafeClearLine(c.x, c.z, ax, az, c.side)) {
         c.path = [{ x: tx, z: tz }];
+      } else {
+        c.path = nav.findPath(c.x, c.z, tx, tz, c.side, 4000);
       }
+    }
+    while (c.path.length > 1 && Math.hypot(c.path[0]!.x - c.x, c.path[0]!.z - c.z) <= 1.15) {
+      c.path.shift();
     }
     if (c.path.length > 0) {
       destX = c.path[0]!.x;
@@ -379,16 +392,19 @@ function moveCitizenToward(
   const dist = Math.hypot(dx, dz);
   const speed = ECONOMY.citizenWalkSpeedMs * paceMul * nav.speedMultiplierAt(c.x, c.z) * (c.fleeing ? 1.35 : 1.0);
   const step = speed * dtS;
+  const wpReach = usePathing && c.path.length > 1 ? Math.max(1.15, step * 1.5) : Math.max(0.55, step);
 
-  if (dist <= Math.max(0.45, step)) {
-    c.x = destX;
-    c.z = destZ;
+  if (dist <= wpReach) {
+    if (!usePathing || nav.isWalkableAt(destX, destZ, c.side)) {
+      c.x = destX;
+      c.z = destZ;
+    }
     c.travelM += dist;
     if (usePathing && c.path.length > 0) {
       c.path.shift();
-      return c.path.length === 0 && Math.hypot(tx - c.x, tz - c.z) <= arrivalRadiusM + 1.5;
+      return c.path.length === 0 && Math.hypot(tx - c.x, tz - c.z) <= arrivalRadiusM + 2.2;
     }
-    return Math.hypot(tx - c.x, tz - c.z) <= arrivalRadiusM + 1.5;
+    return Math.hypot(tx - c.x, tz - c.z) <= arrivalRadiusM + 2.2;
   }
 
   c.yawRad = Math.atan2(dx, dz);
@@ -947,7 +963,7 @@ export function stepEconomy(
         const wx = keep.x + Math.cos(goldAng) * waitR;
         const wz = keep.z + Math.sin(goldAng) * waitR;
         if (Math.hypot(wx - c.x, wz - c.z) > 1.8) {
-          moveCitizenToward(c, wx, wz, dtS, nav, false, 1.2);
+          moveCitizenToward(c, wx, wz, dtS, nav, true, 1.2);
         }
       }
       continue;
@@ -1190,14 +1206,9 @@ export function stepEconomy(
   }
   for (const c of citizens) {
     for (const b of state.buildings) {
-      if (b.hp <= 0 || b.type === 'gate' || b.type === 'ruin') continue;
-      // Keep stone plinth (~7.0 m) & solid walls (~0.78 * radiusM) keep citizens visually outside masonry
-      const solidR =
-        b.type === 'keep'
-          ? 7.0
-          : b.type === 'well'
-            ? 1.85
-            : Math.max(2.75, BUILDING_DEFS[b.type].radiusM * 0.78);
+      if (b.hp <= 0) continue;
+      const solidR = buildingSolidRadiusM(b.type);
+      if (solidR <= 0) continue;
       const dx = c.x - b.x;
       const dz = c.z - b.z;
       const dSq = dx * dx + dz * dz;
@@ -1205,8 +1216,35 @@ export function stepEconomy(
         const d = Math.sqrt(dSq);
         const nx = d > 1e-4 ? dx / d : Math.sin(b.yawRad);
         const nz = d > 1e-4 ? dz / d : Math.cos(b.yawRad);
-        c.x = b.x + nx * (solidR + 0.12);
-        c.z = b.z + nz * (solidR + 0.12);
+        const outR = solidR + 0.14;
+        let px = b.x + nx * outR;
+        let pz = b.z + nz * outR;
+        // If citizen is heading into this building wall, slide smoothly tangentially around its perimeter
+        // instead of bouncing radially in place forever!
+        const hx = Math.sin(c.yawRad);
+        const hz = Math.cos(c.yawRad);
+        if (hx * nx + hz * nz < -0.05) {
+          const tx = -nz;
+          const tz = nx;
+          const tangDot = hx * tx + hz * tz;
+          const slideSign = Math.abs(tangDot) > 0.12 ? Math.sign(tangDot) : c.id % 2 === 0 ? 1 : -1;
+          const slideDist = Math.min(0.22, ECONOMY.citizenWalkSpeedMs * dtS * 1.15);
+          px += tx * slideSign * slideDist;
+          pz += tz * slideSign * slideDist;
+          const rdx = px - b.x;
+          const rdz = pz - b.z;
+          const rd = Math.hypot(rdx, rdz);
+          if (rd > 1e-4 && rd < outR) {
+            px = b.x + (rdx / rd) * outR;
+            pz = b.z + (rdz / rd) * outR;
+          }
+          if (c.path.length > 0) {
+            // Force immediate A* replan around this building on next tick
+            c.path = [];
+          }
+        }
+        c.x = px;
+        c.z = pz;
       }
     }
   }

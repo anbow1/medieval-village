@@ -409,8 +409,49 @@ describe('Stage 6 living town economy & logistics', () => {
     const ironJob = sim.state.citizens.some((c) => c.side === 0 && c.carryJob?.good === 'iron');
     expect(ironJob).toBe(true);
   });
+
+  it('navigates carriers and builders cleanly around an intervening building during construction without getting stuck against walls', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 303 });
+    const keep = sim.state.buildings.find((b) => b.side === 0 && b.type === 'keep')!;
+    const side = sim.state.sides[0];
+    side.stock.gold = 2000;
+    side.stock.timber = 200;
+    side.stock.stone = 200;
+    side.stock.bread = 100;
+
+    // Place a completed Brewery directly between Keep and a newly placed Smithy construction site (~13 m behind it)
+    const brewSpot = findValidSpot(sim, 'brewery', keep.x + 18, keep.z, 26);
+    const rBrew = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'brewery', x: brewSpot.x, z: brewSpot.z, yawRad: 0 });
+    expect(rBrew.ok).toBe(true);
+    const brew = sim.state.buildings.find((b) => b.id === rBrew.createdId)!;
+    brew.buildProgress = 1;
+    brew.buildCostNeeded = {};
+    brew.buildCostDelivered = {};
+
+    const siteSpot = findValidSpot(sim, 'smithy', brew.x + 12, brew.z, 18);
+    const rSite = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'smithy', x: siteSpot.x, z: siteSpot.z, yawRad: 0 });
+    expect(rSite.ok).toBe(true);
+    const site = sim.state.buildings.find((b) => b.id === rSite.createdId)!;
+    sim.rebuildNav();
+
+    // Place 4 carriers directly against the near wall of the blocking Brewery, facing straight through it toward the site!
+    const dirX = site.x - brew.x;
+    const dirZ = site.z - brew.z;
+    const dirLen = Math.hypot(dirX, dirZ) || 1;
+    const ux = dirX / dirLen;
+    const uz = dirZ / dirLen;
+    const ownCitizens = sim.state.citizens.filter((c) => c.side === 0).slice(0, 4);
+    for (let i = 0; i < ownCitizens.length; i++) {
+      const c = ownCitizens[i]!;
+      c.x = brew.x - ux * 3.9 + (-uz) * (i - 1.5) * 0.9;
+      c.z = brew.z - uz * 3.9 + ux * (i - 1.5) * 0.9;
+      c.yawRad = Math.atan2(ux, uz);
+      c.path = [];
+    }
+
+    // Simulate up to 2.5 minutes -> carriers must steer around the Brewery and builders must finish the Smithy!
+    stepMinutes(sim, 2.5);
+    expect(site.buildProgress).toBe(1);
+    expect(brew.hp).toBeGreaterThan(0);
+  });
 });
-
-
-
-

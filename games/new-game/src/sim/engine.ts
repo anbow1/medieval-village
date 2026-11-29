@@ -498,6 +498,15 @@ export class SimEngine {
       this.state.gates,
       (x, z) => this.forest.isForestAt(x, z),
     );
+    // Invalidate stale paths that may now cross newly placed construction sites, buildings, or walls!
+    for (const c of this.state.citizens) {
+      if (c.path.length > 0) c.path = [];
+    }
+    for (const reg of this.state.regiments) {
+      if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, reg.side))) {
+        reg.path = [];
+      }
+    }
     this.navDirty = false;
   }
 

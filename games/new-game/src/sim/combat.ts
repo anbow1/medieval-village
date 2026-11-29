@@ -1868,6 +1868,22 @@ function moveRegimentAlongPath(
   if (nav.isWalkableAt(nx, nz, reg.side)) {
     reg.x = nx;
     reg.z = nz;
+  } else if (!nav.isWalkableAt(reg.x, reg.z, reg.side)) {
+    // Escaping a newly placed building/wall footprint: step directly toward nearest walkable ground!
+    const safe = nav.nearestWalkableWorld(reg.x, reg.z, reg.side, destX, destZ, 12);
+    if (safe) {
+      const sdx = safe.x - reg.x;
+      const sdz = safe.z - reg.z;
+      const sd = Math.hypot(sdx, sdz);
+      if (sd <= Math.max(0.4, step)) {
+        reg.x = safe.x;
+        reg.z = safe.z;
+      } else {
+        reg.x += (sdx / sd) * step;
+        reg.z += (sdz / sd) * step;
+      }
+    }
+    reg.path = [];
   } else {
     // Recompute safe path around newly built obstacle/wall
     reg.path = nav.findPath(reg.x, reg.z, destX, destZ, reg.side, 18_000);

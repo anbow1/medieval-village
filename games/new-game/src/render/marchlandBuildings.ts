@@ -724,86 +724,141 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
  * using the shared KTX2 `buildingMaterial` (zero extra textures or GPU pipelines).
  */
 function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildingLevelKey, BufferGeometry>): void {
-  // --- MARKET (L1: twin stalls -> L2: 3-stall cobbled square + cross -> L3: arcaded stone guild hall + stalls) ---
+  // --- MARKET / TARG (L1: 3-stall striped village square -> L2: weigh-house pavilion + striped stalls + stone cross -> L3: grand arcaded stone Cloth Hall / Sukiennice + plaza stalls) ---
+  const pushMarketStall = (
+    parts: PartBox[],
+    cx: number,
+    cz: number,
+    w: number,
+    mainCloth: string,
+    stripeCloth: string,
+  ): void => {
+    const hw = w * 0.5;
+    // Recessed oak counter cabinet + overhanging butcher-block countertop (top at y = 1.04) + lower shelf
+    parts.push(
+      { kind: 'box', w: w - 0.12, h: 0.72, d: 1.08, x: cx, y: 0.61, z: cz, mat: 'boards#7d5a38' },
+      { kind: 'box', w: w + 0.08, h: 0.11, d: 1.28, x: cx, y: 0.99, z: cz + 0.04, mat: 'boards#a68052' },
+      { kind: 'box', w: w + 0.04, h: 0.14, d: 0.14, x: cx, y: 0.34, z: cz + 0.54, mat: 'beam#573e26' },
+      // Timber rear display backboard & shelf rail
+      { kind: 'box', w: w - 0.08, h: 0.75, d: 0.1, x: cx, y: 1.4, z: cz - 0.56, mat: 'boards#8c6a44' },
+      { kind: 'box', w: w - 0.1, h: 0.08, d: 0.32, x: cx, y: 1.56, z: cz - 0.44, mat: 'boards#9e7a4e' },
+      // 4 sturdy chamfered oak posts + upper cross-purlins + diagonal side braces
+      { kind: 'box', w: 0.15, h: 2.38, d: 0.15, x: cx - hw + 0.1, y: 1.44, z: cz - 0.56, mat: 'beam#523b24' },
+      { kind: 'box', w: 0.15, h: 2.38, d: 0.15, x: cx + hw - 0.1, y: 1.44, z: cz - 0.56, mat: 'beam#523b24' },
+      { kind: 'box', w: 0.15, h: 2.02, d: 0.15, x: cx - hw + 0.1, y: 1.26, z: cz + 0.54, mat: 'beam#523b24' },
+      { kind: 'box', w: 0.15, h: 2.02, d: 0.15, x: cx + hw - 0.1, y: 1.26, z: cz + 0.54, mat: 'beam#523b24' },
+      { kind: 'box', w: w + 0.14, h: 0.12, d: 0.14, x: cx, y: 2.58, z: cz - 0.56, mat: 'beam#4a341f' },
+      { kind: 'box', w: w + 0.14, h: 0.12, d: 0.14, x: cx, y: 2.22, z: cz + 0.54, mat: 'beam#4a341f' },
+      { kind: 'box', w: 0.1, h: 0.1, d: 1.28, x: cx - hw + 0.1, y: 2.4, z: cz, rx: 0.31, mat: 'beam#4a341f' },
+      { kind: 'box', w: 0.1, h: 0.1, d: 1.28, x: cx + hw - 0.1, y: 2.4, z: cz, rx: 0.31, mat: 'beam#4a341f' },
+    );
+    // Crisp 5-stripe alternating canvas awning + scalloped front valance apron
+    const stripes = 5;
+    const sw = (w + 0.34) / stripes;
+    for (let si = 0; si < stripes; si++) {
+      const sx = cx - (w + 0.34) * 0.5 + (si + 0.5) * sw;
+      const mat = si % 2 === 0 ? mainCloth : stripeCloth;
+      parts.push(
+        { kind: 'box', w: sw + 0.01, h: 0.1, d: 1.78, x: sx, y: 2.44, z: cz + 0.04, rx: 0.28, mat },
+        { kind: 'box', w: sw - 0.04, h: 0.28, d: 0.08, x: sx, y: 2.06, z: cz + 0.88, mat },
+      );
+    }
+    // Small hanging wrought-iron bracket & painted wooden merchant signboard on right post
+    parts.push(
+      { kind: 'box', w: 0.42, h: 0.07, d: 0.07, x: cx + hw + 0.15, y: 2.08, z: cz + 0.54, mat: 'iron#43474d' },
+      { kind: 'box', w: 0.36, h: 0.34, d: 0.06, x: cx + hw + 0.18, y: 1.84, z: cz + 0.54, mat: 'boards#a87f49' },
+    );
+  };
+
   for (const l of [1, 2, 3] as const) {
+    const plazaW = 7.8 + (l - 1) * 0.9;
+    const plazaD = 6.8 + (l - 1) * 0.7;
     const parts: PartBox[] = [
-      // Cobbled market square pad
-      { kind: 'box', w: 7.4 + l * 0.7, h: 0.45, d: 6.4 + l * 0.6, x: 0, y: 0.08, z: 0, mat: 'cobble#b5aea2' },
+      // Dressed ashlar curbed cobbled market plaza (surface top at y = 0.25)
+      { kind: 'box', w: plazaW, h: 0.34, d: plazaD, x: 0, y: 0.08, z: 0, mat: 'cobble#bdb6aa' },
+      { kind: 'box', w: plazaW + 0.32, h: 0.22, d: 0.28, x: 0, y: 0.16, z: plazaD * 0.5, mat: 'ashlar#cbc3b6' },
+      { kind: 'box', w: plazaW + 0.32, h: 0.22, d: 0.28, x: 0, y: 0.16, z: -plazaD * 0.5, mat: 'ashlar#cbc3b6' },
+      { kind: 'box', w: 0.28, h: 0.22, d: plazaD, x: -plazaW * 0.5, y: 0.16, z: 0, mat: 'ashlar#cbc3b6' },
+      { kind: 'box', w: 0.28, h: 0.22, d: plazaD, x: plazaW * 0.5, y: 0.16, z: 0, mat: 'ashlar#cbc3b6' },
     ];
     if (l === 1) {
-      // Twin timber stalls with striped linen awnings + crates
-      for (const sx of [-1.9, 1.9]) {
-        const cloth = sx < 0 ? 'linen#c9523c' : 'linen#3e6aa8';
-        parts.push(
-          { kind: 'box', w: 2.6, h: 0.95, d: 1.4, x: sx, y: 0.78, z: -0.6, mat: 'boards#8c6b47' },
-          { kind: 'box', w: 0.16, h: 2.35, d: 0.16, x: sx - 1.15, y: 1.5, z: -1.15, mat: 'beam#5c432b' },
-          { kind: 'box', w: 0.16, h: 2.35, d: 0.16, x: sx + 1.15, y: 1.5, z: -1.15, mat: 'beam#5c432b' },
-          { kind: 'box', w: 0.16, h: 2.05, d: 0.16, x: sx - 1.15, y: 1.35, z: 0.05, mat: 'beam#5c432b' },
-          { kind: 'box', w: 0.16, h: 2.05, d: 0.16, x: sx + 1.15, y: 1.35, z: 0.05, mat: 'beam#5c432b' },
-          { kind: 'box', w: 2.9, h: 0.14, d: 1.85, x: sx, y: 2.55, z: -0.55, rx: 0.22, mat: cloth },
-          { kind: 'box', w: 0.65, h: 0.55, d: 0.65, x: sx - 0.5, y: 1.5, z: -0.55, mat: 'sack#c8b07e' },
-          { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: sx + 0.8, y: 0.72, z: 0.75, mat: 'boards#6d4d2e' },
-        );
-      }
-      parts.push({ kind: 'box', w: 1.3, h: 0.5, d: 1.1, x: 0, y: 0.55, z: 1.5, mat: 'boards#7d5e3b' });
-    } else if (l === 2) {
-      // Three stalls around a central stone market cross
-      const stalls: readonly [number, number, number, string][] = [
-        [-2.5, -1.2, 0.0, 'linen#c9523c'],
-        [2.5, -1.2, 0.0, 'linen#3e6aa8'],
-        [0.0, -2.1, 0.0, 'linen#d4a644'],
-      ];
-      for (const [sx, sz, _ry, cloth] of stalls) {
-        parts.push(
-          { kind: 'box', w: 2.4, h: 1.0, d: 1.45, x: sx, y: 0.8, z: sz, mat: 'boards#896844' },
-          { kind: 'box', w: 0.16, h: 2.45, d: 0.16, x: sx - 1.08, y: 1.55, z: sz - 0.6, mat: 'beam#573f28' },
-          { kind: 'box', w: 0.16, h: 2.45, d: 0.16, x: sx + 1.08, y: 1.55, z: sz - 0.6, mat: 'beam#573f28' },
-          { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: sx - 1.08, y: 1.4, z: sz + 0.6, mat: 'beam#573f28' },
-          { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: sx + 1.08, y: 1.4, z: sz + 0.6, mat: 'beam#573f28' },
-          { kind: 'box', w: 2.75, h: 0.16, d: 1.9, x: sx, y: 2.65, z: sz, rx: 0.20, mat: cloth },
-          { kind: 'box', w: 0.72, h: 0.55, d: 0.65, x: sx - 0.35, y: 1.55, z: sz, mat: 'sack#cbb584' },
-        );
-      }
-      // Central stone market cross & timber trade shelter
+      // L1: Bustling 3-stall village market square with striped awnings + central timber lantern signpost & bench
+      pushMarketStall(parts, -2.25, -0.55, 2.45, 'linen#c94436', 'linen#f0e6cf');
+      pushMarketStall(parts, 2.25, -0.55, 2.45, 'linen#3362a6', 'linen#f0e6cf');
+      pushMarketStall(parts, 0.0, -2.25, 2.5, 'linen#d49b35', 'linen#efe5ce');
+      // Central timber market lantern post, hanging warm lantern & oak bench
       parts.push(
-        { kind: 'box', w: 1.6, h: 0.65, d: 1.6, x: 0, y: 0.6, z: 1.25, mat: 'ashlar#c4bdb0' },
-        { kind: 'cyl', w: 0.36, h: 2.9, d: 0.36, x: 0, y: 2.25, z: 1.25, mat: 'ashlar#d2cbc0' },
-        { kind: 'box', w: 0.95, h: 0.24, d: 0.24, x: 0, y: 3.35, z: 1.25, mat: 'ashlar#d2cbc0' },
-        { kind: 'cyl', w: 0.7, h: 0.9, d: 0.7, x: -2.6, y: 0.75, z: 1.6, mat: 'boards#6a4a2c' },
-        { kind: 'cyl', w: 0.7, h: 0.9, d: 0.7, x: 2.6, y: 0.75, z: 1.6, mat: 'boards#6a4a2c' },
+        { kind: 'box', w: 1.15, h: 0.36, d: 1.15, x: 0, y: 0.42, z: 1.25, mat: 'ashlar#c4bdb0' },
+        { kind: 'box', w: 0.22, h: 2.85, d: 0.22, x: 0, y: 1.9, z: 1.25, mat: 'beam#573f28' },
+        { kind: 'box', w: 0.85, h: 0.14, d: 0.14, x: 0.25, y: 3.15, z: 1.25, mat: 'beam#4a3420' },
+        { kind: 'box', w: 0.28, h: 0.34, d: 0.28, x: 0.55, y: 2.85, z: 1.25, mat: 'ember#f0a438' },
+        { kind: 'box', w: 1.45, h: 0.38, d: 0.48, x: -1.65, y: 0.44, z: 2.25, mat: 'boards#8c6b45' },
+      );
+    } else if (l === 2) {
+      // L2: Open timber-framed Weigh-House Pavilion (Waga miejska) + 2 striped merchant stalls + stepped Stone Market Cross!
+      parts.push(
+        // Stone plinth & 6-column timber weigh-house pavilion across rear-center
+        { kind: 'box', w: 4.8, h: 0.42, d: 2.85, x: 0, y: 0.42, z: -1.75, mat: 'ashlar#cfc8bb' },
+        { kind: 'box', w: 0.24, h: 2.55, d: 0.24, x: -2.15, y: 1.85, z: -2.95, mat: 'beam#553d26' },
+        { kind: 'box', w: 0.24, h: 2.55, d: 0.24, x: 2.15, y: 1.85, z: -2.95, mat: 'beam#553d26' },
+        { kind: 'box', w: 0.24, h: 2.55, d: 0.24, x: -2.15, y: 1.85, z: -0.55, mat: 'beam#553d26' },
+        { kind: 'box', w: 0.24, h: 2.55, d: 0.24, x: 2.15, y: 1.85, z: -0.55, mat: 'beam#553d26' },
+        { kind: 'box', w: 4.6, h: 0.22, d: 2.7, x: 0, y: 3.1, z: -1.75, mat: 'beam#4d3622' },
+        { kind: 'gable', w: 3.35, h: 1.75, d: 5.3, x: 0, y: 4.05, z: -1.75, ry: Math.PI * 0.5, mat: 'tiles#bc5e40' },
+        // Small bell turret on weigh-house ridge + central merchant counter & hanging brass scales
+        { kind: 'box', w: 0.85, h: 0.85, d: 0.85, x: 0, y: 5.1, z: -1.75, mat: 'beam#573f28' },
+        { kind: 'spire', w: 1.15, h: 1.1, d: 1.15, x: 0, y: 6.0, z: -1.75, mat: 'shingles#4b535c' },
+        { kind: 'box', w: 2.2, h: 0.78, d: 1.05, x: 0, y: 0.95, z: -1.75, mat: 'boards#947048' },
+        { kind: 'box', w: 1.25, h: 0.08, d: 0.08, x: 0, y: 2.45, z: -1.35, mat: 'iron#484d54' },
+        { kind: 'cyl', w: 0.36, h: 0.08, d: 0.36, x: -0.52, y: 2.05, z: -1.35, mat: 'tiles#d9a93c' },
+        { kind: 'cyl', w: 0.36, h: 0.08, d: 0.36, x: 0.52, y: 2.05, z: -1.35, mat: 'tiles#d9a93c' },
+      );
+      // Flanking striped front-plaza stalls
+      pushMarketStall(parts, -2.75, 1.05, 2.4, 'linen#c94436', 'linen#f0e6cf');
+      pushMarketStall(parts, 2.75, 1.05, 2.4, 'linen#3362a6', 'linen#f0e6cf');
+      // Stepped carved Stone Market Cross in front center
+      parts.push(
+        { kind: 'box', w: 1.85, h: 0.34, d: 1.85, x: 0, y: 0.42, z: 1.65, mat: 'ashlar#c4bdb0' },
+        { kind: 'box', w: 1.25, h: 0.34, d: 1.25, x: 0, y: 0.74, z: 1.65, mat: 'ashlar#d2cbc0' },
+        { kind: 'cyl', w: 0.34, h: 2.75, d: 0.34, x: 0, y: 2.25, z: 1.65, mat: 'ashlar#dcd5ca' },
+        { kind: 'box', w: 0.98, h: 0.24, d: 0.24, x: 0, y: 3.32, z: 1.65, mat: 'ashlar#e0d9ce' },
       );
     } else {
-      // L3: Arcaded stone guild market hall + flanking colorful awning stalls + stone cross
+      // L3: Grand Stone Arcaded Cloth Hall (Sukiennice) + clock bell-cupola + 2 striped plaza stalls + stone cross
       parts.push(
-        { kind: 'box', w: 6.4, h: 2.2, d: 3.6, x: 0, y: 1.4, z: -1.65, mat: 'ashlar#d2cabe' },
-        { kind: 'box', w: 6.8, h: 2.0, d: 3.9, x: 0, y: 3.45, z: -1.65, mat: 'plaster#e8dfd0' },
-        { kind: 'box', w: 6.9, h: 0.22, d: 4.0, x: 0, y: 2.5, z: -1.65, mat: 'beam#573e27' },
-        { kind: 'gable', w: 4.4, h: 2.4, d: 7.4, x: 0, y: 5.65, z: -1.65, ry: Math.PI * 0.5, mat: 'tiles#b85c3e' },
-        // Small guild bell-lantern on ridge
-        { kind: 'box', w: 1.0, h: 1.1, d: 1.0, x: 0, y: 7.1, z: -1.65, mat: 'beam#5a422b' },
-        { kind: 'spire', w: 1.3, h: 1.35, d: 1.3, x: 0, y: 8.25, z: -1.65, mat: 'shingles#4a5158' },
+        { kind: 'box', w: 6.8, h: 2.25, d: 3.65, x: 0, y: 1.38, z: -1.7, mat: 'ashlar#d8d1c4' },
+        { kind: 'box', w: 7.2, h: 2.15, d: 3.95, x: 0, y: 3.55, z: -1.7, mat: 'plaster#eee6d6' },
+        { kind: 'box', w: 7.35, h: 0.26, d: 4.1, x: 0, y: 2.52, z: -1.7, mat: 'beam#573e27' },
+        { kind: 'box', w: 7.35, h: 0.24, d: 4.1, x: 0, y: 4.62, z: -1.7, mat: 'beam#573e27' },
+        { kind: 'gable', w: 4.5, h: 2.55, d: 7.75, x: 0, y: 5.88, z: -1.7, ry: Math.PI * 0.5, mat: 'tiles#bd5d3e' },
+        // Front guild gable dormer with clock face
+        { kind: 'box', w: 2.1, h: 1.55, d: 1.35, x: 0, y: 5.45, z: 0.12, mat: 'ashlar#e2dbd0' },
+        { kind: 'gable', w: 2.35, h: 1.05, d: 1.55, x: 0, y: 6.72, z: 0.12, mat: 'tiles#b05236' },
+        { kind: 'cyl', w: 0.95, h: 0.16, d: 0.95, x: 0, y: 5.65, z: 0.84, rx: Math.PI * 0.5, mat: 'plaster#f5ecd2' },
+        // Ornate guild bell-lantern cupola with copper spire & gilt finial
+        { kind: 'box', w: 1.15, h: 1.25, d: 1.15, x: 0, y: 7.4, z: -1.7, mat: 'ashlar#dcd5c8' },
+        { kind: 'spire', w: 1.45, h: 1.75, d: 1.45, x: 0, y: 8.85, z: -1.7, mat: 'shingles#476f68' },
+        { kind: 'spire', w: 0.28, h: 0.65, d: 0.28, x: 0, y: 9.95, z: -1.7, mat: 'tiles#deb23e' },
       );
-      // Arched bays along hall front
-      for (const ax of [-2.0, 0, 2.0]) {
+      // Ground-floor stone arcade piers, recessed oak guild doors & upper framed leaded-glass windows
+      for (const px of [-3.15, -1.05, 1.05, 3.15]) {
+        parts.push({ kind: 'box', w: 0.44, h: 2.25, d: 0.48, x: px, y: 1.38, z: 0.2, mat: 'ashlar#e4ddd0' });
+      }
+      for (const ax of [-2.1, 0, 2.1]) {
         parts.push(
-          { kind: 'box', w: 1.35, h: 1.75, d: 0.22, x: ax, y: 1.25, z: 0.16, mat: 'beam#412e1d' },
-          { kind: 'box', w: 0.85, h: 1.05, d: 0.16, x: ax, y: 3.55, z: 0.32, mat: 'glass#2c3a46' },
+          { kind: 'box', w: 1.35, h: 1.85, d: 0.22, x: ax, y: 1.22, z: 0.14, mat: 'beam#45311e' },
+          { kind: 'box', w: 0.9, h: 1.12, d: 0.16, x: ax, y: 3.55, z: 0.3, mat: 'glass#2c3e50' },
         );
       }
-      // Twin front plaza awning stalls
-      for (const sx of [-2.85, 2.85]) {
-        const cloth = sx < 0 ? 'linen#c9523c' : 'linen#3a66a6';
-        parts.push(
-          { kind: 'box', w: 2.2, h: 0.95, d: 1.3, x: sx, y: 0.78, z: 1.9, mat: 'boards#876642' },
-          { kind: 'box', w: 2.5, h: 0.15, d: 1.7, x: sx, y: 2.35, z: 1.9, rx: 0.2, mat: cloth },
-          { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: sx - 0.95, y: 1.35, z: 1.4, mat: 'beam#543c25' },
-          { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: sx + 0.95, y: 1.35, z: 1.4, mat: 'beam#543c25' },
-        );
-      }
+      // Twin striped front plaza merchant stalls
+      pushMarketStall(parts, -3.05, 1.85, 2.35, 'linen#c94436', 'linen#f0e6cf');
+      pushMarketStall(parts, 3.05, 1.85, 2.35, 'linen#3362a6', 'linen#f0e6cf');
+      // Ornate stepped Stone Market Cross in front center
       parts.push(
-        { kind: 'box', w: 1.5, h: 0.65, d: 1.5, x: 0, y: 0.6, z: 2.1, mat: 'ashlar#c4bdb0' },
-        { kind: 'cyl', w: 0.34, h: 2.8, d: 0.34, x: 0, y: 2.2, z: 2.1, mat: 'ashlar#d6cfc4' },
-        { kind: 'box', w: 0.92, h: 0.22, d: 0.22, x: 0, y: 3.3, z: 2.1, mat: 'ashlar#d6cfc4' },
+        { kind: 'box', w: 1.85, h: 0.34, d: 1.85, x: 0, y: 0.42, z: 2.15, mat: 'ashlar#c4bdb0' },
+        { kind: 'box', w: 1.25, h: 0.34, d: 1.25, x: 0, y: 0.74, z: 2.15, mat: 'ashlar#d4cdc2' },
+        { kind: 'cyl', w: 0.34, h: 2.85, d: 0.34, x: 0, y: 2.3, z: 2.15, mat: 'ashlar#dfd8cd' },
+        { kind: 'box', w: 1.02, h: 0.24, d: 0.24, x: 0, y: 3.42, z: 2.15, mat: 'ashlar#e4ddd2' },
       );
     }
     result.set(`market_${l}`, buildProceduralBuildingGeometry(parts));
@@ -1781,6 +1836,11 @@ interface WorkshopPropLibrary {
   readonly arrows: MarchlandPropJson | null;
   readonly cannon: MarchlandPropJson | null;
   readonly falconet: MarchlandPropJson | null;
+  readonly bread: MarchlandPropJson | null;
+  readonly meat: MarchlandPropJson | null;
+  readonly barrel: MarchlandPropJson | null;
+  readonly sack: MarchlandPropJson | null;
+  readonly crate: MarchlandPropJson | null;
 }
 
 async function fetchPropJson(url: string): Promise<MarchlandPropJson | null> {
@@ -1976,7 +2036,7 @@ export async function loadMarchlandBuildingLevels(
   registerAgesProceduralBuildings(result);
   if (quality === 'minimal') return result;
 
-  // Fetch real high-detail army, artillery & workshop 3D props in parallel with GLBs
+  // Fetch real high-detail army, artillery, workshop & market 3D props in parallel with GLBs
   const propsPromise: Promise<WorkshopPropLibrary> = Promise.all([
     fetchPropJson('assets/marchland/props/goods/armour.json'),
     fetchPropJson('assets/marchland/props/goods/weapons.json'),
@@ -1985,7 +2045,12 @@ export async function loadMarchlandBuildingLevels(
     fetchPropJson('assets/marchland/props/goods/arrows.json'),
     fetchPropJson('assets/marchland/props/cannon.json'),
     fetchPropJson('assets/marchland/props/falconet.json'),
-  ]).then(([armour, weapons, muskets, anvil, arrows, cannon, falconet]) => ({
+    fetchPropJson('assets/marchland/props/goods/bread.json'),
+    fetchPropJson('assets/marchland/props/goods/meat.json'),
+    fetchPropJson('assets/marchland/props/goods/barrel.json'),
+    fetchPropJson('assets/marchland/props/goods/sack.json'),
+    fetchPropJson('assets/marchland/props/goods/crate.json'),
+  ]).then(([armour, weapons, muskets, anvil, arrows, cannon, falconet, bread, meat, barrel, sack, crate]) => ({
     armour,
     weapons,
     muskets,
@@ -1993,6 +2058,11 @@ export async function loadMarchlandBuildingLevels(
     arrows,
     cannon,
     falconet,
+    bread,
+    meat,
+    barrel,
+    sack,
+    crate,
   }));
 
   // On `low` (tablets / 3 GB RAM), load L1 architectural overrides (20 GLBs instead of 60)
@@ -2029,7 +2099,72 @@ export async function loadMarchlandBuildingLevels(
     arrows: null,
     cannon: null,
     falconet: null,
+    bread: null,
+    meat: null,
+    barrel: null,
+    sack: null,
+    crate: null,
   }));
+
+  // Stamp real 3D goods (bread loaves, butcher meat, iron-hooped barrels, grain sacks & crates) onto Market L1..L3 stalls!
+  for (const l of [1, 2, 3] as const) {
+    const key: MarchlandBuildingLevelKey = `market_${l}`;
+    const base = result.get(key);
+    if (!base) continue;
+    const extras: BufferGeometry[] = [];
+    const put = (
+      p: MarchlandPropJson | null,
+      tx: number,
+      ty: number,
+      tz: number,
+      ry: number,
+      scale: number,
+    ): void => {
+      if (p) extras.push(convertPropJsonToBuildingGeometry(p, tx, ty, tz, ry, scale));
+    };
+    if (l === 1) {
+      // Left crimson stall (baker/provisions, counter y=1.04)
+      put(props.bread, -2.65, 1.04, -0.52, 0.15, 0.86);
+      put(props.bread, -1.82, 1.04, -0.55, -0.3, 0.82);
+      put(props.sack, -3.25, 0.25, 0.35, 0.4, 0.95);
+      put(props.sack, -2.55, 0.25, 0.55, -0.2, 0.88);
+      // Right royal-blue stall (butcher/grocer, counter y=1.04)
+      put(props.meat, 1.85, 1.04, -0.52, 0.2, 0.86);
+      put(props.meat, 2.68, 1.04, -0.55, -0.25, 0.82);
+      put(props.barrel, 3.15, 0.25, 0.45, 0.1, 0.82);
+      put(props.barrel, 2.35, 0.25, 0.65, 0.8, 0.78);
+      // Rear saffron stall (merchant crates & grain sacks)
+      put(props.sack, -0.45, 1.04, -2.22, 0.1, 0.88);
+      put(props.bread, 0.48, 1.04, -2.2, -0.2, 0.82);
+      put(props.crate, 1.65, 0.25, 1.85, 0.22, 0.78);
+      put(props.barrel, 0.85, 0.25, 2.15, 0.5, 0.78);
+    } else if (l === 2) {
+      // Weigh-house counter wares (y=1.34) + crates beside pavilion
+      put(props.sack, -0.55, 1.34, -1.72, 0.2, 0.85);
+      put(props.bread, 0.52, 1.34, -1.72, -0.15, 0.82);
+      put(props.crate, -2.85, 0.25, -1.55, 0.18, 0.82);
+      put(props.barrel, 2.95, 0.25, -1.45, 0.4, 0.82);
+      // Front-left crimson stall (x=-2.75, z=1.05, counter y=1.04)
+      put(props.bread, -3.15, 1.04, 1.08, 0.12, 0.84);
+      put(props.sack, -2.32, 1.04, 1.05, -0.28, 0.84);
+      put(props.sack, -1.55, 0.25, 2.15, 0.35, 0.92);
+      // Front-right royal-blue stall (x=2.75, z=1.05, counter y=1.04)
+      put(props.meat, 2.35, 1.04, 1.08, -0.15, 0.84);
+      put(props.bread, 3.18, 1.04, 1.05, 0.25, 0.82);
+      put(props.barrel, 1.62, 0.25, 2.15, 0.2, 0.8);
+    } else {
+      // L3 Cloth Hall arcade barrels/crates + twin front plaza stalls (x=±3.05, z=1.85)
+      put(props.barrel, -3.45, 0.25, 0.45, 0.15, 0.82);
+      put(props.crate, -1.35, 0.25, 0.55, 0.22, 0.78);
+      put(props.sack, 1.35, 0.25, 0.55, -0.3, 0.92);
+      put(props.barrel, 3.5, 0.25, 0.45, 0.6, 0.82);
+      put(props.bread, -3.45, 1.04, 1.88, 0.1, 0.84);
+      put(props.sack, -2.62, 1.04, 1.85, -0.22, 0.82);
+      put(props.meat, 2.65, 1.04, 1.88, 0.2, 0.84);
+      put(props.bread, 3.48, 1.04, 1.85, -0.18, 0.82);
+    }
+    result.set(key, mergeExtraGeometries(base, extras));
+  }
 
   // Stamp real 3D muskets onto Gunsmith (L1..L3) and real 3D artillery cannons/falconets onto Gun Foundry (L1..L5)
   for (const l of [1, 2, 3] as const) {
