@@ -279,20 +279,43 @@ function createBuildingSurfaceMaterial(
   const albSample = texture(albedoArray, uv0).depth(layerIdx).rgb;
   const norSample = texture(normalArray, uv0).depth(layerIdx).rgb;
   const ormSample = texture(ormArray, uv0).depth(layerIdx);
+  const emberMask = smoothstep(float(1.35), float(1.85), uv1.y);
 
-  // Lift clay_plaster (layer 3) gently into warm lime-washed medieval wattle-and-daub plaster
-  // so dark oak half-timbering contrasts crisply in daylight (still strictly below 0.85 linear cap).
+  // Calibrate Poly Haven KTX2 albedos for crisp sunlit RTS readability so wood grain, masonry,
+  // roofs, and yard props stay luminous & detailed instead of crushing into muddy shadows.
   const isPlaster = smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(3.0)));
-  const plasterLifted = albSample.mul(mix(vec3(1.0), vec3(1.62, 1.56, 1.44), isPlaster));
+  const isWood = clamp(
+    smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(4.0)))
+      .add(smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(5.0)))),
+    0.0,
+    1.0,
+  );
+  const isRoof = clamp(
+    smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(6.0)))
+      .add(smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(7.0)))),
+    0.0,
+    1.0,
+  );
+  const isStone = clamp(
+    smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(8.0)))
+      .add(smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(9.0)))),
+    0.0,
+    1.0,
+  );
+  const liftPlaster = mix(vec3(1.48, 1.44, 1.38), vec3(1.82, 1.76, 1.64), isPlaster);
+  const liftWood = mix(liftPlaster, vec3(1.92, 1.80, 1.64), isWood);
+  const liftRoof = mix(liftWood, vec3(1.74, 1.66, 1.56), isRoof);
+  const layerLift = mix(liftRoof, vec3(1.62, 1.58, 1.52), isStone);
+  const plasterLifted = clamp(albSample.mul(layerLift), vec3(0.06), vec3(1.18));
 
   // Apply ERA_LOOK architectural colour grading:
   //   Era 2: warm terracotta red roofs + bright whitewashed plaster
   //   Era 3: cool dark slate roofs + classical pale ashlar + painted dark slate timber
-  const era2RoofTint = mix(vec3(1.0), vec3(1.56, 0.72, 0.48), era2Mask.mul(isRoofRaw));
+  const era2RoofTint = mix(vec3(1.0), vec3(1.56, 0.78, 0.54), era2Mask.mul(isRoofRaw));
   const era2PlasterTint = mix(vec3(1.0), vec3(1.14, 1.11, 1.05), era2Mask.mul(isPlasterRaw));
-  const era3RoofTint = mix(vec3(1.0), vec3(0.68, 0.72, 0.80), era3Mask.mul(isRoofRaw));
-  const era3WallTint = mix(vec3(1.0), vec3(0.95, 0.93, 0.89), era3Mask.mul(clamp(isPlasterRaw.add(isRubbleRaw), 0.0, 1.0)));
-  const era3TimberTint = mix(vec3(1.0), vec3(0.62, 0.68, 0.76), era3Mask.mul(isTimberRaw));
+  const era3RoofTint = mix(vec3(1.0), vec3(0.76, 0.80, 0.88), era3Mask.mul(isRoofRaw));
+  const era3WallTint = mix(vec3(1.0), vec3(0.98, 0.96, 0.92), era3Mask.mul(clamp(isPlasterRaw.add(isRubbleRaw), 0.0, 1.0)));
+  const era3TimberTint = mix(vec3(1.0), vec3(0.72, 0.78, 0.86), era3Mask.mul(isTimberRaw));
   const eraTinted = plasterLifted
     .mul(era2RoofTint)
     .mul(era2PlasterTint)
@@ -300,40 +323,40 @@ function createBuildingSurfaceMaterial(
     .mul(era3WallTint)
     .mul(era3TimberTint);
 
-  // Forged iron door hinges, shutter straps, and handle override albedo/roughness/metalness.
-  const baseAlb = mix(eraTinted, vec3(0.24, 0.24, 0.26), ironMask);
+  // Forged iron door hinges, steel tools/anvils & straps override albedo/roughness/metalness.
+  const baseAlb = mix(eraTinted, vec3(0.42, 0.44, 0.48), ironMask);
 
-  // Multiply by Cycles-baked vertex AO & weathering tint (COLOR_0) + micro-AO from ORM.r.
+  // Multiply by vertex tint/AO (COLOR_0) + crisp micro-AO from ORM.r.
   const vcol = vertexColor().rgb;
-  const microAo = mix(float(0.76), float(1.0), ormSample.r);
+  const microAo = mix(float(0.86), float(1.0), ormSample.r);
 
-  // Stage 5 architectural realism: organic damp soil & moss weathering along lower stone/timber footings
-  // (`positionLocal.y < 0.95 m`) modulated by world-space macro breakup — zero extra texture fetches!
+  // Subtle lower-footing soil & moss weathering (`positionLocal.y < 0.55 m`) — gentle so yard props stay vivid!
   const footNoise = sin(positionWorld.x.mul(1.35).add(sin(positionWorld.z.mul(1.15)).mul(1.6)))
     .mul(sin(positionWorld.z.mul(1.48).sub(positionWorld.x.mul(0.92))))
     .mul(0.5)
     .add(0.5);
-  const footHeight = float(1.0).sub(smoothstep(float(-0.15), float(0.95), positionLocal.y.add(footNoise.mul(0.32))));
-  const dampMask = footHeight.mul(float(0.52).add(footNoise.mul(0.32))).mul(float(1.0).sub(ironMask));
-  const mossTint = mix(vec3(0.42, 0.40, 0.34), vec3(0.30, 0.36, 0.22), footNoise);
-  const weatheredAlb = mix(baseAlb, baseAlb.mul(mossTint), dampMask.mul(0.58));
+  const footHeight = float(1.0).sub(smoothstep(float(-0.1), float(0.55), positionLocal.y.add(footNoise.mul(0.22))));
+  const dampMask = footHeight.mul(float(0.45).add(footNoise.mul(0.25))).mul(float(1.0).sub(ironMask)).mul(float(1.0).sub(emberMask));
+  const mossTint = mix(vec3(0.58, 0.55, 0.48), vec3(0.46, 0.52, 0.36), footNoise);
+  const weatheredAlb = mix(baseAlb, baseAlb.mul(mossTint), dampMask.mul(0.32));
 
   // Per-building organic patina variation (Manor Lords style: neighboring cottages never share identical tint!)
   const plotCell = floor(positionWorld.xz.div(10.5));
   const plotHash = fract(sin(dot(plotCell, vec2(127.1, 311.7))).mul(43758.5453));
   const plotHashB = fract(sin(dot(plotCell, vec2(269.5, 183.3))).mul(43758.5453));
-  const patinaTint = mix(vec3(0.93, 0.95, 0.97), vec3(1.06, 1.02, 0.95), plotHash).mul(
-    float(0.94).add(plotHashB.mul(0.11)),
+  const patinaTint = mix(vec3(0.95, 0.97, 0.99), vec3(1.06, 1.03, 0.97), plotHash).mul(
+    float(0.96).add(plotHashB.mul(0.08)),
   );
-  // Roof eave & overhang underside cavity darkening (normalWorld.y < 0) sharpens medieval architecture
-  const eaveAo = float(1.0).sub(smoothstep(float(0.12), float(-0.58), normalWorld.y).mul(0.24));
+  // Subtle roof eave underside cavity shading + crisp sky-facing bounce lift
+  const eaveAo = float(1.0).sub(smoothstep(float(0.12), float(-0.58), normalWorld.y).mul(0.16));
+  const skyLift = vec3(0.022, 0.024, 0.026).mul(clamp(normalWorld.y.mul(0.5).add(0.5), 0.0, 1.0));
   // Synced drifting cloud shadow across rooftops & walls
-  const cloudShade = skyUniforms ? buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.16) : float(1.0);
+  const cloudShade = skyUniforms ? buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.12) : float(1.0);
 
   const finalColor = clamp(
-    weatheredAlb.mul(patinaTint).mul(vcol).mul(microAo).mul(eaveAo).mul(cloudShade),
-    vec3(0.015),
-    vec3(0.82),
+    weatheredAlb.mul(patinaTint).mul(vcol).mul(microAo).mul(eaveAo).mul(cloudShade).add(skyLift),
+    vec3(0.03),
+    vec3(0.90),
   );
   if (mode === 'site') {
     // Course-by-course construction clipping (FPS/marchland townView.ts): discards geometry above `userData.cutY`
@@ -346,16 +369,18 @@ function createBuildingSurfaceMaterial(
     mat.colorNode = mix(finalColor, vec3(grey), float(0.72));
   } else {
     mat.colorNode = finalColor;
+    // Warm self-illuminated forge hearths, bread ovens, molten slag & lit tavern windows!
+    mat.emissiveNode = vcol.mul(vec3(1.65, 0.95, 0.35)).mul(emberMask);
   }
 
-  // Normal map detail (slightly damped on forged iron so straps stay cleanly read).
-  const normalStrength = mix(float(1.0), float(0.45), ironMask);
+  // Crisp normal map relief so masonry courses, oak planks & roof shingles read sharply from RTS view.
+  const normalStrength = mix(float(1.18), float(0.45), ironMask);
   mat.normalNode = normalMap(norSample, vec2(normalStrength, normalStrength));
 
   // Physical roughness & metalness from ORM + forged iron flag (damp footings subtly tighten roughness).
-  const dielectricRough = mix(clamp(ormSample.g, 0.42, 0.96), float(0.68), dampMask.mul(0.35));
-  mat.roughnessNode = mix(dielectricRough, float(0.44), ironMask);
-  mat.metalnessNode = mix(clamp(ormSample.b, 0.0, 0.15), float(0.88), ironMask);
+  const dielectricRough = mix(clamp(ormSample.g, 0.42, 0.94), float(0.66), dampMask.mul(0.28));
+  mat.roughnessNode = mix(dielectricRough, float(0.36), ironMask);
+  mat.metalnessNode = mix(clamp(ormSample.b, 0.0, 0.12), float(0.86), ironMask);
 
   return mat;
 }

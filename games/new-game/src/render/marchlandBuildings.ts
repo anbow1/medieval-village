@@ -63,6 +63,7 @@ interface SurfaceTag {
 function resolveSurfaceTag(matName: string): {
   layer: number;
   isIron: boolean;
+  isEmber: boolean;
   r: number;
   g: number;
   b: number;
@@ -117,20 +118,28 @@ function resolveSurfaceTag(matName: string): {
   };
 
   const entry = table[baseRaw] ?? { layer: 8, isIron: false, defaultHex: 0xc4beb4, uvScale: 0.42 };
+  const isEmber = baseRaw === 'ember';
   const col = new Color();
   if (/^[0-9a-fA-F]{6}$/.test(hexPart)) {
     col.setHex(parseInt(hexPart, 16));
   } else {
     col.setHex(entry.defaultHex);
   }
-  // Keep vertex tint luminous enough when multiplied with KTX2 PBR albedo textures
-  const boost = entry.isIron ? 1.0 : entry.layer === 3 ? 0.96 : 1.12;
+  // Lift linear tints gently (`pow(c, 0.58)`) so multiplying by Poly Haven KTX2 PBR albedos
+  // produces crisp, sunlit oak/stone/terracotta/cloth tones instead of dark muddy shadows.
+  const lift = (c: number): number => {
+    const clamped = Math.max(0.004, Math.min(1.0, c));
+    if (isEmber) return Math.min(1.0, Math.pow(clamped, 0.48) * 1.15);
+    if (entry.isIron) return Math.min(1.0, Math.pow(clamped, 0.68) * 1.08);
+    return Math.min(1.0, Math.pow(clamped, 0.58) * (entry.layer === 3 ? 1.02 : 1.06));
+  };
   return {
     layer: entry.layer,
     isIron: entry.isIron,
-    r: Math.min(1.0, col.r * boost),
-    g: Math.min(1.0, col.g * boost),
-    b: Math.min(1.0, col.b * boost),
+    isEmber,
+    r: lift(col.r),
+    g: lift(col.g),
+    b: lift(col.b),
     uvScale: entry.uvScale,
   };
 }
@@ -202,7 +211,7 @@ function convertMarchlandGlbToBuildingGeometry(
     const col = new Float32Array(count * 3);
 
     const layerEnc = tag.layer / 15.0;
-    const ironEnc = tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const x = pos.getX(i);
@@ -225,11 +234,11 @@ function convertMarchlandGlbToBuildingGeometry(
       }
 
       uv1[i * 2] = layerEnc;
-      uv1[i * 2 + 1] = ironEnc;
+      uv1[i * 2 + 1] = flagEnc;
 
-      // Subtle architectural vertical AO so foundations & eaves read with crisp depth
-      const h01 = sailMode === 'onlySails' ? 0.85 : Math.max(0, Math.min(1, (y + 0.25) / 3.8));
-      const ao = 0.80 + 0.20 * h01;
+      // Subtle architectural vertical AO so foundations & eaves read with crisp depth without darkening
+      const h01 = sailMode === 'onlySails' || tag.isEmber ? 1.0 : Math.max(0, Math.min(1, (y + 0.25) / 3.8));
+      const ao = 0.88 + 0.12 * h01;
       col[i * 3] = tag.r * ao;
       col[i * 3 + 1] = tag.g * ao;
       col[i * 3 + 2] = tag.b * ao;
@@ -354,7 +363,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
     const uv1 = new Float32Array(count * 2);
     const col = new Float32Array(count * 3);
     const layerEnc = tag.layer / 15.0;
-    const ironEnc = tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const px = pos.getX(i);
@@ -374,9 +383,9 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
         uv0[i * 2 + 1] = py * tag.uvScale;
       }
       uv1[i * 2] = layerEnc;
-      uv1[i * 2 + 1] = ironEnc;
-      const h01 = Math.max(0, Math.min(1, (py + 0.25) / 5.5));
-      const ao = 0.78 + 0.22 * h01;
+      uv1[i * 2 + 1] = flagEnc;
+      const h01 = tag.isEmber ? 1.0 : Math.max(0, Math.min(1, (py + 0.25) / 5.5));
+      const ao = 0.88 + 0.12 * h01;
       col[i * 3] = tag.r * ao;
       col[i * 3 + 1] = tag.g * ao;
       col[i * 3 + 2] = tag.b * ao;
@@ -393,7 +402,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
 }
 
 function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, BufferGeometry>): void {
-  // 1. Gunsmith (Early Modern half-timbered brick bore-shop with pitched tile roof, forge stack, dormer & musket awning)
+  // 1. Gunsmith (Early Modern half-timbered brick bore-shop with pitched tile roof, forge stack, dormer, musket rack & test target)
   for (const l of [1, 2, 3] as const) {
     const upper = l >= 2;
     const parts: PartBox[] = [
@@ -421,9 +430,19 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
       { kind: 'box', w: 3.4, h: 0.18, d: 1.75, x: 0.35, y: 2.65, z: 2.95, rx: 0.22, mat: 'boards#7d5d3d' },
       { kind: 'cyl', w: 0.18, h: 2.25, d: 0.18, x: -1.15, y: 1.35, z: 3.62, mat: 'beam#5a422b' },
       { kind: 'cyl', w: 0.18, h: 2.25, d: 0.18, x:  1.85, y: 1.35, z: 3.62, mat: 'beam#5a422b' },
-      // Exterior work bench & iron quench trough
+      // Exterior work bench, iron quench trough & glowing barrel-tempering forge
       { kind: 'box', w: 1.35, h: 0.72, d: 0.68, x: 2.95, y: 0.72, z: 0.85, mat: 'ashlar#9a948a' },
-      { kind: 'box', w: 1.15, h: 0.12, d: 0.48, x: 2.95, y: 1.05, z: 0.85, mat: 'water#344a50' },
+      { kind: 'box', w: 1.15, h: 0.12, d: 0.48, x: 2.95, y: 1.05, z: 0.85, mat: 'water#3c6e82' },
+      { kind: 'box', w: 0.95, h: 0.78, d: 0.95, x: -2.45, y: 0.45, z: 3.2, mat: 'rubble#989083' },
+      { kind: 'box', w: 0.68, h: 0.16, d: 0.68, x: -2.45, y: 0.88, z: 3.2, mat: 'ember#ff7a24' },
+      // Iconic yard musket rack (3 long steel barrels on oak stocks) + painted proof-testing target board!
+      { kind: 'box', w: 1.5, h: 0.14, d: 0.32, x: 0.35, y: 0.95, z: 3.55, mat: 'beam#5c432b' },
+      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x: -0.1, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
+      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x:  0.35, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
+      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x:  0.8, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
+      { kind: 'cyl', w: 1.05, h: 0.18, d: 1.05, x: 2.85, y: 1.25, z: 3.1, rx: Math.PI * 0.5, mat: 'linen#ede6d6' },
+      { kind: 'cyl', w: 0.55, h: 0.22, d: 0.55, x: 2.85, y: 1.25, z: 3.12, rx: Math.PI * 0.5, mat: 'linen#cc3a2e' },
+      { kind: 'box', w: 0.16, h: 1.45, d: 0.16, x: 2.85, y: 0.72, z: 3.05, mat: 'beam#5c432b' },
     ];
     if (l >= 3) {
       // L3 annex wing for boring mill
@@ -435,7 +454,7 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
     result.set(`gunsmith_${l}`, buildProceduralBuildingGeometry(parts));
   }
 
-  // 2. Powder Mill (heavy stone blast-wall mill with slate gable roof, vertical oak waterwheel/millwheel & saltpetre drying shed)
+  // 2. Powder Mill (heavy stone blast-wall mill with slate gable roof, vertical oak waterwheel/millwheel, sulfur heap & iron-hooped powder kegs)
   for (const l of [1, 2, 3] as const) {
     const parts: PartBox[] = [
       // Heavy stone blast foundation & battered retaining wall
@@ -452,11 +471,15 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
       // Stone-walled magazine bunker & protective blast berm on -X side
       { kind: 'box', w: 2.05, h: 2.2, d: 2.35, x: -2.95, y: 1.1, z: 1.15, mat: 'ashlar#b8b2a6' },
       { kind: 'gable', w: 2.35, h: 0.85, d: 2.65, x: -2.95, y: 2.6, z: 1.15, mat: 'shingles#525b64' },
-      // Iron-bound powder doors & barrel loading platform
+      // Iron-bound powder doors, loading platform, stacked black-hooped powder kegs & bright yellow sulfur heap!
       { kind: 'box', w: 1.15, h: 1.85, d: 0.18, x: 0.25, y: 1.72, z: 2.04, mat: 'beam#4a3522' },
-      { kind: 'box', w: 2.4, h: 0.32, d: 1.15, x: 0.35, y: 0.65, z: 2.65, mat: 'boards#7d6245' },
-      { kind: 'cyl', w: 0.56, h: 0.78, d: 0.56, x: 1.1, y: 1.18, z: 2.75, mat: 'boards#6a4c2d' },
-      { kind: 'cyl', w: 0.56, h: 0.78, d: 0.56, x: -0.55, y: 1.18, z: 2.75, mat: 'boards#6a4c2d' },
+      { kind: 'box', w: 2.8, h: 0.32, d: 1.35, x: 0.35, y: 0.55, z: 2.85, mat: 'boards#7d6245' },
+      { kind: 'cyl', w: 0.62, h: 0.86, d: 0.62, x: 1.15, y: 1.14, z: 2.95, mat: 'charcoal#363432' },
+      { kind: 'cyl', w: 0.66, h: 0.12, d: 0.66, x: 1.15, y: 1.35, z: 2.95, mat: 'linen#c94032' },
+      { kind: 'cyl', w: 0.62, h: 0.86, d: 0.62, x: -0.55, y: 1.14, z: 2.95, mat: 'charcoal#363432' },
+      { kind: 'cyl', w: 0.66, h: 0.12, d: 0.66, x: -0.55, y: 1.35, z: 2.95, mat: 'linen#c94032' },
+      { kind: 'cone', w: 1.35, h: 0.78, d: 1.35, x: 2.55, y: 0.42, z: 2.75, mat: 'straw#e8cf48' },
+      { kind: 'cyl', w: 1.35, h: 0.3, d: 1.35, x: -2.2, y: 0.7, z: 3.15, rx: Math.PI * 0.42, mat: 'ashlar#d4cdc0' },
     ];
     if (l >= 3) {
       parts.push({ kind: 'box', w: 1.9, h: 1.95, d: 1.9, x: -2.95, y: 0.98, z: -1.4, mat: 'ashlar#aca69b' });
@@ -1369,10 +1392,228 @@ export function buildKeepLevelGeometry(level: 1 | 2 | 3 | 4 | 5): BufferGeometry
 }
 
 /**
+ * Builds high-contrast, unmistakable front-yard signature props for every GLB workshop & village
+ * building (merged directly into the building's BufferGeometry -> zero extra draw calls or shaders!)
+ * so players can tell a Smithy, Armourer, Fletcher, Tannery, Smelter, Bakery, Butcher, Winery,
+ * Windmill, Barracks, Stable, etc. apart at a single glance from RTS camera height.
+ */
+function buildYardSignatureProps(bType: BuildingTypeId, frontZ: number): PartBox[] {
+  const z = frontZ;
+  switch (bType) {
+    case 'smithy':
+      return [
+        // Glowing outdoor brick forge hearth + iron anvil on oak stump + blue quench trough + sword rack
+        { kind: 'box', w: 1.05, h: 0.85, d: 1.05, x: -2.05, y: 0.42, z, mat: 'rubble#9a9285' },
+        { kind: 'box', w: 0.72, h: 0.16, d: 0.72, x: -2.05, y: 0.88, z, mat: 'ember#ff7a22' },
+        { kind: 'cyl', w: 0.56, h: 0.62, d: 0.56, x: -0.7, y: 0.31, z: z + 0.25, mat: 'bark#75573b' },
+        { kind: 'box', w: 0.78, h: 0.32, d: 0.34, x: -0.7, y: 0.76, z: z + 0.25, mat: 'iron#4c525a' },
+        { kind: 'box', w: 0.92, h: 0.14, d: 0.28, x: -0.7, y: 0.95, z: z + 0.25, mat: 'steel#b8c0c8' },
+        { kind: 'box', w: 1.15, h: 0.58, d: 0.65, x: 1.85, y: 0.29, z, mat: 'boards#7d5c3b' },
+        { kind: 'box', w: 0.95, h: 0.12, d: 0.46, x: 1.85, y: 0.56, z, mat: 'water#3c748a' },
+        // Upright gleaming steel swords in timber rack
+        { kind: 'box', w: 1.25, h: 0.12, d: 0.28, x: 0.55, y: 0.85, z: z + 0.15, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.2, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
+        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.55, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
+        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.9, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
+      ];
+    case 'armourer':
+      return [
+        // Gleaming polished steel plate-cuirass armor stand + domed helm + painted red shield + glowing forge
+        { kind: 'box', w: 0.18, h: 1.65, d: 0.18, x: -1.65, y: 0.82, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.92, h: 0.14, d: 0.14, x: -1.65, y: 1.42, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.64, h: 0.72, d: 0.42, x: -1.65, y: 1.28, z, mat: 'steel#dce4ec' },
+        { kind: 'dome', w: 0.42, h: 0.4, d: 0.42, x: -1.65, y: 1.72, z, mat: 'steel#e2e8f0' },
+        // Bright crimson & gold shield leaning beside stand
+        { kind: 'box', w: 0.66, h: 0.88, d: 0.12, x: -0.75, y: 0.48, z: z + 0.18, rx: -0.22, mat: 'linen#cf4436' },
+        { kind: 'box', w: 0.16, h: 0.72, d: 0.15, x: -0.75, y: 0.48, z: z + 0.2, rx: -0.22, mat: 'tiles#e2b846' },
+        // Armorer's workbench + glowing charcoal brazier
+        { kind: 'box', w: 1.6, h: 0.85, d: 0.78, x: 1.45, y: 0.42, z, mat: 'boards#876644' },
+        { kind: 'dome', w: 0.45, h: 0.35, d: 0.45, x: 1.2, y: 0.88, z, mat: 'steel#dce4ec' },
+        { kind: 'cyl', w: 0.72, h: 0.72, d: 0.72, x: 2.55, y: 0.36, z: z - 0.15, mat: 'rubble#989083' },
+        { kind: 'cyl', w: 0.52, h: 0.16, d: 0.52, x: 2.55, y: 0.76, z: z - 0.15, mat: 'ember#ff7a22' },
+      ];
+    case 'fletcher':
+      return [
+        // Iconic archery bullseye straw target on tripod easel (straw + white + crimson + gold center!)
+        { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 1.85, y: 0.82, z: z - 0.18, rx: 0.22, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 1.35, y: 0.82, z: z + 0.22, rx: -0.18, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 2.35, y: 0.82, z: z + 0.22, rx: -0.18, mat: 'beam#5c432b' },
+        { kind: 'cyl', w: 1.32, h: 0.28, d: 1.32, x: 1.85, y: 1.18, z: z + 0.08, rx: Math.PI * 0.44, mat: 'straw#e6ca72' },
+        { kind: 'cyl', w: 1.0, h: 0.32, d: 1.0, x: 1.85, y: 1.18, z: z + 0.1, rx: Math.PI * 0.44, mat: 'linen#f2ece0' },
+        { kind: 'cyl', w: 0.62, h: 0.35, d: 0.62, x: 1.85, y: 1.18, z: z + 0.12, rx: Math.PI * 0.44, mat: 'linen#d13c30' },
+        { kind: 'cyl', w: 0.26, h: 0.38, d: 0.26, x: 1.85, y: 1.18, z: z + 0.14, rx: Math.PI * 0.44, mat: 'tiles#e6bc44' },
+        // Bow rack + oak barrel brimming with arrows
+        { kind: 'box', w: 1.4, h: 0.14, d: 0.35, x: -1.45, y: 1.15, z, mat: 'beam#63472c' },
+        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.85, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
+        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.45, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
+        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.05, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
+        { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: -0.2, y: 0.41, z: z + 0.2, mat: 'boards#7a5937' },
+        { kind: 'cyl', w: 0.42, h: 0.36, d: 0.42, x: -0.2, y: 0.94, z: z + 0.2, mat: 'linen#ece5d4' },
+      ];
+    case 'tannery':
+      return [
+        // Twin sunken oak tanning vats + tall wooden drying frame with bright stretched tanned pelts!
+        { kind: 'cyl', w: 1.35, h: 0.72, d: 1.35, x: -1.65, y: 0.36, z, mat: 'boards#7d5b3a' },
+        { kind: 'cyl', w: 1.12, h: 0.12, d: 1.12, x: -1.65, y: 0.68, z, mat: 'liquor#6e3e1e' },
+        { kind: 'cyl', w: 1.35, h: 0.72, d: 1.35, x: -0.15, y: 0.36, z: z + 0.2, mat: 'boards#7d5b3a' },
+        { kind: 'cyl', w: 1.12, h: 0.12, d: 1.12, x: -0.15, y: 0.68, z: z + 0.2, mat: 'liquor#7c4a26' },
+        { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: 1.25, y: 1.05, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: 2.85, y: 1.05, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 1.8, h: 0.15, d: 0.15, x: 2.05, y: 2.05, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 1.35, h: 1.32, d: 0.1, x: 2.05, y: 1.28, z, mat: 'hide#cfa064' },
+      ];
+    case 'smelter':
+      return [
+        // Glowing molten iron casting bed + rusty red ore mound + stacked silver-grey iron ingot bars!
+        { kind: 'box', w: 1.5, h: 0.45, d: 1.2, x: -1.65, y: 0.22, z, mat: 'rubble#948c80' },
+        { kind: 'box', w: 1.1, h: 0.14, d: 0.8, x: -1.65, y: 0.48, z, mat: 'ember#ff6a1a' },
+        { kind: 'cone', w: 1.6, h: 0.95, d: 1.6, x: 0.15, y: 0.48, z: z + 0.15, mat: 'ore#a65038' },
+        { kind: 'box', w: 1.45, h: 0.2, d: 1.05, x: 1.9, y: 0.1, z, mat: 'boards#7d5d3b' },
+        { kind: 'box', w: 1.15, h: 0.22, d: 0.26, x: 1.9, y: 0.31, z: z - 0.2, mat: 'steel#c8d0d8' },
+        { kind: 'box', w: 1.15, h: 0.22, d: 0.26, x: 1.9, y: 0.31, z: z + 0.2, mat: 'steel#c8d0d8' },
+        { kind: 'box', w: 1.15, h: 0.22, d: 0.26, x: 1.9, y: 0.53, z, mat: 'steel#dce4ec' },
+      ];
+    case 'bakery':
+      return [
+        // Outdoor baker's display table heaped with golden bread loaves + plump flour sacks + glowing oven brazier
+        { kind: 'box', w: 1.85, h: 0.82, d: 0.95, x: -1.35, y: 0.41, z, mat: 'boards#8f6e4a' },
+        { kind: 'box', w: 0.55, h: 0.28, d: 0.38, x: -1.8, y: 0.95, z: z - 0.1, mat: 'bread#e6aa54' },
+        { kind: 'box', w: 0.55, h: 0.28, d: 0.38, x: -1.2, y: 0.95, z: z + 0.1, mat: 'bread#dea04a' },
+        { kind: 'box', w: 0.55, h: 0.28, d: 0.38, x: -0.68, y: 0.95, z: z - 0.05, mat: 'bread#e8b05c' },
+        { kind: 'cyl', w: 0.68, h: 0.82, d: 0.68, x: 1.25, y: 0.41, z, mat: 'sack#e6d8b4' },
+        { kind: 'cyl', w: 0.66, h: 0.78, d: 0.66, x: 1.95, y: 0.39, z: z + 0.15, mat: 'sack#dfd0a8' },
+        { kind: 'dome', w: 1.35, h: 1.05, d: 1.35, x: 2.6, y: 0.52, z: z - 0.4, mat: 'rubble#b4aba0' },
+        { kind: 'box', w: 0.58, h: 0.48, d: 0.22, x: 2.6, y: 0.55, z: z + 0.25, mat: 'ember#ff7e28' },
+      ];
+    case 'butcher':
+      return [
+        // Wide oak chopping block with steel cleaver + timber hanging rack with crimson-red hams/sausages + brine cask
+        { kind: 'cyl', w: 0.85, h: 0.88, d: 0.85, x: -1.35, y: 0.44, z, mat: 'boards#a8845c' },
+        { kind: 'box', w: 0.38, h: 0.26, d: 0.06, x: -1.3, y: 1.0, z, rz: 0.25, mat: 'steel#dce4ec' },
+        { kind: 'box', w: 0.15, h: 2.05, d: 0.15, x: 0.65, y: 1.02, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.15, h: 2.05, d: 0.15, x: 2.15, y: 1.02, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 1.72, h: 0.14, d: 0.14, x: 1.4, y: 2.0, z, mat: 'beam#5c432b' },
+        { kind: 'cyl', w: 0.34, h: 0.62, d: 0.26, x: 1.05, y: 1.52, z, mat: 'meat#bd4238' },
+        { kind: 'cyl', w: 0.34, h: 0.62, d: 0.26, x: 1.45, y: 1.48, z, mat: 'meat#a8382e' },
+        { kind: 'cyl', w: 0.3, h: 0.56, d: 0.24, x: 1.82, y: 1.54, z, mat: 'meat#c44b40' },
+        { kind: 'cyl', w: 0.68, h: 0.85, d: 0.68, x: -2.25, y: 0.42, z: z + 0.1, mat: 'boards#7d5b3a' },
+      ];
+    case 'winery':
+      return [
+        // Wooden grape press overflowing with purple grapes + stacked horizontal oak wine casks
+        { kind: 'cyl', w: 1.45, h: 0.95, d: 1.45, x: -1.45, y: 0.48, z, mat: 'boards#876440' },
+        { kind: 'cyl', w: 1.25, h: 0.24, d: 1.25, x: -1.45, y: 0.98, z, mat: 'grapes#76306c' },
+        { kind: 'box', w: 0.22, h: 1.85, d: 0.22, x: -1.45, y: 1.25, z, mat: 'beam#5c432b' },
+        { kind: 'box', w: 1.5, h: 0.18, d: 0.22, x: -1.45, y: 2.1, z, mat: 'beam#5c432b' },
+        { kind: 'cyl', w: 0.78, h: 1.15, d: 0.78, x: 1.15, y: 0.48, z, rx: Math.PI * 0.5, mat: 'boards#855c38' },
+        { kind: 'cyl', w: 0.78, h: 1.15, d: 0.78, x: 2.02, y: 0.48, z, rx: Math.PI * 0.5, mat: 'boards#7a5432' },
+        { kind: 'cyl', w: 0.74, h: 1.12, d: 0.74, x: 1.58, y: 1.12, z, rx: Math.PI * 0.5, mat: 'boards#8c633e' },
+      ];
+    case 'woodcutter':
+      return [
+        // Chopping stump with embedded gleaming steel axe + neat stack of split bright timber logs
+        { kind: 'cyl', w: 0.78, h: 0.68, d: 0.78, x: -1.45, y: 0.34, z, mat: 'bark#75573c' },
+        { kind: 'box', w: 0.1, h: 0.82, d: 0.1, x: -1.42, y: 0.95, z, rz: -0.35, mat: 'boards#94724a' },
+        { kind: 'box', w: 0.34, h: 0.24, d: 0.08, x: -1.48, y: 0.72, z, mat: 'steel#d2dae2' },
+        { kind: 'cyl', w: 0.42, h: 2.2, d: 0.42, x: 1.35, y: 0.24, z: z - 0.15, rz: Math.PI * 0.5, mat: 'bark#78593c' },
+        { kind: 'cyl', w: 0.42, h: 2.2, d: 0.42, x: 1.35, y: 0.24, z: z + 0.32, rz: Math.PI * 0.5, mat: 'bark#6d5036' },
+        { kind: 'cyl', w: 0.4, h: 2.2, d: 0.4, x: 1.35, y: 0.58, z: z + 0.08, rz: Math.PI * 0.5, mat: 'boards#b89260' },
+      ];
+    case 'quarry':
+      return [
+        // Stacked freshly cut pale limestone ashlar blocks on wooden sled
+        { kind: 'box', w: 1.65, h: 0.18, d: 1.35, x: -1.4, y: 0.1, z, mat: 'boards#7d5d3c' },
+        { kind: 'box', w: 0.68, h: 0.58, d: 0.58, x: -1.75, y: 0.48, z: z - 0.22, mat: 'ashlar#e6dfd2' },
+        { kind: 'box', w: 0.68, h: 0.58, d: 0.58, x: -1.02, y: 0.48, z: z - 0.22, mat: 'ashlar#dcd5c8' },
+        { kind: 'box', w: 0.68, h: 0.58, d: 0.58, x: -1.38, y: 0.48, z: z + 0.38, mat: 'ashlar#e2dbd0' },
+        { kind: 'box', w: 0.68, h: 0.58, d: 0.58, x: -1.4, y: 1.06, z: z - 0.08, mat: 'ashlar#eae4d8' },
+      ];
+    case 'ironMine':
+      return [
+        // Wooden mine-cart rails + ore cart brimming with rusty red-brown iron ore
+        { kind: 'box', w: 0.12, h: 0.08, d: 2.1, x: 0.65, y: 0.06, z: z - 0.15, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.12, h: 0.08, d: 2.1, x: 1.55, y: 0.06, z: z - 0.15, mat: 'beam#5c432b' },
+        { kind: 'box', w: 1.05, h: 0.62, d: 1.25, x: 1.1, y: 0.52, z: z + 0.1, mat: 'boards#755638' },
+        { kind: 'cone', w: 0.98, h: 0.48, d: 1.05, x: 1.1, y: 0.96, z: z + 0.1, mat: 'ore#ab5238' },
+      ];
+    case 'windmill':
+      return [
+        // Carved pale millstone leaning by door + plump cream flour & grain sacks
+        { kind: 'cyl', w: 1.35, h: 0.32, d: 1.35, x: -1.55, y: 0.68, z, rx: Math.PI * 0.42, mat: 'ashlar#e2dbd0' },
+        { kind: 'cyl', w: 0.7, h: 0.85, d: 0.7, x: 1.35, y: 0.42, z, mat: 'sack#e8dab4' },
+        { kind: 'cyl', w: 0.68, h: 0.82, d: 0.68, x: 2.02, y: 0.41, z: z + 0.16, mat: 'sack#dfd0a6' },
+        { kind: 'cyl', w: 0.64, h: 0.76, d: 0.64, x: 1.65, y: 1.12, z: z + 0.06, mat: 'sack#e6d7b0' },
+      ];
+    case 'barracks':
+      return [
+        // Training archery bullseye target + straw melee pell dummy + timber weapon & shield rack
+        { kind: 'cyl', w: 1.25, h: 0.28, d: 1.25, x: 2.65, y: 1.15, z: z - 0.1, rx: Math.PI * 0.45, mat: 'straw#e6ca72' },
+        { kind: 'cyl', w: 0.85, h: 0.32, d: 0.85, x: 2.65, y: 1.15, z: z - 0.08, rx: Math.PI * 0.45, mat: 'linen#f2ece0' },
+        { kind: 'cyl', w: 0.45, h: 0.35, d: 0.45, x: 2.65, y: 1.15, z: z - 0.06, rx: Math.PI * 0.45, mat: 'linen#d13c30' },
+        { kind: 'box', w: 0.16, h: 1.35, d: 0.16, x: 2.65, y: 0.68, z: z - 0.15, mat: 'beam#5c432b' },
+        // Straw training dummy (pell)
+        { kind: 'cyl', w: 0.24, h: 1.65, d: 0.24, x: -2.55, y: 0.82, z: z - 0.1, mat: 'beam#5c432b' },
+        { kind: 'cyl', w: 0.56, h: 0.88, d: 0.46, x: -2.55, y: 1.22, z: z - 0.1, mat: 'straw#e4c974' },
+        { kind: 'box', w: 1.25, h: 0.16, d: 0.16, x: -2.55, y: 1.45, z: z - 0.1, mat: 'beam#5c432b' },
+      ];
+    case 'stable':
+      return [
+        // Golden hay bales + stone water trough + hitching rail
+        { kind: 'box', w: 1.45, h: 0.78, d: 0.95, x: -1.75, y: 0.39, z, mat: 'straw#ebd078' },
+        { kind: 'box', w: 1.25, h: 0.65, d: 0.85, x: -1.7, y: 1.06, z: z - 0.05, ry: 0.25, mat: 'straw#e2c66e' },
+        { kind: 'box', w: 1.65, h: 0.62, d: 0.72, x: 1.65, y: 0.31, z, mat: 'ashlar#cbc4b8' },
+        { kind: 'box', w: 1.42, h: 0.12, d: 0.5, x: 1.65, y: 0.59, z, mat: 'water#3c768e' },
+      ];
+    case 'fisher':
+      return [
+        // Wooden A-frame fish-drying rack with hanging silvery-blue fish + wicker basket
+        { kind: 'box', w: 0.14, h: 1.85, d: 0.14, x: -1.85, y: 0.92, z, mat: 'beam#63482d' },
+        { kind: 'box', w: 0.14, h: 1.85, d: 0.14, x: -0.35, y: 0.92, z, mat: 'beam#63482d' },
+        { kind: 'box', w: 1.72, h: 0.12, d: 0.12, x: -1.1, y: 1.8, z, mat: 'beam#63482d' },
+        { kind: 'box', w: 0.16, h: 0.55, d: 0.08, x: -1.5, y: 1.4, z, mat: 'fish#b8ceda' },
+        { kind: 'box', w: 0.16, h: 0.55, d: 0.08, x: -1.1, y: 1.38, z, mat: 'fish#a8c2d0' },
+        { kind: 'box', w: 0.16, h: 0.55, d: 0.08, x: -0.7, y: 1.42, z, mat: 'fish#c0d4e0' },
+        { kind: 'cyl', w: 0.72, h: 0.65, d: 0.72, x: 1.35, y: 0.32, z, mat: 'wicker#b8925a' },
+      ];
+    case 'pigFarm':
+      return [
+        // Wooden grain feeding trough + golden straw bale beside pen
+        { kind: 'box', w: 1.75, h: 0.48, d: 0.62, x: -1.25, y: 0.24, z, mat: 'boards#7d5c3b' },
+        { kind: 'box', w: 1.52, h: 0.12, d: 0.42, x: -1.25, y: 0.46, z, mat: 'straw#e8cc72' },
+        { kind: 'box', w: 1.25, h: 0.72, d: 0.85, x: 1.65, y: 0.36, z, mat: 'straw#ebd078' },
+      ];
+    case 'farm':
+      return [
+        // Golden harvested wheat sheaves & plump grain sacks by the front barn
+        { kind: 'cyl', w: 0.72, h: 1.15, d: 0.72, x: -1.85, y: 0.58, z, mat: 'straw#ebd078' },
+        { kind: 'cyl', w: 0.72, h: 1.1, d: 0.72, x: -1.15, y: 0.55, z: z + 0.15, mat: 'straw#e2c66c' },
+        { kind: 'cyl', w: 0.66, h: 0.82, d: 0.66, x: 1.55, y: 0.41, z, mat: 'sack#e6d8b4' },
+      ];
+    case 'vineyard':
+      return [
+        // Harvest baskets brimming with purple grapes + oak wine barrel
+        { kind: 'cyl', w: 0.76, h: 0.68, d: 0.76, x: -1.45, y: 0.34, z, mat: 'wicker#b8925a' },
+        { kind: 'dome', w: 0.72, h: 0.32, d: 0.72, x: -1.45, y: 0.68, z, mat: 'grapes#78306e' },
+        { kind: 'cyl', w: 0.76, h: 0.68, d: 0.76, x: -0.62, y: 0.34, z: z + 0.15, mat: 'wicker#ad8852' },
+        { kind: 'dome', w: 0.72, h: 0.32, d: 0.72, x: -0.62, y: 0.68, z: z + 0.15, mat: 'grapes#6e2a66' },
+        { kind: 'cyl', w: 0.68, h: 0.88, d: 0.68, x: 1.45, y: 0.44, z, mat: 'boards#855d38' },
+      ];
+    case 'house':
+      return [
+        // Cozy front bench & small firewood stack for lived-in village detail
+        { kind: 'box', w: 1.45, h: 0.42, d: 0.46, x: -1.35, y: 0.21, z: z - 0.15, mat: 'boards#8d6b47' },
+        { kind: 'box', w: 1.05, h: 0.58, d: 0.52, x: 1.55, y: 0.29, z: z - 0.15, mat: 'bark#7a5b3e' },
+      ];
+    default:
+      return [];
+  }
+}
+
+/**
  * Loads L1/L2/L3 high-detail architectural GLB meshes from `assets/marchland/buildings/`
  * with bounded concurrency (avoids Safari/WebKit connection starvation on iPad/mobile)
- * and registers lightweight procedural meshes for the 5 Ages & Great Buildings (`gunsmith`,
- * `powderMill`, `cathedral`, `townHall`, `manufactory`).
+ * and registers lightweight procedural meshes for all Ages, Great Buildings, Keep L1–L5,
+ * and progressive town/foundry buildings, plus unmistakable yard props on every workshop.
  */
 export async function loadMarchlandBuildingLevels(
   loader: AssetLoader,
@@ -1387,11 +1628,12 @@ export async function loadMarchlandBuildingLevels(
   // On `low` (tablets / 3 GB RAM), load L1 architectural overrides (20 GLBs instead of 60)
   // to save ~10 MB download and ~40 MB geometry RAM while keeping detailed L1 town architecture.
   const levels: readonly (1 | 2 | 3)[] = quality === 'low' ? [1] : [1, 2, 3];
-  const jobs: { key: MarchlandBuildingLevelKey; url: string }[] = [];
+  const jobs: { key: MarchlandBuildingLevelKey; bType: BuildingTypeId; url: string }[] = [];
   for (const [bType, prefix] of Object.entries(MARCHLAND_BUILDING_PREFIX) as [BuildingTypeId, string][]) {
     for (const level of levels) {
       jobs.push({
         key: `${bType}_${level}`,
+        bType,
         url: `assets/marchland/buildings/${prefix}_${level}.glb`,
       });
     }
@@ -1415,8 +1657,25 @@ export async function loadMarchlandBuildingLevels(
       try {
         const gltf = await withTimeout(loader.loadGlb(job.url), 15000);
         const isWindmill = job.key.startsWith('windmill_');
-        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, isWindmill ? 'skipSails' : 'all');
-        if (geo) result.set(job.key, geo);
+        let geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, isWindmill ? 'skipSails' : 'all');
+        if (geo) {
+          geo.computeBoundingBox();
+          const frontZ = Math.min(5.2, Math.max(2.6, (geo.boundingBox?.max.z ?? 3.6) + 0.55));
+          const yardParts = buildYardSignatureProps(job.bType, frontZ);
+          if (yardParts.length > 0) {
+            const yardGeo = buildProceduralBuildingGeometry(yardParts);
+            const combined = mergeGeometries([geo, yardGeo], false);
+            if (combined) {
+              geo.dispose();
+              yardGeo.dispose();
+              combined.computeBoundingSphere();
+              geo = combined;
+            } else {
+              yardGeo.dispose();
+            }
+          }
+          result.set(job.key, geo);
+        }
         if (isWindmill && !result.has(WINDMILL_SAILS_KEY)) {
           const sailGeo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'onlySails');
           if (sailGeo) result.set(WINDMILL_SAILS_KEY, sailGeo);
