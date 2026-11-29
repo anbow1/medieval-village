@@ -185,7 +185,18 @@ const HAMMER_BUILDINGS: ReadonlySet<BuildingTypeId> = new Set([
   'manufactory',
 ]);
 
-type GoodPropKind = 'lumber' | 'stone' | 'sack' | 'barrel' | 'bread' | 'meat' | 'arrows' | 'crate';
+type GoodPropKind =
+  | 'lumber'
+  | 'stone'
+  | 'sack'
+  | 'barrel'
+  | 'bread'
+  | 'meat'
+  | 'arrows'
+  | 'muskets'
+  | 'weapons'
+  | 'armour'
+  | 'crate';
 const GOOD_PROP_KINDS: readonly GoodPropKind[] = [
   'lumber',
   'stone',
@@ -194,6 +205,9 @@ const GOOD_PROP_KINDS: readonly GoodPropKind[] = [
   'bread',
   'meat',
   'arrows',
+  'muskets',
+  'weapons',
+  'armour',
   'crate',
 ];
 const GOOD_PROP_SCALES: Record<GoodPropKind, { readonly carry: number; readonly yard: number }> = {
@@ -204,6 +218,9 @@ const GOOD_PROP_SCALES: Record<GoodPropKind, { readonly carry: number; readonly 
   bread: { carry: 0.46, yard: 0.78 },
   meat: { carry: 0.46, yard: 0.78 },
   arrows: { carry: 0.34, yard: 0.58 },
+  muskets: { carry: 0.40, yard: 0.82 },
+  weapons: { carry: 0.40, yard: 0.82 },
+  armour: { carry: 0.42, yard: 0.88 },
   crate: { carry: 0.44, yard: 0.74 },
 };
 
@@ -232,9 +249,14 @@ function mapGoodToProp(g: GoodId): GoodPropKind {
     case 'sausages':
       return 'meat';
     case 'bows':
-    case 'weapons':
-    case 'muskets':
       return 'arrows';
+    case 'weapons':
+      return 'weapons';
+    case 'muskets':
+      return 'muskets';
+    case 'mail':
+    case 'leatherArmour':
+      return 'armour';
     default:
       return 'crate';
   }
@@ -2266,6 +2288,9 @@ export async function buildMarchlandUnits(
       bread: 0,
       meat: 0,
       arrows: 0,
+      muskets: 0,
+      weapons: 0,
+      armour: 0,
       crate: 0,
     };
     const pushGood = (good: GoodId, wx: number, wy: number, wz: number, yawRad: number, scale: number): void => {

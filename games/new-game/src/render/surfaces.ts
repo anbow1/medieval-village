@@ -279,7 +279,8 @@ function createBuildingSurfaceMaterial(
   const albSample = texture(albedoArray, uv0).depth(layerIdx).rgb;
   const norSample = texture(normalArray, uv0).depth(layerIdx).rgb;
   const ormSample = texture(ormArray, uv0).depth(layerIdx);
-  const emberMask = smoothstep(float(1.35), float(1.85), uv1.y);
+  const glassMask = smoothstep(float(2.4), float(2.85), uv1.y);
+  const emberMask = smoothstep(float(1.35), float(1.85), uv1.y).mul(float(1.0).sub(glassMask));
 
   // Calibrate Poly Haven KTX2 albedos for crisp sunlit RTS readability so wood grain, masonry,
   // roofs, and yard props stay luminous & detailed instead of crushing into muddy shadows.
@@ -323,8 +324,18 @@ function createBuildingSurfaceMaterial(
     .mul(era3WallTint)
     .mul(era3TimberTint);
 
+  // Procedural leaded-glass window panes: dark slate-blue glass with crisp lead muntin grid & sky sheen!
+  const paneUv = fract(uv0.mul(3.6));
+  const leadBarX = smoothstep(float(0.09), float(0.03), paneUv.x).add(smoothstep(float(0.91), float(0.97), paneUv.x));
+  const leadBarY = smoothstep(float(0.09), float(0.03), paneUv.y).add(smoothstep(float(0.91), float(0.97), paneUv.y));
+  const leadGrid = clamp(leadBarX.add(leadBarY), 0.0, 1.0);
+  const paneGrad = clamp(paneUv.y, 0.0, 1.0);
+  const glassPaneCol = mix(vec3(0.14, 0.22, 0.30), vec3(0.32, 0.46, 0.62), paneGrad);
+  const leadedGlassAlb = mix(glassPaneCol, vec3(0.05, 0.05, 0.06), leadGrid.mul(0.85));
+
   // Forged iron door hinges, steel tools/anvils & straps override albedo/roughness/metalness.
-  const baseAlb = mix(eraTinted, vec3(0.42, 0.44, 0.48), ironMask);
+  const ironOrDielectric = mix(eraTinted, vec3(0.42, 0.44, 0.48), ironMask);
+  const baseAlb = mix(ironOrDielectric, leadedGlassAlb, glassMask);
 
   // Multiply by vertex tint/AO (COLOR_0) + crisp micro-AO from ORM.r.
   const vcol = vertexColor().rgb;
@@ -336,7 +347,11 @@ function createBuildingSurfaceMaterial(
     .mul(0.5)
     .add(0.5);
   const footHeight = float(1.0).sub(smoothstep(float(-0.1), float(0.55), positionLocal.y.add(footNoise.mul(0.22))));
-  const dampMask = footHeight.mul(float(0.45).add(footNoise.mul(0.25))).mul(float(1.0).sub(ironMask)).mul(float(1.0).sub(emberMask));
+  const dampMask = footHeight
+    .mul(float(0.45).add(footNoise.mul(0.25)))
+    .mul(float(1.0).sub(ironMask))
+    .mul(float(1.0).sub(emberMask))
+    .mul(float(1.0).sub(glassMask));
   const mossTint = mix(vec3(0.58, 0.55, 0.48), vec3(0.46, 0.52, 0.36), footNoise);
   const weatheredAlb = mix(baseAlb, baseAlb.mul(mossTint), dampMask.mul(0.32));
 
@@ -353,8 +368,9 @@ function createBuildingSurfaceMaterial(
   // Synced drifting cloud shadow across rooftops & walls
   const cloudShade = skyUniforms ? buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.12) : float(1.0);
 
+  const glassVcol = mix(vcol, vec3(1.0), glassMask.mul(0.55));
   const finalColor = clamp(
-    weatheredAlb.mul(patinaTint).mul(vcol).mul(microAo).mul(eaveAo).mul(cloudShade).add(skyLift),
+    weatheredAlb.mul(patinaTint).mul(glassVcol).mul(microAo).mul(eaveAo).mul(cloudShade).add(skyLift),
     vec3(0.03),
     vec3(0.90),
   );
@@ -369,18 +385,23 @@ function createBuildingSurfaceMaterial(
     mat.colorNode = mix(finalColor, vec3(grey), float(0.72));
   } else {
     mat.colorNode = finalColor;
-    // Warm self-illuminated forge hearths, bread ovens, molten slag & lit tavern windows!
-    mat.emissiveNode = vcol.mul(vec3(1.65, 0.95, 0.35)).mul(emberMask);
+    // Warm self-illuminated forge hearths, bread ovens, molten slag & subtle warm candlelit interior hint in leaded glass!
+    const emberGlow = vcol.mul(vec3(1.65, 0.95, 0.35)).mul(emberMask);
+    const glassInteriorGlow = vec3(0.10, 0.08, 0.04).mul(float(1.0).sub(leadGrid)).mul(glassMask);
+    mat.emissiveNode = emberGlow.add(glassInteriorGlow);
   }
 
-  // Crisp normal map relief so masonry courses, oak planks & roof shingles read sharply from RTS view.
-  const normalStrength = mix(float(1.18), float(0.45), ironMask);
+  // Crisp normal map relief on stone/wood/roofs, damped on iron, and smooth glossy panes on leaded window glass.
+  const baseNormStr = mix(float(1.18), float(0.45), ironMask);
+  const normalStrength = mix(baseNormStr, float(0.06), glassMask);
   mat.normalNode = normalMap(norSample, vec2(normalStrength, normalStrength));
 
-  // Physical roughness & metalness from ORM + forged iron flag (damp footings subtly tighten roughness).
+  // Physical roughness & metalness: glossy smooth panes on glass (0.09), satin iron (0.36), matte stone/wood.
   const dielectricRough = mix(clamp(ormSample.g, 0.42, 0.94), float(0.66), dampMask.mul(0.28));
-  mat.roughnessNode = mix(dielectricRough, float(0.36), ironMask);
-  mat.metalnessNode = mix(clamp(ormSample.b, 0.0, 0.12), float(0.86), ironMask);
+  const nonGlassRough = mix(dielectricRough, float(0.36), ironMask);
+  mat.roughnessNode = mix(nonGlassRough, mix(float(0.09), float(0.55), leadGrid), glassMask);
+  const nonGlassMetal = mix(clamp(ormSample.b, 0.0, 0.12), float(0.86), ironMask);
+  mat.metalnessNode = mix(nonGlassMetal, float(0.22), glassMask);
 
   return mat;
 }

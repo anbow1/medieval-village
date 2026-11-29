@@ -64,6 +64,7 @@ function resolveSurfaceTag(matName: string): {
   layer: number;
   isIron: boolean;
   isEmber: boolean;
+  isGlass: boolean;
   r: number;
   g: number;
   b: number;
@@ -106,7 +107,7 @@ function resolveSurfaceTag(matName: string): {
     team: { layer: 11, isIron: false, defaultHex: 0x3a64ad, uvScale: 0.55 },
     iron: { layer: 8, isIron: true, defaultHex: 0x565a60, uvScale: 0.5 },
     steel: { layer: 8, isIron: true, defaultHex: 0xa4acb4, uvScale: 0.5 },
-    glass: { layer: 9, isIron: true, defaultHex: 0x2a343d, uvScale: 0.5 },
+    glass: { layer: 9, isIron: false, defaultHex: 0x2e465c, uvScale: 0.9 },
     ember: { layer: 8, isIron: false, defaultHex: 0xe86424, uvScale: 0.5 },
     bread: { layer: 3, isIron: false, defaultHex: 0xc8924e, uvScale: 0.6 },
     meat: { layer: 11, isIron: false, defaultHex: 0x8c4238, uvScale: 0.6 },
@@ -119,6 +120,7 @@ function resolveSurfaceTag(matName: string): {
 
   const entry = table[baseRaw] ?? { layer: 8, isIron: false, defaultHex: 0xc4beb4, uvScale: 0.42 };
   const isEmber = baseRaw === 'ember';
+  const isGlass = baseRaw === 'glass';
   const col = new Color();
   if (/^[0-9a-fA-F]{6}$/.test(hexPart)) {
     col.setHex(parseInt(hexPart, 16));
@@ -130,6 +132,7 @@ function resolveSurfaceTag(matName: string): {
   const lift = (c: number): number => {
     const clamped = Math.max(0.004, Math.min(1.0, c));
     if (isEmber) return Math.min(1.0, Math.pow(clamped, 0.48) * 1.15);
+    if (isGlass) return Math.min(1.0, Math.pow(clamped, 0.62) * 1.15);
     if (entry.isIron) return Math.min(1.0, Math.pow(clamped, 0.68) * 1.08);
     return Math.min(1.0, Math.pow(clamped, 0.58) * (entry.layer === 3 ? 1.02 : 1.06));
   };
@@ -137,6 +140,7 @@ function resolveSurfaceTag(matName: string): {
     layer: entry.layer,
     isIron: entry.isIron,
     isEmber,
+    isGlass,
     r: lift(col.r),
     g: lift(col.g),
     b: lift(col.b),
@@ -211,7 +215,7 @@ function convertMarchlandGlbToBuildingGeometry(
     const col = new Float32Array(count * 3);
 
     const layerEnc = tag.layer / 15.0;
-    const flagEnc = tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const x = pos.getX(i);
@@ -285,7 +289,7 @@ export const KEEP_LEVEL_METRICS: Record<1 | 2 | 3 | 4 | 5, KeepLevelMetric> = {
 };
 
 interface PartBox {
-  readonly kind: 'box' | 'cyl' | 'cone' | 'spire' | 'dome' | 'gable';
+  readonly kind: 'box' | 'cyl' | 'cone' | 'spire' | 'dome' | 'gable' | 'sphere';
   readonly w: number;
   readonly h: number;
   readonly d: number;
@@ -296,6 +300,128 @@ interface PartBox {
   readonly rx?: number;
   readonly ry?: number;
   readonly rz?: number;
+}
+
+/**
+ * Automatically enriches every upright wall window (`glass#` / upper `ember#`) and door
+ * (`beam#` / `boards#` / fortress `iron#` gate) in procedural buildings with authentic 3D architectural
+ * joinery: projecting stone/oak sills, lintels, side jambs, cross-bar mullions, hinged wooden
+ * shutters on cottage windows, threshold steps, forged-iron strap hinges, and iron ring handles.
+ */
+function expandDetailedOpenings(specs: readonly PartBox[]): PartBox[] {
+  const out: PartBox[] = [];
+  for (const s of specs) {
+    out.push(s);
+    if (s.kind !== 'box' || s.rx || s.ry || s.rz) continue;
+
+    const hashIdx = s.mat.indexOf('#');
+    const baseMat = (hashIdx >= 0 ? s.mat.slice(0, hashIdx) : s.mat).trim().toLowerCase();
+
+    const faceZ = s.d <= 0.42 && s.w >= 0.48 && s.h >= 0.58;
+    const faceX = !faceZ && s.w <= 0.42 && s.d >= 0.48 && s.h >= 0.58;
+    if (!faceZ && !faceX) continue;
+
+    const span = faceZ ? s.w : s.d;
+    const thin = faceZ ? s.d : s.w;
+    const make = (uOff: number, yOff: number, uSize: number, hSize: number, depthSize: number, mat: string): PartBox =>
+      faceZ
+        ? { kind: 'box', w: uSize, h: hSize, d: depthSize, x: s.x + uOff, y: s.y + yOff, z: s.z, mat }
+        : { kind: 'box', w: depthSize, h: hSize, d: uSize, x: s.x, y: s.y + yOff, z: s.z + uOff, mat };
+
+    // 1. Windows: leaded glass panes + upper-floor warm tavern windows (skip long roof skylights)
+    const isWindow =
+      (baseMat === 'glass' && span <= 2.2) ||
+      (baseMat === 'ember' && s.y >= 1.8 && span <= 1.2 && s.h >= 0.75);
+    if (isWindow) {
+      const frameMat = s.h >= 1.4 ? 'ashlar#d6cfc2' : 'beam#573f28';
+      const sillMat = s.h >= 1.3 ? 'ashlar#ded8cb' : 'beam#4d3722';
+      const mullionMat = baseMat === 'ember' ? 'beam#45301d' : 'beam#3a291a';
+      const jT = 0.09;
+      const frameD = thin + 0.08;
+      // Side jambs, projecting stone/oak sill & lintel
+      out.push(
+        make(-span * 0.5 - jT * 0.35, 0, jT, s.h + 0.06, frameD, frameMat),
+        make(span * 0.5 + jT * 0.35, 0, jT, s.h + 0.06, frameD, frameMat),
+        make(0, -s.h * 0.5 - 0.055, span + 0.28, 0.11, thin + 0.16, sillMat),
+        make(0, s.h * 0.5 + 0.065, span + 0.26, 0.13, thin + 0.13, frameMat),
+      );
+      // 3D cross-bar mullions (+ plus second horizontal transom on tall Baroque/Gothic windows)
+      out.push(
+        make(0, 0, 0.055, s.h, thin + 0.045, mullionMat),
+        make(0, s.h >= 1.4 ? s.h * 0.14 : 0, span, 0.055, thin + 0.045, mullionMat),
+      );
+      if (s.h >= 1.4) {
+        out.push(make(0, -s.h * 0.2, span, 0.05, thin + 0.045, mullionMat));
+      }
+      // Twin open wooden shutters flanking compact medieval shop/tavern/cottage windows
+      if (span <= 1.05 && s.h <= 1.25 && s.y < 6.0) {
+        const shutW = Math.min(0.32, span * 0.34);
+        const shutMat = baseMat === 'ember' ? 'boards#7d5232' : 'boards#684c32';
+        out.push(
+          make(-span * 0.5 - jT - shutW * 0.45, 0, shutW, s.h + 0.02, thin + 0.04, shutMat),
+          make(span * 0.5 + jT + shutW * 0.45, 0, shutW, s.h + 0.02, thin + 0.04, shutMat),
+        );
+      }
+      continue;
+    }
+
+    // 2. Doors & Fortress Gates: heavy framed jambs, lintel, threshold step, forged-iron strap hinges & ring handles
+    const bottomY = s.y - s.h * 0.5;
+    const isWoodenDoor =
+      (baseMat === 'beam' || baseMat === 'boards') &&
+      s.h >= 1.7 &&
+      s.h <= 3.6 &&
+      span >= 1.0 &&
+      span <= 3.1 &&
+      bottomY <= 1.5;
+    const isFortressGate = baseMat === 'iron' && s.h >= 2.2 && span >= 1.5 && span <= 3.2 && thin <= 0.35;
+    if (isWoodenDoor || isFortressGate) {
+      const jambMat = isFortressGate || s.h >= 2.4 ? 'ashlar#cfc7b8' : 'beam#432f1d';
+      const jambW = s.h >= 2.4 ? 0.18 : 0.14;
+      const frameD = thin + 0.12;
+      // Heavy jambs, thick header lintel & worn stone threshold step
+      out.push(
+        make(-span * 0.5 - jambW * 0.4, 0, jambW, s.h + 0.08, frameD, jambMat),
+        make(span * 0.5 + jambW * 0.4, 0, jambW, s.h + 0.08, frameD, jambMat),
+        make(0, s.h * 0.5 + 0.11, span + jambW * 2.2, 0.22, thin + 0.16, jambMat),
+        make(0, -s.h * 0.5 - 0.06, span + 0.32, 0.13, thin + 0.36, 'ashlar#bab2a4'),
+      );
+
+      if (isFortressGate) {
+        // Portcullis iron lattice bars + heavy crossbars
+        for (const frac of [-0.3, 0, 0.3]) {
+          out.push(make(span * frac, 0, 0.08, s.h - 0.1, thin + 0.06, 'iron#4c525a'));
+        }
+        for (const yFrac of [-0.28, 0.02, 0.3]) {
+          out.push(make(0, s.h * yFrac, span - 0.08, 0.09, thin + 0.06, 'iron#4c525a'));
+        }
+      } else if (span >= 1.8) {
+        // Double oak doors: dark center seam + twin forged-iron strap hinges on both leaves + twin iron ring handles
+        const strapW = span * 0.32;
+        out.push(make(0, 0, 0.06, s.h - 0.04, thin + 0.04, 'beam#2f2014'));
+        for (const side of [-1, 1] as const) {
+          const strapX = side * (span * 0.5 - strapW * 0.5 - 0.04);
+          out.push(
+            make(strapX, s.h * 0.24, strapW, 0.09, thin + 0.06, 'iron#3e434a'),
+            make(strapX, -s.h * 0.24, strapW, 0.09, thin + 0.06, 'iron#3e434a'),
+            // Iron door pull ring near center seam
+            make(side * 0.18, -0.05, 0.12, 0.15, thin + 0.08, 'iron#585e66'),
+          );
+        }
+      } else {
+        // Single oak door: horizontal brace rail + twin forged-iron strap hinges + iron ring handle
+        const strapW = span * 0.54;
+        const strapX = -span * 0.5 + strapW * 0.5 + 0.04;
+        out.push(
+          make(strapX, s.h * 0.25, strapW, 0.085, thin + 0.06, 'iron#3e434a'),
+          make(strapX, -s.h * 0.25, strapW, 0.085, thin + 0.06, 'iron#3e434a'),
+          // Forged iron ring latch on right side
+          make(span * 0.31, -0.06, 0.11, 0.14, thin + 0.08, 'iron#585e66'),
+        );
+      }
+    }
+  }
+  return out;
 }
 
 /** Builds a clean triangular pitched gable-roof prism centered at origin (ridge along local Z, width w, height h, length d). */
@@ -326,8 +452,9 @@ function buildGablePrismGeometry(w: number, h: number, d: number): BufferGeometr
 }
 
 function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeometry {
+  const detailedSpecs = expandDetailedOpenings(specs);
   const parts: BufferGeometry[] = [];
-  for (const s of specs) {
+  for (const s of detailedSpecs) {
     let raw: BufferGeometry;
     if (s.kind === 'gable') {
       raw = buildGablePrismGeometry(s.w, s.h, s.d);
@@ -340,6 +467,9 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
       raw = new ConeGeometry(s.w * 0.5, s.h, 8);
     } else if (s.kind === 'dome') {
       raw = new SphereGeometry(0.5, 12, 7, 0, Math.PI * 2, 0, Math.PI * 0.52);
+      raw.scale(s.w, s.h, s.d);
+    } else if (s.kind === 'sphere') {
+      raw = new SphereGeometry(0.5, 10, 7);
       raw.scale(s.w, s.h, s.d);
     } else {
       raw = new BoxGeometry(s.w, s.h, s.d);
@@ -363,7 +493,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
     const uv1 = new Float32Array(count * 2);
     const col = new Float32Array(count * 3);
     const layerEnc = tag.layer / 15.0;
-    const flagEnc = tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const px = pos.getX(i);
@@ -384,7 +514,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
       }
       uv1[i * 2] = layerEnc;
       uv1[i * 2 + 1] = flagEnc;
-      const h01 = tag.isEmber ? 1.0 : Math.max(0, Math.min(1, (py + 0.25) / 5.5));
+      const h01 = tag.isEmber || tag.isGlass ? 1.0 : Math.max(0, Math.min(1, (py + 0.25) / 5.5));
       const ao = 0.88 + 0.12 * h01;
       col[i * 3] = tag.r * ao;
       col[i * 3 + 1] = tag.g * ao;
@@ -402,7 +532,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
 }
 
 function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, BufferGeometry>): void {
-  // 1. Gunsmith (Early Modern half-timbered brick bore-shop with pitched tile roof, forge stack, dormer, musket rack & test target)
+  // 1. Gunsmith (Early Modern half-timbered brick bore-shop with pitched tile roof, forge stack, dormer, proof-testing target & stamped real 3D musket racks!)
   for (const l of [1, 2, 3] as const) {
     const upper = l >= 2;
     const parts: PartBox[] = [
@@ -430,16 +560,11 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
       { kind: 'box', w: 3.4, h: 0.18, d: 1.75, x: 0.35, y: 2.65, z: 2.95, rx: 0.22, mat: 'boards#7d5d3d' },
       { kind: 'cyl', w: 0.18, h: 2.25, d: 0.18, x: -1.15, y: 1.35, z: 3.62, mat: 'beam#5a422b' },
       { kind: 'cyl', w: 0.18, h: 2.25, d: 0.18, x:  1.85, y: 1.35, z: 3.62, mat: 'beam#5a422b' },
-      // Exterior work bench, iron quench trough & glowing barrel-tempering forge
+      // Exterior quench trough, glowing barrel-tempering forge & painted proof-testing target board (real 3D muskets.json & anvil.json stamped under awning!)
       { kind: 'box', w: 1.35, h: 0.72, d: 0.68, x: 2.95, y: 0.72, z: 0.85, mat: 'ashlar#9a948a' },
       { kind: 'box', w: 1.15, h: 0.12, d: 0.48, x: 2.95, y: 1.05, z: 0.85, mat: 'water#3c6e82' },
-      { kind: 'box', w: 0.95, h: 0.78, d: 0.95, x: -2.45, y: 0.45, z: 3.2, mat: 'rubble#989083' },
-      { kind: 'box', w: 0.68, h: 0.16, d: 0.68, x: -2.45, y: 0.88, z: 3.2, mat: 'ember#ff7a24' },
-      // Iconic yard musket rack (3 long steel barrels on oak stocks) + painted proof-testing target board!
-      { kind: 'box', w: 1.5, h: 0.14, d: 0.32, x: 0.35, y: 0.95, z: 3.55, mat: 'beam#5c432b' },
-      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x: -0.1, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
-      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x:  0.35, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
-      { kind: 'cyl', w: 0.08, h: 1.55, d: 0.08, x:  0.8, y: 0.85, z: 3.55, rx: -0.15, mat: 'steel#ccd4dc' },
+      { kind: 'box', w: 0.95, h: 0.78, d: 0.95, x: -2.55, y: 0.45, z: 3.15, mat: 'rubble#989083' },
+      { kind: 'box', w: 0.68, h: 0.16, d: 0.68, x: -2.55, y: 0.88, z: 3.15, mat: 'ember#ff7a24' },
       { kind: 'cyl', w: 1.05, h: 0.18, d: 1.05, x: 2.85, y: 1.25, z: 3.1, rx: Math.PI * 0.5, mat: 'linen#ede6d6' },
       { kind: 'cyl', w: 0.55, h: 0.22, d: 0.55, x: 2.85, y: 1.25, z: 3.12, rx: Math.PI * 0.5, mat: 'linen#cc3a2e' },
       { kind: 'box', w: 0.16, h: 1.45, d: 0.16, x: 2.85, y: 0.72, z: 3.05, mat: 'beam#5c432b' },
@@ -906,6 +1031,7 @@ function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildin
     const w = 6.2 + l * 0.7;
     const d = 5.0 + l * 0.5;
     const h = 3.2 + l * 0.45;
+    const zWall = d * 0.5;
     const wallMat = l <= 2 ? 'rubble#989083' : l === 3 ? 'ashlar#c9c1b5' : l === 4 ? 'tiles#a9573f' : 'tiles#934635';
     const roofMat = l <= 2 ? 'shingles#565048' : l <= 4 ? 'tiles#9f4a34' : 'shingles#434b54';
     const parts: PartBox[] = [
@@ -915,20 +1041,75 @@ function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildin
       // Tall foundry smelting chimney (-X, -Z) with iron banding
       { kind: 'box', w: 1.35 + l * 0.08, h: 6.8 + l * 1.15, d: 1.35 + l * 0.08, x: -w * 0.38, y: 3.4 + l * 0.58, z: -d * 0.32, mat: l >= 4 ? 'tiles#8e3d2b' : 'rubble#7e776d' },
       { kind: 'box', w: 1.62 + l * 0.08, h: 0.32, d: 1.62 + l * 0.08, x: -w * 0.38, y: 6.9 + l * 1.15, z: -d * 0.32, mat: 'iron#3e4248' },
-      // Glowing casting furnace mouth & heavy arched double foundry doors (+Z)
-      { kind: 'box', w: 2.35, h: 2.45, d: 0.28, x: 0.5, y: 2.0, z: d * 0.5 + 0.06, mat: 'beam#453120' },
-      { kind: 'box', w: 1.15, h: 1.15, d: 0.22, x: -w * 0.28, y: 1.65, z: d * 0.5 + 0.05, mat: 'ember#ea6a22' },
-      // Cast bronze/iron cannon barrel resting on timber cradle in the yard (+Z)
-      { kind: 'cyl', w: 0.34, h: 1.9, d: 0.34, x: 2.1, y: 0.92, z: d * 0.5 + 0.85, rz: Math.PI * 0.5, mat: l >= 4 ? 'iron#464a52' : 'tiles#9d7a3c' },
-      { kind: 'box', w: 1.1, h: 0.52, d: 0.62, x: 2.1, y: 0.55, z: d * 0.5 + 0.85, mat: 'beam#573e26' },
-      // Pyramid of iron cannonballs
-      { kind: 'box', w: 0.85, h: 0.42, d: 0.85, x: -1.8, y: 0.5, z: d * 0.5 + 0.78, mat: 'iron#32353a' },
+      // Heavy arched double foundry doors & glowing casting furnace mouth (+Z)
+      { kind: 'box', w: 2.35, h: 2.45, d: 0.28, x: 0.45, y: 2.0, z: zWall + 0.06, mat: 'beam#453120' },
+      { kind: 'box', w: 1.15, h: 1.15, d: 0.22, x: -w * 0.28, y: 1.55, z: zWall + 0.05, mat: 'ember#ea6a22' },
+      // Outdoor stone-curbed molten bronze/iron casting pit & pouring channel (+Z front-left)
+      { kind: 'box', w: 1.75, h: 0.46, d: 1.45, x: -w * 0.28, y: 0.23, z: zWall + 1.05, mat: 'rubble#8d857a' },
+      { kind: 'box', w: 1.25, h: 0.14, d: 0.95, x: -w * 0.28, y: 0.48, z: zWall + 1.05, mat: 'ember#ff6c1a' },
+      { kind: 'box', w: 0.34, h: 0.16, d: 0.55, x: -w * 0.28, y: 0.65, z: zWall + 0.32, mat: 'ember#ff8828' },
+      // Heavy oak A-frame cannon-lifting hoisting gantry on the right casting apron (real 3D cannon.json / falconet.json stamped beneath!)
+      { kind: 'box', w: 0.22, h: 2.85, d: 0.22, x: 0.8, y: 1.4, z: zWall + 1.35, rx: 0.16, mat: 'beam#573f28' },
+      { kind: 'box', w: 0.22, h: 2.85, d: 0.22, x: 0.8, y: 1.4, z: zWall + 1.85, rx: -0.16, mat: 'beam#573f28' },
+      { kind: 'box', w: 0.22, h: 2.85, d: 0.22, x: 3.1, y: 1.4, z: zWall + 1.35, rx: 0.16, mat: 'beam#573f28' },
+      { kind: 'box', w: 0.22, h: 2.85, d: 0.22, x: 3.1, y: 1.4, z: zWall + 1.85, rx: -0.16, mat: 'beam#573f28' },
+      { kind: 'box', w: 2.65, h: 0.26, d: 0.28, x: 1.95, y: 2.78, z: zWall + 1.6, mat: 'beam#4d3622' },
+      { kind: 'box', w: 0.28, h: 0.26, d: 0.34, x: 1.95, y: 2.52, z: zWall + 1.6, mat: 'iron#464c54' },
+      { kind: 'cyl', w: 0.08, h: 0.95, d: 0.08, x: 1.95, y: 1.95, z: zWall + 1.6, mat: 'iron#5a6068' },
+      // Timber shot-garland curb for the 14-sphere cast-iron cannonball pyramid
+      { kind: 'box', w: 1.05, h: 0.14, d: 1.05, x: -1.35, y: 0.07, z: zWall + 2.05, mat: 'beam#573f28' },
     ];
+    // Real 14-sphere cast-iron cannonball pyramid (3x3 base + 2x2 mid + 1 apex)
+    const ballD = 0.28;
+    const ballCx = -1.35;
+    const ballCz = zWall + 2.05;
+    for (let ix = -1; ix <= 1; ix++) {
+      for (let iz = -1; iz <= 1; iz++) {
+        parts.push({
+          kind: 'sphere',
+          w: ballD,
+          h: ballD,
+          d: ballD,
+          x: ballCx + ix * 0.27,
+          y: 0.26,
+          z: ballCz + iz * 0.27,
+          mat: 'iron#383d44',
+        });
+      }
+    }
+    for (const bx of [-0.135, 0.135]) {
+      for (const bz of [-0.135, 0.135]) {
+        parts.push({
+          kind: 'sphere',
+          w: ballD,
+          h: ballD,
+          d: ballD,
+          x: ballCx + bx,
+          y: 0.48,
+          z: ballCz + bz,
+          mat: 'iron#3e434a',
+        });
+      }
+    }
+    parts.push({
+      kind: 'sphere',
+      w: ballD,
+      h: ballD,
+      d: ballD,
+      x: ballCx,
+      y: 0.7,
+      z: ballCz,
+      mat: 'steel#565c64',
+    });
+
+    if (l <= 3) {
+      parts.push({ kind: 'box', w: 0.92, h: 1.05, d: 0.16, x: 2.35, y: 2.35, z: zWall + 0.04, mat: 'glass#2a3a48' });
+    }
     if (l >= 2) {
       // Twin smelting stack + timber hoist crane over casting yard
       parts.push(
         { kind: 'box', w: 1.15, h: 5.8 + l * 0.85, d: 1.15, x: w * 0.38, y: 2.9 + l * 0.42, z: -d * 0.32, mat: l >= 4 ? 'tiles#8e3d2b' : 'rubble#7e776d' },
-        { kind: 'box', w: 0.26, h: 0.26, d: 1.75, x: 0.5, y: 0.78 + h - 0.15, z: d * 0.5 + 0.82, mat: 'iron#40444a' },
+        { kind: 'box', w: 0.26, h: 0.26, d: 1.75, x: 0.45, y: 0.78 + h - 0.15, z: zWall + 0.82, mat: 'iron#40444a' },
       );
     }
     if (l >= 4) {
@@ -938,7 +1119,7 @@ function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildin
         { kind: 'box', w: w * 0.7, h: 0.28, d: 1.85, x: 0, y: 0.78 + h + 2.8 + l * 0.22, z: 0, mat: roofMat },
       );
       for (const wx of [-2.4, -0.8, 2.4]) {
-        parts.push({ kind: 'box', w: 0.95, h: 2.0, d: 0.16, x: wx, y: 3.1, z: d * 0.5 + 0.04, mat: 'glass#2a3a48' });
+        parts.push({ kind: 'box', w: 0.95, h: 2.0, d: 0.16, x: wx, y: 3.1, z: zWall + 0.04, mat: 'glass#2a3a48' });
       }
     }
     if (l === 5) {
@@ -1402,39 +1583,22 @@ function buildYardSignatureProps(bType: BuildingTypeId, frontZ: number): PartBox
   switch (bType) {
     case 'smithy':
       return [
-        // Glowing outdoor brick forge hearth + iron anvil on oak stump + blue quench trough + sword rack
+        // Glowing outdoor brick forge hearth + blue quench trough (real 3D anvil.json & weapons.json stamped alongside!)
         { kind: 'box', w: 1.05, h: 0.85, d: 1.05, x: -2.05, y: 0.42, z, mat: 'rubble#9a9285' },
         { kind: 'box', w: 0.72, h: 0.16, d: 0.72, x: -2.05, y: 0.88, z, mat: 'ember#ff7a22' },
-        { kind: 'cyl', w: 0.56, h: 0.62, d: 0.56, x: -0.7, y: 0.31, z: z + 0.25, mat: 'bark#75573b' },
-        { kind: 'box', w: 0.78, h: 0.32, d: 0.34, x: -0.7, y: 0.76, z: z + 0.25, mat: 'iron#4c525a' },
-        { kind: 'box', w: 0.92, h: 0.14, d: 0.28, x: -0.7, y: 0.95, z: z + 0.25, mat: 'steel#b8c0c8' },
-        { kind: 'box', w: 1.15, h: 0.58, d: 0.65, x: 1.85, y: 0.29, z, mat: 'boards#7d5c3b' },
-        { kind: 'box', w: 0.95, h: 0.12, d: 0.46, x: 1.85, y: 0.56, z, mat: 'water#3c748a' },
-        // Upright gleaming steel swords in timber rack
-        { kind: 'box', w: 1.25, h: 0.12, d: 0.28, x: 0.55, y: 0.85, z: z + 0.15, mat: 'beam#5c432b' },
-        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.2, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
-        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.55, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
-        { kind: 'box', w: 0.09, h: 1.15, d: 0.04, x: 0.9, y: 0.68, z: z + 0.15, mat: 'steel#d6dee6' },
+        { kind: 'box', w: 1.15, h: 0.58, d: 0.65, x: 1.95, y: 0.29, z, mat: 'boards#7d5c3b' },
+        { kind: 'box', w: 0.95, h: 0.12, d: 0.46, x: 1.95, y: 0.56, z, mat: 'water#3c748a' },
       ];
     case 'armourer':
       return [
-        // Gleaming polished steel plate-cuirass armor stand + domed helm + painted red shield + glowing forge
-        { kind: 'box', w: 0.18, h: 1.65, d: 0.18, x: -1.65, y: 0.82, z, mat: 'beam#5c432b' },
-        { kind: 'box', w: 0.92, h: 0.14, d: 0.14, x: -1.65, y: 1.42, z, mat: 'beam#5c432b' },
-        { kind: 'box', w: 0.64, h: 0.72, d: 0.42, x: -1.65, y: 1.28, z, mat: 'steel#dce4ec' },
-        { kind: 'dome', w: 0.42, h: 0.4, d: 0.42, x: -1.65, y: 1.72, z, mat: 'steel#e2e8f0' },
-        // Bright crimson & gold shield leaning beside stand
-        { kind: 'box', w: 0.66, h: 0.88, d: 0.12, x: -0.75, y: 0.48, z: z + 0.18, rx: -0.22, mat: 'linen#cf4436' },
-        { kind: 'box', w: 0.16, h: 0.72, d: 0.15, x: -0.75, y: 0.48, z: z + 0.2, rx: -0.22, mat: 'tiles#e2b846' },
-        // Armorer's workbench + glowing charcoal brazier
-        { kind: 'box', w: 1.6, h: 0.85, d: 0.78, x: 1.45, y: 0.42, z, mat: 'boards#876644' },
-        { kind: 'dome', w: 0.45, h: 0.35, d: 0.45, x: 1.2, y: 0.88, z, mat: 'steel#dce4ec' },
+        // Armorer's oak workbench + glowing charcoal brazier (real 3D rider-based armour.json + shield & anvil.json stamped alongside!)
+        { kind: 'box', w: 1.55, h: 0.82, d: 0.76, x: 1.45, y: 0.41, z, mat: 'boards#876644' },
         { kind: 'cyl', w: 0.72, h: 0.72, d: 0.72, x: 2.55, y: 0.36, z: z - 0.15, mat: 'rubble#989083' },
         { kind: 'cyl', w: 0.52, h: 0.16, d: 0.52, x: 2.55, y: 0.76, z: z - 0.15, mat: 'ember#ff7a22' },
       ];
     case 'fletcher':
       return [
-        // Iconic archery bullseye straw target on tripod easel (straw + white + crimson + gold center!)
+        // Iconic archery bullseye straw target on tripod easel (real 3D arrows.json barrels stamped alongside!)
         { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 1.85, y: 0.82, z: z - 0.18, rx: 0.22, mat: 'beam#5c432b' },
         { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 1.35, y: 0.82, z: z + 0.22, rx: -0.18, mat: 'beam#5c432b' },
         { kind: 'box', w: 0.14, h: 1.75, d: 0.14, x: 2.35, y: 0.82, z: z + 0.22, rx: -0.18, mat: 'beam#5c432b' },
@@ -1442,13 +1606,6 @@ function buildYardSignatureProps(bType: BuildingTypeId, frontZ: number): PartBox
         { kind: 'cyl', w: 1.0, h: 0.32, d: 1.0, x: 1.85, y: 1.18, z: z + 0.1, rx: Math.PI * 0.44, mat: 'linen#f2ece0' },
         { kind: 'cyl', w: 0.62, h: 0.35, d: 0.62, x: 1.85, y: 1.18, z: z + 0.12, rx: Math.PI * 0.44, mat: 'linen#d13c30' },
         { kind: 'cyl', w: 0.26, h: 0.38, d: 0.26, x: 1.85, y: 1.18, z: z + 0.14, rx: Math.PI * 0.44, mat: 'tiles#e6bc44' },
-        // Bow rack + oak barrel brimming with arrows
-        { kind: 'box', w: 1.4, h: 0.14, d: 0.35, x: -1.45, y: 1.15, z, mat: 'beam#63472c' },
-        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.85, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
-        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.45, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
-        { kind: 'box', w: 0.1, h: 1.55, d: 0.1, x: -1.05, y: 0.82, z, rz: 0.12, mat: 'bow#a8824c' },
-        { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: -0.2, y: 0.41, z: z + 0.2, mat: 'boards#7a5937' },
-        { kind: 'cyl', w: 0.42, h: 0.36, d: 0.42, x: -0.2, y: 0.94, z: z + 0.2, mat: 'linen#ece5d4' },
       ];
     case 'tannery':
       return [
@@ -1546,7 +1703,7 @@ function buildYardSignatureProps(bType: BuildingTypeId, frontZ: number): PartBox
       ];
     case 'barracks':
       return [
-        // Training archery bullseye target + straw melee pell dummy + timber weapon & shield rack
+        // Training archery bullseye target + straw melee pell dummy (real 3D weapons.json & armour.json stamped between!)
         { kind: 'cyl', w: 1.25, h: 0.28, d: 1.25, x: 2.65, y: 1.15, z: z - 0.1, rx: Math.PI * 0.45, mat: 'straw#e6ca72' },
         { kind: 'cyl', w: 0.85, h: 0.32, d: 0.85, x: 2.65, y: 1.15, z: z - 0.08, rx: Math.PI * 0.45, mat: 'linen#f2ece0' },
         { kind: 'cyl', w: 0.45, h: 0.35, d: 0.45, x: 2.65, y: 1.15, z: z - 0.06, rx: Math.PI * 0.45, mat: 'linen#d13c30' },
@@ -1609,11 +1766,205 @@ function buildYardSignatureProps(bType: BuildingTypeId, frontZ: number): PartBox
   }
 }
 
+interface MarchlandPropJson {
+  readonly positions: readonly number[];
+  readonly normals?: readonly number[];
+  readonly colours: readonly number[];
+  readonly triangles: readonly number[];
+}
+
+interface WorkshopPropLibrary {
+  readonly armour: MarchlandPropJson | null;
+  readonly weapons: MarchlandPropJson | null;
+  readonly muskets: MarchlandPropJson | null;
+  readonly anvil: MarchlandPropJson | null;
+  readonly arrows: MarchlandPropJson | null;
+  readonly cannon: MarchlandPropJson | null;
+  readonly falconet: MarchlandPropJson | null;
+}
+
+async function fetchPropJson(url: string): Promise<MarchlandPropJson | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<MarchlandPropJson>;
+    if (!Array.isArray(data.positions) || !Array.isArray(data.triangles) || !Array.isArray(data.colours)) {
+      return null;
+    }
+    return data as MarchlandPropJson;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Converts any high-detail army/artillery/goods `PropModel` JSON into a non-indexed BufferGeometry
+ * matching `surfaces.buildingMaterial` (`position`, `normal`, `uv`, `uv1`, `color`) so it merges
+ * directly into workshop yards with ZERO extra draw calls and ZERO extra shader pipelines!
+ */
+function convertPropJsonToBuildingGeometry(
+  prop: MarchlandPropJson,
+  tx: number,
+  ty: number,
+  tz: number,
+  ry: number,
+  scale: number,
+): BufferGeometry {
+  const tris = prop.triangles;
+  const count = tris.length;
+  const posArr = new Float32Array(count * 3);
+  const norArr = new Float32Array(count * 3);
+  const uv0Arr = new Float32Array(count * 2);
+  const uv1Arr = new Float32Array(count * 2);
+  const colArr = new Float32Array(count * 3);
+
+  const cosR = Math.cos(ry);
+  const sinR = Math.sin(ry);
+  const srcPos = prop.positions;
+  const srcNor = prop.normals;
+  const srcCol = prop.colours;
+  const hasNor = Array.isArray(srcNor) && srcNor.length === srcPos.length;
+
+  for (let i = 0; i < count; i++) {
+    const vi = tris[i]! * 3;
+    const px0 = srcPos[vi] ?? 0;
+    const py0 = srcPos[vi + 1] ?? 0;
+    const pz0 = srcPos[vi + 2] ?? 0;
+    const x = (px0 * cosR + pz0 * sinR) * scale + tx;
+    const y = py0 * scale + ty;
+    const z = (-px0 * sinR + pz0 * cosR) * scale + tz;
+    posArr[i * 3] = x;
+    posArr[i * 3 + 1] = y;
+    posArr[i * 3 + 2] = z;
+
+    let nx = 0;
+    let ny = 1;
+    let nz = 0;
+    if (hasNor) {
+      const n0x = srcNor[vi] ?? 0;
+      const n0y = srcNor[vi + 1] ?? 1;
+      const n0z = srcNor[vi + 2] ?? 0;
+      nx = n0x * cosR + n0z * sinR;
+      ny = n0y;
+      nz = -n0x * sinR + n0z * cosR;
+      const len = Math.hypot(nx, ny, nz);
+      if (len > 1e-5) {
+        nx /= len;
+        ny /= len;
+        nz /= len;
+      }
+    }
+    norArr[i * 3] = nx;
+    norArr[i * 3 + 1] = ny;
+    norArr[i * 3 + 2] = nz;
+
+    const anx = Math.abs(nx);
+    const any = Math.abs(ny);
+    const anz = Math.abs(nz);
+    const uvScale = 0.55;
+    if (any >= anx && any >= anz) {
+      uv0Arr[i * 2] = x * uvScale;
+      uv0Arr[i * 2 + 1] = z * uvScale;
+    } else if (anx >= anz) {
+      uv0Arr[i * 2] = z * uvScale;
+      uv0Arr[i * 2 + 1] = y * uvScale;
+    } else {
+      uv0Arr[i * 2] = x * uvScale;
+      uv0Arr[i * 2 + 1] = y * uvScale;
+    }
+
+    const r = Math.max(0, Math.min(1, srcCol[vi] ?? 0.5));
+    const g = Math.max(0, Math.min(1, srcCol[vi + 1] ?? 0.5));
+    const b = Math.max(0, Math.min(1, srcCol[vi + 2] ?? 0.5));
+    const maxC = Math.max(r, g, b);
+    const minC = Math.min(r, g, b);
+    const sat = maxC - minC;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const isSteelOrIron = sat < 0.08 && (lum > 0.24 || lum < 0.15);
+    const isBrass = r > 0.36 && g > 0.24 && b < 0.14 && r - b > 0.24;
+    const isMetal = isSteelOrIron || isBrass;
+    const isWood = !isMetal && r > g * 1.1 && g > b * 1.05 && r < 0.58;
+
+    const layer = isMetal ? 8 : isWood ? 5 : 11;
+    uv1Arr[i * 2] = layer / 15.0;
+    uv1Arr[i * 2 + 1] = isMetal ? 0.0 : 1.0;
+
+    const lift = (c: number): number => {
+      const clamped = Math.max(0.012, c);
+      if (isMetal) return Math.min(1.0, Math.pow(clamped, 0.58) * 1.48);
+      return Math.min(1.0, Math.pow(clamped, 0.68) * (isWood ? 1.15 : 1.18));
+    };
+    const h01 = Math.max(0, Math.min(1, (y + 0.1) / 1.8));
+    const ao = 0.90 + 0.10 * h01;
+    colArr[i * 3] = lift(r) * ao;
+    colArr[i * 3 + 1] = lift(g) * ao;
+    colArr[i * 3 + 2] = lift(b) * ao;
+  }
+
+  const geo = new BufferGeometry();
+  geo.setAttribute('position', new Float32BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new Float32BufferAttribute(norArr, 3));
+  geo.setAttribute('uv', new Float32BufferAttribute(uv0Arr, 2));
+  geo.setAttribute('uv1', new Float32BufferAttribute(uv1Arr, 2));
+  geo.setAttribute('color', new Float32BufferAttribute(colArr, 3));
+  if (!hasNor) geo.computeVertexNormals();
+  return geo;
+}
+
+function mergeExtraGeometries(base: BufferGeometry, extras: readonly BufferGeometry[]): BufferGeometry {
+  if (extras.length === 0) return base;
+  const combined = mergeGeometries([base, ...extras], false);
+  for (const e of extras) e.dispose();
+  if (!combined) return base;
+  base.dispose();
+  combined.computeBoundingSphere();
+  return combined;
+}
+
+function buildArmyYardPropGeos(
+  bType: BuildingTypeId,
+  frontZ: number,
+  props: WorkshopPropLibrary,
+): BufferGeometry[] {
+  const out: BufferGeometry[] = [];
+  const push = (
+    p: MarchlandPropJson | null,
+    tx: number,
+    ty: number,
+    tz: number,
+    ry: number,
+    scale: number,
+  ): void => {
+    if (p) out.push(convertPropJsonToBuildingGeometry(p, tx, ty, tz, ry, scale));
+  };
+  switch (bType) {
+    case 'smithy':
+      push(props.anvil, -0.72, 0, frontZ + 0.2, 0.25, 0.96);
+      push(props.weapons, 0.62, 0, frontZ + 0.15, -0.18, 1.06);
+      break;
+    case 'armourer':
+      push(props.armour, -1.42, 0, frontZ + 0.18, 0.22, 1.15);
+      push(props.anvil, 0.08, 0, frontZ + 0.22, -0.35, 0.92);
+      break;
+    case 'fletcher':
+      push(props.arrows, -1.55, 0, frontZ + 0.15, 0.25, 1.02);
+      push(props.arrows, -0.35, 0, frontZ + 0.22, -0.65, 0.95);
+      break;
+    case 'barracks':
+      push(props.weapons, -1.15, 0, frontZ + 0.15, 0.15, 1.08);
+      push(props.armour, 1.15, 0, frontZ + 0.15, -0.22, 1.12);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
 /**
  * Loads L1/L2/L3 high-detail architectural GLB meshes from `assets/marchland/buildings/`
  * with bounded concurrency (avoids Safari/WebKit connection starvation on iPad/mobile)
  * and registers lightweight procedural meshes for all Ages, Great Buildings, Keep L1–L5,
- * and progressive town/foundry buildings, plus unmistakable yard props on every workshop.
+ * and progressive town/foundry buildings, plus real 3D army/artillery workshop yard props!
  */
 export async function loadMarchlandBuildingLevels(
   loader: AssetLoader,
@@ -1624,6 +1975,25 @@ export async function loadMarchlandBuildingLevels(
   // Always register procedural Era 2-3 & Great Building meshes (tiny, zero extra textures/shaders!)
   registerAgesProceduralBuildings(result);
   if (quality === 'minimal') return result;
+
+  // Fetch real high-detail army, artillery & workshop 3D props in parallel with GLBs
+  const propsPromise: Promise<WorkshopPropLibrary> = Promise.all([
+    fetchPropJson('assets/marchland/props/goods/armour.json'),
+    fetchPropJson('assets/marchland/props/goods/weapons.json'),
+    fetchPropJson('assets/marchland/props/goods/muskets.json'),
+    fetchPropJson('assets/marchland/props/goods/anvil.json'),
+    fetchPropJson('assets/marchland/props/goods/arrows.json'),
+    fetchPropJson('assets/marchland/props/cannon.json'),
+    fetchPropJson('assets/marchland/props/falconet.json'),
+  ]).then(([armour, weapons, muskets, anvil, arrows, cannon, falconet]) => ({
+    armour,
+    weapons,
+    muskets,
+    anvil,
+    arrows,
+    cannon,
+    falconet,
+  }));
 
   // On `low` (tablets / 3 GB RAM), load L1 architectural overrides (20 GLBs instead of 60)
   // to save ~10 MB download and ~40 MB geometry RAM while keeping detailed L1 town architecture.
@@ -1651,6 +2021,57 @@ export async function loadMarchlandBuildingLevels(
       }),
     ]);
 
+  const props = await withTimeout(propsPromise, 10000).catch<WorkshopPropLibrary>(() => ({
+    armour: null,
+    weapons: null,
+    muskets: null,
+    anvil: null,
+    arrows: null,
+    cannon: null,
+    falconet: null,
+  }));
+
+  // Stamp real 3D muskets onto Gunsmith (L1..L3) and real 3D artillery cannons/falconets onto Gun Foundry (L1..L5)
+  for (const l of [1, 2, 3] as const) {
+    const key: MarchlandBuildingLevelKey = `gunsmith_${l}`;
+    const base = result.get(key);
+    if (base) {
+      const extras: BufferGeometry[] = [];
+      if (props.muskets) {
+        extras.push(convertPropJsonToBuildingGeometry(props.muskets, 0.4, 0, 3.15, 0, 1.08));
+        if (l >= 2) {
+          extras.push(convertPropJsonToBuildingGeometry(props.muskets, 1.72, 0, 3.12, -0.35, 1.02));
+        }
+      }
+      if (props.anvil) {
+        extras.push(convertPropJsonToBuildingGeometry(props.anvil, -1.48, 0, 3.1, 0.4, 0.88));
+      }
+      result.set(key, mergeExtraGeometries(base, extras));
+    }
+  }
+
+  for (const l of [1, 2, 3, 4, 5] as const) {
+    const key: MarchlandBuildingLevelKey = `gunFoundry_${l}`;
+    const base = result.get(key);
+    if (base) {
+      const zWall = (5.0 + l * 0.5) * 0.5;
+      const extras: BufferGeometry[] = [];
+      // Park a real wheeled artillery piece right beneath the timber hoisting gantry!
+      if (l >= 4 && props.falconet) {
+        extras.push(convertPropJsonToBuildingGeometry(props.falconet, 1.95, 0, zWall + 1.6, -0.35, 1.05));
+        if (props.cannon) {
+          extras.push(convertPropJsonToBuildingGeometry(props.cannon, -2.55, 0, zWall + 1.85, 0.35, 0.78));
+        }
+      } else if (props.cannon) {
+        extras.push(convertPropJsonToBuildingGeometry(props.cannon, 1.95, 0, zWall + 1.6, -0.32, 0.82));
+      }
+      if (props.anvil) {
+        extras.push(convertPropJsonToBuildingGeometry(props.anvil, -0.15, 0, zWall + 1.2, 0.25, 0.94));
+      }
+      result.set(key, mergeExtraGeometries(base, extras));
+    }
+  }
+
   const worker = async (): Promise<void> => {
     while (cursor < jobs.length) {
       const job = jobs[cursor++]!;
@@ -1661,19 +2082,13 @@ export async function loadMarchlandBuildingLevels(
         if (geo) {
           geo.computeBoundingBox();
           const frontZ = Math.min(5.2, Math.max(2.6, (geo.boundingBox?.max.z ?? 3.6) + 0.55));
+          const extras: BufferGeometry[] = [];
           const yardParts = buildYardSignatureProps(job.bType, frontZ);
           if (yardParts.length > 0) {
-            const yardGeo = buildProceduralBuildingGeometry(yardParts);
-            const combined = mergeGeometries([geo, yardGeo], false);
-            if (combined) {
-              geo.dispose();
-              yardGeo.dispose();
-              combined.computeBoundingSphere();
-              geo = combined;
-            } else {
-              yardGeo.dispose();
-            }
+            extras.push(buildProceduralBuildingGeometry(yardParts));
           }
+          extras.push(...buildArmyYardPropGeos(job.bType, frontZ, props));
+          geo = mergeExtraGeometries(geo, extras);
           result.set(job.key, geo);
         }
         if (isWindmill && !result.has(WINDMILL_SAILS_KEY)) {
