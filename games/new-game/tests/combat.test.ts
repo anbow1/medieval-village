@@ -461,6 +461,28 @@ describe('Stage 6 combat system & 10x10 unit balance matrix', () => {
     // Artillery ignores setRunMode
     expect(sim.execute({ type: 'setRunMode', side: 0, regimentIds: [gun.id], run: true }).ok).toBe(false);
   });
+
+  it('restricts ranged auto-fire to the ±55° frontal arc in line formation while Hollow Square fires 360°', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 925 });
+    // Line Infantry facing East (+X, yaw = PI/2); enemy directly behind them to the West (-X, 36 m away)
+    const line = spawnRegiment(sim.state, 0, 'lineInfantry', 0, 0, Math.PI * 0.5);
+    const enemyRear = spawnRegiment(sim.state, 1, 'militia', -36, 0, Math.PI * 0.5);
+    enemyRear.holdFire = true;
+
+    // Step 6 s in Line formation: enemy is 180° behind -> Line Infantry must NOT fire or snap-rotate!
+    for (let i = 0; i < 60; i++) sim.step(0.1);
+    expect(sim.state.projectiles.filter((p) => p.side === 0).length).toBe(0);
+    expect(Math.abs(line.yawRad - Math.PI * 0.5)).toBeLessThan(0.05);
+
+    // Switch to Hollow Square -> 360° all-around fire immediately engages the rear enemy!
+    expect(sim.execute({ type: 'setFormation', side: 0, regimentIds: [line.id], formation: 'square' }).ok).toBe(true);
+    let firedInSquare = false;
+    for (let i = 0; i < 80; i++) {
+      sim.step(0.1);
+      if (sim.state.projectiles.some((p) => p.side === 0)) firedInSquare = true;
+    }
+    expect(firedInSquare).toBe(true);
+  });
 });
 
 

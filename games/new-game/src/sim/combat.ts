@@ -1590,10 +1590,13 @@ export function stepCombat(
       const isVolleyStance = Boolean(def.firearm && reg.stance === 'volleyFire');
       const rangeStanceMul = isVolleyStance ? STANCES.volleyFire.rangeMul : 1.0;
 
-      // Select target: explicit order target or nearest enemy in range
+      // Select target: explicit order target or nearest enemy inside the firing arc (360° in Hollow Square, ±55° frontal in line/column/loose)
+      const isSquare360 = reg.formation === 'square';
       let fireRegTarget: RegimentEntity | null = null;
       let fireBldTarget: BuildingEntity | null = siegeTargetBuilding;
       let fireWallTarget: WallSegmentEntity | GateEntity | null = siegeTargetWall;
+      const hasExplicitTarget =
+        reg.order?.targetRegimentId !== undefined || fireBldTarget !== null || fireWallTarget !== null;
 
       if (!fireBldTarget && !fireWallTarget) {
         if (reg.order?.targetRegimentId !== undefined) {
@@ -1607,13 +1610,26 @@ export function stepCombat(
             if (d >= rSpec.minRangeM && d <= effMax) fireRegTarget = explicit;
           }
         }
-        if (!fireRegTarget && nearestEnemy) {
-          const effMax =
-            rSpec.maxRangeM *
-            rangeStanceMul *
-            (regElev - terrain.heightAt(nearestEnemy.x, nearestEnemy.z) > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillRangeBonusFrac : 1);
-          if (nearestEnemyDist >= rSpec.minRangeM && nearestEnemyDist <= effMax) {
-            fireRegTarget = nearestEnemy;
+        if (!fireRegTarget) {
+          // Pick nearest enemy inside range AND inside current firing arc (360° for Hollow Square, ±15° for unlimbered artillery, ±55° for ranged lines)
+          let bestDist = Infinity;
+          const autoArcHalf = def.limberS ? Math.PI : isSquare360 ? Math.PI : COMBAT.rangedFrontArcRad;
+          for (const other of state.regiments) {
+            if (other.side === reg.side || other.garrisonedInBuildingId !== null) continue;
+            if (countAliveSoldiers(other) === 0) continue;
+            const d = Math.hypot(other.x - reg.x, other.z - reg.z);
+            if (d < rSpec.minRangeM || d >= bestDist) continue;
+            const effMax =
+              rSpec.maxRangeM *
+              rangeStanceMul *
+              (regElev - terrain.heightAt(other.x, other.z) > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillRangeBonusFrac : 1);
+            if (d > effMax) continue;
+            if (autoArcHalf < Math.PI - 0.01) {
+              const ang = Math.atan2(other.x - reg.x, other.z - reg.z);
+              if (Math.abs(normalizeAngle(ang - reg.yawRad)) > autoArcHalf) continue;
+            }
+            bestDist = d;
+            fireRegTarget = other;
           }
         }
       }
@@ -1628,15 +1644,22 @@ export function stepCombat(
 
       if (tgtPos) {
         const targetYaw = Math.atan2(tgtPos.x - reg.x, tgtPos.z - reg.z);
+        const dYaw = normalizeAngle(targetYaw - reg.yawRad);
         let inArc = true;
         if (def.limberS) {
           // Unlimbered artillery traverses by hand at `aimTurnRadS` and fires only within ±15° (`GUNS.arcRad`)!
-          const dYaw = normalizeAngle(targetYaw - reg.yawRad);
           const maxTurn = (def.aimTurnRadS ?? 0.14) * dtS;
           reg.yawRad = normalizeAngle(reg.yawRad + Math.sign(dYaw) * Math.min(Math.abs(dYaw), maxTurn));
           if (Math.abs(dYaw) > GUNS.arcRad) inArc = false;
-        } else {
-          reg.yawRad = targetYaw;
+        } else if (!isSquare360) {
+          // Foot & mounted ranged formations fire within their ±55° frontal sector; explicit orders wheel smoothly to bring target into arc
+          if (Math.abs(dYaw) > COMBAT.rangedFrontArcRad) {
+            if (hasExplicitTarget) {
+              const maxTurn = COMBAT.rangedWheelTurnRadS * dtS;
+              reg.yawRad = normalizeAngle(reg.yawRad + Math.sign(dYaw) * Math.min(Math.abs(dYaw), maxTurn));
+            }
+            inArc = false;
+          }
         }
 
         if (inArc) {

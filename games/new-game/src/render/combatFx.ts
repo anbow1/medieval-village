@@ -52,7 +52,7 @@ import {
 } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
-import { BUILDING_DEFS, GUNS, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
+import { BUILDING_DEFS, COMBAT, GUNS, STANCES, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
 import type { FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
 import { computeFormationSlotOffset, countAliveSoldiers } from '../sim/combat.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
@@ -1412,38 +1412,86 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         }
       } else {
         // Ranged infantry & cavalry (archers, crossbowmen, musketeers, line infantry, riflemen, dragoons):
-        // crisp terrain-draped dashed 360° max-range ring (+ red inner min-range ring if applicable)
-        const maxR = def.ranged.maxRangeM;
+        // Reflect actual firing arc & Volley Fire range! Hollow Square fires 360°; all other formations fire ±55° forward!
+        const isVolley = Boolean(def.firearm && reg.stance === 'volleyFire');
+        const maxR = def.ranged.maxRangeM * (isVolley ? STANCES.volleyFire.rangeMul : 1.0);
+        const minR = Math.max(3, def.ranged.minRangeM);
         const ringCol = def.firearm ? colFirearmRange : colBowRange;
-        const segs = 36;
-        const step = (Math.PI * 2) / segs;
-        for (let si = 0; si < segs; si++) {
-          const a0 = si * step;
-          const a1 = a0 + step * 0.64;
-          pushGroundSegment(
-            reg.x + Math.sin(a0) * maxR,
-            reg.z + Math.cos(a0) * maxR,
-            reg.x + Math.sin(a1) * maxR,
-            reg.z + Math.cos(a1) * maxR,
-            0.42,
-            ringCol,
-          );
-        }
-        if (def.ranged.minRangeM >= 6) {
-          const minR = def.ranged.minRangeM;
-          const mSegs = 16;
-          const mStep = (Math.PI * 2) / mSegs;
-          for (let si = 0; si < mSegs; si++) {
-            const a0 = si * mStep;
-            const a1 = a0 + mStep * 0.55;
+
+        if (reg.formation === 'square') {
+          const segs = 36;
+          const step = (Math.PI * 2) / segs;
+          for (let si = 0; si < segs; si++) {
+            const a0 = si * step;
+            const a1 = a0 + step * 0.64;
             pushGroundSegment(
-              reg.x + Math.sin(a0) * minR,
-              reg.z + Math.cos(a0) * minR,
-              reg.x + Math.sin(a1) * minR,
-              reg.z + Math.cos(a1) * minR,
-              0.3,
-              COL_INVALID,
+              reg.x + Math.sin(a0) * maxR,
+              reg.z + Math.cos(a0) * maxR,
+              reg.x + Math.sin(a1) * maxR,
+              reg.z + Math.cos(a1) * maxR,
+              0.42,
+              ringCol,
             );
+          }
+          if (def.ranged.minRangeM >= 6) {
+            const mSegs = 16;
+            const mStep = (Math.PI * 2) / mSegs;
+            for (let si = 0; si < mSegs; si++) {
+              const a0 = si * mStep;
+              const a1 = a0 + mStep * 0.55;
+              pushGroundSegment(
+                reg.x + Math.sin(a0) * minR,
+                reg.z + Math.cos(a0) * minR,
+                reg.x + Math.sin(a1) * minR,
+                reg.z + Math.cos(a1) * minR,
+                0.3,
+                COL_INVALID,
+              );
+            }
+          }
+        } else {
+          const arcHalf = COMBAT.rangedFrontArcRad;
+          // Left & right ±55° flank boundary rays (dashed along terrain)
+          for (const sideSign of [-1, 1] as const) {
+            const ang = reg.yawRad + sideSign * arcHalf;
+            const sx = Math.sin(ang);
+            const sz = Math.cos(ang);
+            const raySegs = 5;
+            for (let ri = 0; ri < raySegs; ri++) {
+              const r0 = minR + ((maxR - minR) * ri) / raySegs;
+              const r1 = minR + ((maxR - minR) * (ri + 0.72)) / raySegs;
+              pushGroundSegment(reg.x + sx * r0, reg.z + sz * r0, reg.x + sx * r1, reg.z + sz * r1, 0.3, ringCol);
+            }
+          }
+          // Outer max-range firing arc across ±55°
+          const arcSegs = 14;
+          for (let ai = 0; ai < arcSegs; ai++) {
+            const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / arcSegs;
+            const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 0.78)) / arcSegs;
+            pushGroundSegment(
+              reg.x + Math.sin(a0) * maxR,
+              reg.z + Math.cos(a0) * maxR,
+              reg.x + Math.sin(a1) * maxR,
+              reg.z + Math.cos(a1) * maxR,
+              0.44,
+              ringCol,
+            );
+          }
+          // Inner minimum-range arc (red) if unit has a dead zone >= 6 m
+          if (def.ranged.minRangeM >= 6) {
+            const minSegs = 6;
+            for (let ai = 0; ai < minSegs; ai++) {
+              const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / minSegs;
+              const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 0.75)) / minSegs;
+              pushGroundSegment(
+                reg.x + Math.sin(a0) * minR,
+                reg.z + Math.cos(a0) * minR,
+                reg.x + Math.sin(a1) * minR,
+                reg.z + Math.cos(a1) * minR,
+                0.32,
+                COL_INVALID,
+              );
+            }
           }
         }
       }

@@ -1251,10 +1251,12 @@ export const COMBAT = {
   /** Charge impact speed threshold & brace negation vs pikes/halberds. */
   chargeMinSpeedMs: 4.0,
   chargeDurationS: 4.0,
-  /** Missile accuracy tuning (calibrated so 80 m volley takes 15–25% of unarmoured men!). */
+  /** Missile accuracy & directional firing-arc tuning (normal formations fire ±55° forward; Hollow Square fires 360°). */
   missileBaseAccuracy: 0.27,
   missileLooseReduction: 0.40,
   missileForestCover: 0.35,
+  rangedFrontArcRad: (55 * Math.PI) / 180,
+  rangedWheelTurnRadS: 1.8,
   /** Riflemen skirmishers ignore forest accuracy penalties and gain +15% cover when standing in woods. */
   riflemenForestCoverBonus: 0.15,
   /** Field blackpowder logistics (8 full volleys carried; auto-resupplied within 55 m of Keep/Storehouse/Barracks or via town powder stock). */
