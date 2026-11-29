@@ -801,7 +801,7 @@ export function stepEconomy(
     }
 
     if (c.fleeing && keep) {
-      moveCitizenToward(c, keep.x, keep.z, dtS, nav, false, BUILDING_DEFS.keep.radiusM + 1.2);
+      moveCitizenToward(c, keep.x, keep.z, dtS, nav, true, BUILDING_DEFS.keep.radiusM + 1.2);
       continue;
     }
 
@@ -849,7 +849,7 @@ export function stepEconomy(
         buildersAtSite.set(site.id, (buildersAtSite.get(site.id) ?? 0) + 1);
         if (Math.hypot(tx - c.x, tz - c.z) > 0.75) {
           c.workPhase = 'toField';
-          moveCitizenToward(c, tx, tz, dtS, nav, false, 0.5);
+          moveCitizenToward(c, tx, tz, dtS, nav, true, 0.65);
         } else {
           c.workPhase = 'working';
           c.path = [];
@@ -1016,7 +1016,7 @@ export function stepEconomy(
           c.workTimerS = 0;
         } else if (c.workPhase === 'toField') {
           shop.status = 'working';
-          if (moveCitizenToward(c, c.workTargetX, c.workTargetZ, dtS, nav, false)) {
+          if (moveCitizenToward(c, c.workTargetX, c.workTargetZ, dtS, nav, true)) {
             c.workPhase = 'working';
             c.workTimerS = 0;
           }
@@ -1038,7 +1038,7 @@ export function stepEconomy(
           }
         } else if (c.workPhase === 'returning') {
           shop.status = 'working';
-          if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, false, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
+          if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, true, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
             shop.yard.timber = (shop.yard.timber ?? 0) + ECONOMY.woodcutterTimberPerTree;
             recordProduced(state.sides[c.side], 'timber', ECONOMY.woodcutterTimberPerTree);
             c.carryingGood = null;
@@ -1062,7 +1062,7 @@ export function stepEconomy(
         if (c.workPhase === 'atShop') {
           c.workPhase = 'toField';
         } else if (c.workPhase === 'toField') {
-          if (moveCitizenToward(c, dockX, dockZ, dtS, nav, false)) {
+          if (moveCitizenToward(c, dockX, dockZ, dtS, nav, true)) {
             c.workPhase = 'working';
             c.workTimerS = 0;
           }
@@ -1075,7 +1075,7 @@ export function stepEconomy(
             c.workPhase = 'returning';
           }
         } else if (c.workPhase === 'returning') {
-          if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, false, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
+          if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, true, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
             shop.yard.fish = (shop.yard.fish ?? 0) + ECONOMY.fisherFishPerTrip;
             recordProduced(state.sides[c.side], 'fish', ECONOMY.fisherFishPerTrip);
             c.carryingGood = null;
@@ -1100,7 +1100,7 @@ export function stepEconomy(
         const tz = st.cz - Math.sin(shop.yawRad) * sweep;
         if (Math.hypot(tx - c.x, tz - c.z) > 1.4) {
           c.workPhase = 'toField';
-          moveCitizenToward(c, tx, tz, dtS, nav, false, 0.9);
+          moveCitizenToward(c, tx, tz, dtS, nav, true, 0.9);
         } else {
           c.workPhase = 'working';
           c.path = [];
@@ -1109,7 +1109,7 @@ export function stepEconomy(
         continue;
       }
 
-      // Quarrymen & Iron Miners work between the pit/tunnel portal and the rock outcrop!
+      // Quarrymen & Iron Miners work between the pit/tunnel apron (strictly outside solidR!) and the rock outcrop!
       if (shop.type === 'quarry' || shop.type === 'ironMine') {
         workerAtShop.set(shop.id, c);
         const wantKind = shop.type === 'quarry' ? 'stone' : 'ore';
@@ -1117,11 +1117,12 @@ export function stepEconomy(
         const useOutcrop = oc && Math.floor((state.timeS + c.id * 3) / 6) % 2 === 0;
         const fx = Math.sin(shop.yawRad);
         const fz = Math.cos(shop.yawRad);
-        const tx = useOutcrop ? oc.x - fx * 1.6 : shop.x + fx * 1.8;
-        const tz = useOutcrop ? oc.z - fz * 1.6 : shop.z + fz * 1.8;
+        const portalStand = buildingSolidRadiusM(shop.type) + 0.85;
+        const tx = useOutcrop ? oc.x - fx * 1.6 : shop.x + fx * portalStand;
+        const tz = useOutcrop ? oc.z - fz * 1.6 : shop.z + fz * portalStand;
         if (Math.hypot(tx - c.x, tz - c.z) > 1.2) {
           c.workPhase = 'toField';
-          moveCitizenToward(c, tx, tz, dtS, nav, false, 0.8);
+          moveCitizenToward(c, tx, tz, dtS, nav, true, 0.85);
         } else {
           c.workPhase = shop.status === 'working' ? 'working' : 'atShop';
           c.path = [];
@@ -1130,17 +1131,17 @@ export function stepEconomy(
         continue;
       }
 
-      // Foresters & Hunters patrol between their lodge and nearby forest saplings/trees!
+      // Foresters & Hunters patrol between their lodge apron (strictly outside solidR!) and nearby forest saplings/trees!
       if (shop.type === 'forester' || shop.type === 'hunter') {
         workerAtShop.set(shop.id, c);
         const phaseSlot = Math.floor((state.timeS + c.id * 2) / 5) % 3;
         const ang = shop.yawRad + (phaseSlot - 1) * 0.95;
-        const rad = phaseSlot === 1 ? 2.4 : 7.5;
+        const rad = phaseSlot === 1 ? buildingSolidRadiusM(shop.type) + 0.95 : 7.5;
         const tx = shop.x + Math.sin(ang) * rad;
         const tz = shop.z + Math.cos(ang) * rad;
         if (Math.hypot(tx - c.x, tz - c.z) > 1.2) {
           c.workPhase = 'toField';
-          moveCitizenToward(c, tx, tz, dtS, nav, false, 0.8);
+          moveCitizenToward(c, tx, tz, dtS, nav, true, 0.85);
         } else {
           c.workPhase = 'working';
           c.path = [];
@@ -1167,7 +1168,7 @@ export function stepEconomy(
         workerAtShop.set(shop.id, c);
         if (Math.hypot(tx - c.x, tz - c.z) > 0.65) {
           c.workPhase = 'toField';
-          moveCitizenToward(c, tx, tz, dtS, nav, false, 0.4);
+          moveCitizenToward(c, tx, tz, dtS, nav, true, 0.55);
         } else {
           c.path = [];
           c.yawRad = Math.atan2(shop.x - c.x, shop.z - c.z);
