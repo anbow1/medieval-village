@@ -234,6 +234,8 @@ export interface RegimentEntity {
   formation: FormationKind;
   stance: StanceKind;
   holdFire: boolean;
+  /** True when regiment is toggled to Run / Gallop (Bieg); false/undefined = March / Walk (Marsz). */
+  runMode?: boolean;
   /** Number of soldiers in front rank (1..20). */
   width: number;
   /** Configured number of ranks/rows (szeregi, 1..6). */
@@ -569,6 +571,7 @@ export type SimCommand =
   | { readonly type: 'saveArmyFormation'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly name?: string }
   | { readonly type: 'deleteArmyFormation'; readonly side: SideId; readonly formationId: number }
   | { readonly type: 'setStance'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly stance: StanceKind }
+  | { readonly type: 'setRunMode'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly run: boolean }
   | { readonly type: 'setHoldFire'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly holdFire: boolean }
   | { readonly type: 'setDismounted'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly dismounted: boolean }
   | { readonly type: 'setGunLimber'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly limbered: boolean }

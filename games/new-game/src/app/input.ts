@@ -485,8 +485,7 @@ export class RtsInputController {
       }
     }
 
-    // 4. Open ground -> multi-regiment saved formation or line march (or run on double right-click!)
-    const kind = forceRun ? 'run' : 'march';
+    // 4. Open ground -> multi-regiment saved formation or line march (respects regiment runMode & double right-click!)
     let cx = 0;
     let cz = 0;
     let cnt = 0;
@@ -501,6 +500,9 @@ export class RtsInputController {
     const facing = cnt > 0 ? Math.atan2(wx - cx / cnt, wz - cz / cnt) : 0;
     const targets = this.computePoseTargets(wx, wz, facing);
     for (const t of targets) {
+      const def = UNIT_DEFS[t.regiment.unitType];
+      const canRun = def.runSpeedMs > def.walkSpeedMs + 0.05;
+      const kind = canRun && (forceRun || Boolean(t.regiment.runMode)) ? 'run' : 'march';
       this.cb.onExecute({
         type: 'issueOrder',
         side: 0,
@@ -925,12 +927,14 @@ export class RtsInputController {
           }
           const targets = this.computePoseTargets(this.poseAnchor.x, this.poseAnchor.z, this.poseYawRad);
           for (const t of targets) {
+            const uDef = UNIT_DEFS[t.regiment.unitType];
+            const canRun = uDef.runSpeedMs > uDef.walkSpeedMs + 0.05;
             this.cb.onExecute({
               type: 'issueOrder',
               side: 0,
               regimentIds: [t.regiment.id],
               order: {
-                kind: 'march',
+                kind: canRun && Boolean(t.regiment.runMode) ? 'run' : 'march',
                 x: t.x,
                 z: t.z,
                 facingYawRad: t.yawRad,
@@ -1039,12 +1043,14 @@ export class RtsInputController {
         if (this.rightFormationDrag && dragDist > 10 && this.rightStartWorld && this.formationGhost) {
           const targets = this.computePoseTargets(this.rightStartWorld.x, this.rightStartWorld.z, this.poseYawRad);
           for (const t of targets) {
+            const uDef = UNIT_DEFS[t.regiment.unitType];
+            const canRun = uDef.runSpeedMs > uDef.walkSpeedMs + 0.05;
             this.cb.onExecute({
               type: 'issueOrder',
               side: 0,
               regimentIds: [t.regiment.id],
               order: {
-                kind: 'march',
+                kind: canRun && Boolean(t.regiment.runMode) ? 'run' : 'march',
                 x: t.x,
                 z: t.z,
                 facingYawRad: t.yawRad,
@@ -1146,12 +1152,14 @@ export class RtsInputController {
         this.updatePlacementPreview(t.clientX, t.clientY);
         const targets = this.computePoseTargets(this.poseAnchor.x, this.poseAnchor.z, this.poseYawRad);
         for (const tr of targets) {
+          const uDef = UNIT_DEFS[tr.regiment.unitType];
+          const canRun = uDef.runSpeedMs > uDef.walkSpeedMs + 0.05;
           this.cb.onExecute({
             type: 'issueOrder',
             side: 0,
             regimentIds: [tr.regiment.id],
             order: {
-              kind: 'march',
+              kind: canRun && Boolean(tr.regiment.runMode) ? 'run' : 'march',
               x: tr.x,
               z: tr.z,
               facingYawRad: tr.yawRad,

@@ -151,6 +151,9 @@ export interface Strings {
   readonly setPoseHint: string;
   readonly saveFormationBtn: string;
   readonly savedFormationsLabel: string;
+  readonly marchBtn: string;
+  readonly runBtn: string;
+  readonly gallopBtn: string;
   readonly holdFireLabel: string;
   readonly fallbackBtn: string;
   readonly reinforceBtn: string;
@@ -372,6 +375,9 @@ const EN: Strings = {
   setPoseHint: 'Hold RMB + rotate mouse (or press Ctrl) to set target spot & facing direction',
   saveFormationBtn: '⚑ Save Formation',
   savedFormationsLabel: 'Formations',
+  marchBtn: 'March',
+  runBtn: 'Run (R)',
+  gallopBtn: 'Gallop (R)',
   holdFireLabel: 'Hold Fire',
   fallbackBtn: 'Fall Back',
   reinforceBtn: 'Reinforce',
@@ -766,6 +772,9 @@ const PL: Strings = {
   setPoseHint: 'Przytrzymaj PPM i obróć mysz (lub naciśnij Ctrl), aby ustawić miejsce i kierunek oddziału',
   saveFormationBtn: '⚑ Zapisz formację',
   savedFormationsLabel: 'Formacje',
+  marchBtn: 'Marsz',
+  runBtn: 'Bieg (R)',
+  gallopBtn: 'Galop (R)',
   holdFireLabel: 'Wstrzymaj ogień',
   fallbackBtn: 'Odwrót',
   reinforceBtn: 'Uzupełnij',

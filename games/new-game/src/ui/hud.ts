@@ -1773,6 +1773,31 @@ export class GameHud {
         actRow.appendChild(saveFormBtn);
       }
 
+      // Movement pace toggle: Marsz (Walk) vs Bieg / Galop (Run) for ALL infantry & cavalry units!
+      if (def.runSpeedMs > def.walkSpeedMs + 0.05) {
+        const isCavalryMounted = def.unitClass === 'cavalry' && !primary.dismounted;
+        const isRunning = Boolean(primary.runMode) || primary.order?.kind === 'run' || primary.order?.kind === 'charge';
+        const marchBtn = document.createElement('button');
+        marchBtn.className = `insp-btn ${!isRunning ? 'active' : ''}`;
+        marchBtn.textContent = isCavalryMounted ? `🐎 ${s.marchBtn}` : `🚶 ${s.marchBtn}`;
+        marchBtn.title = `${s.marchBtn} (R)`;
+        marchBtn.addEventListener('click', () => {
+          this.cb.onExecute({ type: 'setRunMode', side: 0, regimentIds: ids, run: false });
+          this.refreshInspector(true);
+        });
+        actRow.appendChild(marchBtn);
+
+        const runBtn = document.createElement('button');
+        runBtn.className = `insp-btn ${isRunning ? 'active' : ''}`;
+        runBtn.textContent = isCavalryMounted ? `💨 ${s.gallopBtn}` : `🏃 ${s.runBtn}`;
+        runBtn.title = isCavalryMounted ? `${s.gallopBtn} (2× PPM / R)` : `${s.runBtn} (2× PPM / R)`;
+        runBtn.addEventListener('click', () => {
+          this.cb.onExecute({ type: 'setRunMode', side: 0, regimentIds: ids, run: true });
+          this.refreshInspector(true);
+        });
+        actRow.appendChild(runBtn);
+      }
+
       // Formations (including Hollow Square for Era 2-3 muskets & polearms!)
       const forms: FormationKind[] = ['line', 'column', 'loose'];
       if (def.antiCavBonus > 0) forms.push('schiltron');

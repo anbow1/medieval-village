@@ -1955,11 +1955,24 @@ export async function buildMarchlandUnits(
     strideM: number,
     simClockS: number,
   ): number => {
+    const def = UNIT_DEFS[reg.unitType];
+    const canRunStance = reg.stance !== 'shieldWall' && reg.stance !== 'pikeWall' && reg.formation !== 'square';
+    const orderIsRun =
+      reg.routing ||
+      reg.order?.kind === 'run' ||
+      reg.order?.kind === 'charge' ||
+      reg.order?.kind === 'fallbackKeep' ||
+      (reg.order?.kind === 'attack' && (Boolean(reg.runMode) || def.unitClass === 'cavalry'));
+
     if (pool.horse) {
       const h = pool.horse;
       const loop = (c: Clip): number => cycle(c, simClockS / (c.frames / pool.fps) + s.slotIndex * 0.37);
       if (!s.alive) return pool.deaths[0] ? at(pool.deaths[0], s.deadS ?? 0, pool.fps) : h.idle.start;
-      if (speed > GALLOP_FROM_MS) {
+      const cavGallop =
+        isMoving &&
+        ((orderIsRun && canRunStance && speed > GALLOP_FROM_MS * 0.72) ||
+          speed > (def.walkSpeedMs + def.runSpeedMs) * 0.58);
+      if (cavGallop) {
         return cycle(h.gallop, strideM / ((h.gallop.travelM ?? 0) > 0.5 ? h.gallop.travelM! : GALLOP_CYCLE_M));
       }
       if (isMoving) {
@@ -1998,9 +2011,11 @@ export async function buildMarchlandUnits(
       return at(pool.impact, hurtS, pool.fps);
     }
 
-    const def = UNIT_DEFS[reg.unitType];
     if (isMoving) {
-      if (pool.run && speed > (def.walkSpeedMs + def.runSpeedMs) * 0.5) {
+      const infRun =
+        pool.run !== null &&
+        ((orderIsRun && canRunStance && speed > 1.1) || speed > def.runSpeedMs * 0.88);
+      if (infRun && pool.run) {
         return cycle(pool.run, strideM / ((pool.run.travelM ?? 0) > 0.5 ? pool.run.travelM! : RUN_CYCLE_M));
       }
       if (pool.walk) {

@@ -841,6 +841,11 @@ export function executeCommand(
           reg.order = resolvedOrder;
           reg.orderQueue = [];
           reg.path = [];
+          if (resolvedOrder.kind === 'run') {
+            reg.runMode = true;
+          } else if (resolvedOrder.kind === 'march') {
+            reg.runMode = false;
+          }
           if (
             resolvedOrder.kind === 'march' ||
             resolvedOrder.kind === 'run' ||
@@ -1084,6 +1089,28 @@ export function executeCommand(
             if (!sol.alive) continue;
             sol.rangedCooldownS = si < half ? Math.min(sol.rangedCooldownS, 0.5) : Math.max(sol.rangedCooldownS, stagger);
           }
+        }
+        updated++;
+      }
+      return { ok: updated > 0, reason: updated > 0 ? 'ok' : 'notThisUnit' };
+    }
+
+    case 'setRunMode': {
+      let updated = 0;
+      for (const rId of cmd.regimentIds) {
+        const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+        if (!reg) continue;
+        const def = UNIT_DEFS[reg.unitType];
+        if (def.runSpeedMs <= def.walkSpeedMs + 0.05) continue;
+        reg.runMode = cmd.run;
+        // Immediately convert active & queued march <-> run orders so units accelerate/slow mid-stride!
+        if (reg.order && (reg.order.kind === 'march' || reg.order.kind === 'run')) {
+          reg.order = { ...reg.order, kind: cmd.run ? 'run' : 'march' };
+        }
+        if (reg.orderQueue.length > 0) {
+          reg.orderQueue = reg.orderQueue.map((q) =>
+            q.kind === 'march' || q.kind === 'run' ? { ...q, kind: cmd.run ? 'run' : 'march' } : q,
+          );
         }
         updated++;
       }

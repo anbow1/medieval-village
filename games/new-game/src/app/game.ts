@@ -771,6 +771,13 @@ export class Game {
           if (sb && sb.buildProgress < 1) {
             this.executeSimCommand({ type: 'rotateBuilding', side: 0, buildingId: sb.id, yawRad: sb.yawRad + Math.PI * 0.5 });
           }
+        } else if (this.inputCtrl.selectedRegimentIds.size > 0) {
+          const ids = [...this.inputCtrl.selectedRegimentIds];
+          const first = this.sim.state.regiments.find((r) => r.id === ids[0] && r.side === 0);
+          const nextRun = !(Boolean(first?.runMode) || first?.order?.kind === 'run');
+          if (this.executeSimCommand({ type: 'setRunMode', side: 0, regimentIds: ids, run: nextRun })) {
+            this.sound.playUi('uiClick');
+          }
         }
       } else if (action === 'haltRegiment' && this.inputCtrl.selectedRegimentIds.size > 0) {
         this.executeSimCommand({

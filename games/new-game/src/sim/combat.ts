@@ -1267,7 +1267,7 @@ export function stepCombat(
           moveRegimentAlongPath(reg, tb.x, tb.z, false, dtS, nav);
         }
       } else if (ord.kind === 'attack' || ord.kind === 'charge') {
-        const isRun = ord.kind === 'charge' || def.unitClass === 'cavalry';
+        const isRun = ord.kind === 'charge' || Boolean(reg.runMode) || def.unitClass === 'cavalry';
         if (ord.targetRegimentId !== undefined) {
           const tgt = state.regiments.find((r) => r.id === ord.targetRegimentId && countAliveSoldiers(r) > 0 && r.garrisonedInBuildingId === null);
           if (!tgt) {

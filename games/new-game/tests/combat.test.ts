@@ -419,6 +419,49 @@ describe('Stage 6 combat system & 10x10 unit balance matrix', () => {
     expect(spawned).toBeDefined();
     expect(countAliveSoldiers(spawned)).toBe(4);
   });
+
+  it('toggles Marsz (walk) and Bieg/Galop (run) mid-stride for both infantry and cavalry via setRunMode', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 920 });
+    const inf = spawnRegiment(sim.state, 0, 'lineInfantry', -20, 0, 0);
+    const cav = spawnRegiment(sim.state, 0, 'hussars', -20, 14, 0);
+    const gun = spawnRegiment(sim.state, 0, 'cannon', -20, -14, 0);
+
+    // Issue march orders -> both walk at walkSpeedMs
+    expect(sim.execute({ type: 'issueOrder', side: 0, regimentIds: [inf.id], order: { kind: 'march', x: 60, z: 0 } }).ok).toBe(true);
+    expect(sim.execute({ type: 'issueOrder', side: 0, regimentIds: [cav.id], order: { kind: 'march', x: 60, z: 14 } }).ok).toBe(true);
+    sim.step(0.2);
+    sim.step(0.2);
+    expect(inf.runMode).toBe(false);
+    expect(cav.runMode).toBe(false);
+    const infWalkSpd = inf.currentSpeedMs;
+    const cavWalkSpd = cav.currentSpeedMs;
+    expect(infWalkSpd).toBeGreaterThan(1.0);
+    expect(infWalkSpd).toBeLessThan(2.2);
+    expect(cavWalkSpd).toBeGreaterThan(2.5);
+    expect(cavWalkSpd).toBeLessThan(5.6);
+
+    // Toggle Bieg / Galop ON mid-stride -> both immediately flip active order to 'run' and accelerate!
+    expect(sim.execute({ type: 'setRunMode', side: 0, regimentIds: [inf.id, cav.id], run: true }).ok).toBe(true);
+    expect(inf.runMode).toBe(true);
+    expect(cav.runMode).toBe(true);
+    expect(inf.order?.kind).toBe('run');
+    expect(cav.order?.kind).toBe('run');
+    sim.step(0.2);
+    expect(inf.currentSpeedMs).toBeGreaterThan(infWalkSpd * 1.6);
+    expect(cav.currentSpeedMs).toBeGreaterThan(cavWalkSpd * 1.6);
+
+    // Toggle back to Marsz -> both immediately slow back to march speed!
+    expect(sim.execute({ type: 'setRunMode', side: 0, regimentIds: [inf.id, cav.id], run: false }).ok).toBe(true);
+    expect(inf.order?.kind).toBe('march');
+    expect(cav.order?.kind).toBe('march');
+    sim.step(0.2);
+    expect(inf.currentSpeedMs).toBeCloseTo(infWalkSpd, 1);
+    expect(cav.currentSpeedMs).toBeCloseTo(cavWalkSpd, 1);
+
+    // Artillery ignores setRunMode
+    expect(sim.execute({ type: 'setRunMode', side: 0, regimentIds: [gun.id], run: true }).ok).toBe(false);
+  });
 });
+
 
 
