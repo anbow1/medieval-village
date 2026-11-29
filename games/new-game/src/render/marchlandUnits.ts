@@ -2395,8 +2395,15 @@ export async function buildMarchlandUnits(
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           handcartMesh.setMatrixAt(handcartCount++, TEMP_MAT);
         } else if (tLvl === 3 && wagonMesh && wagonCount < CART_CAP) {
-          TEMP_POS.set(c.x, y, c.z);
-          TEMP_QUAT.setFromAxisAngle(UP, c.yawRad);
+          const wCx = c.x + 1.0 * cosY - 0.3 * sinY;
+          const wCz = c.z - 1.0 * sinY - 0.3 * cosY;
+          const wFrontY = heightAt(wCx + sinY * 0.85, wCz + cosY * 0.85);
+          const wRearY = heightAt(wCx - sinY * 0.85, wCz - cosY * 0.85);
+          const wMidY = (wFrontY + wRearY) * 0.5;
+          const wPitch = Math.max(-0.30, Math.min(0.30, Math.atan2(wRearY - wFrontY, 1.7)));
+          TEMP_POS.set(c.x, wMidY, c.z);
+          TEMP_EULER.set(wPitch, c.yawRad, 0, 'YXZ');
+          TEMP_QUAT.setFromEuler(TEMP_EULER);
           TEMP_SCALE.set(1, 1, 1);
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           wagonMesh.setMatrixAt(wagonCount++, TEMP_MAT);

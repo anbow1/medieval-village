@@ -568,4 +568,72 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
       geo.dispose();
     }
   });
+
+  it('allows musketeers, lineInfantry, and riflemen to garrison watchtowers, fire musketballs with FX, and ungarrison cleanly', () => {
+    const sim = new SimEngine({
+      mode: 'skirmish',
+      mapId: 'openField',
+      startAge: 3,
+      showcaseMode: false,
+      disableAi: true,
+    });
+    const keep = findKeep(sim.state, 0)!;
+    const tower = {
+      ...keep,
+      id: sim.state.nextEntityId++,
+      type: 'watchtower' as const,
+      level: 3 as const,
+      x: keep.x + 60,
+      z: keep.z,
+      hp: 400,
+      maxHp: 400,
+      buildProgress: 1,
+      fireCooldownS: 0,
+      garrisonCount: 0,
+      garrisonType: null,
+      garrisonRegimentIds: [],
+    };
+    sim.state.buildings.push(tower);
+
+    // Spawn an enemy target within watchtower musket range (+25 m bonus!)
+    const enemy = spawnRegiment(sim.state, 1, 'pikemen', tower.x + 70, tower.z, Math.PI, { count: 12 });
+    expect(countAliveSoldiers(enemy)).toBe(12);
+
+    for (const uType of ['musketeers', 'lineInfantry', 'riflemen'] as const) {
+      const reg = spawnRegiment(sim.state, 0, uType, tower.x - 2, tower.z, 0, { count: 10 });
+      const res = sim.execute({
+        type: 'issueOrder',
+        side: 0,
+        regimentIds: [reg.id],
+        order: { kind: 'garrison', x: tower.x, z: tower.z, targetBuildingId: tower.id },
+      });
+      expect(res.ok).toBe(true);
+
+      let sawMusketProj = false;
+      let sawMusketFx = false;
+      for (let i = 0; i < 60; i++) {
+        sim.step(0.1);
+        if (sim.state.projectiles.some((p) => p.side === 0 && p.kind === 'musketball' && p.sourceRegimentId === null)) {
+          sawMusketProj = true;
+        }
+        if (sim.state.fxEvents.some((fx) => fx.kind === 'musketShot')) {
+          sawMusketFx = true;
+        }
+      }
+      expect(tower.garrisonType).toBe(uType);
+      expect(tower.garrisonCount).toBe(4);
+      expect(countAliveSoldiers(reg)).toBe(6);
+      expect(sawMusketProj).toBe(true);
+      expect(sawMusketFx).toBe(true);
+
+      // Ungarrison folds the 4 men cleanly back into the waiting regiment outside
+      expect(sim.execute({ type: 'ungarrisonWatchtower', side: 0, buildingId: tower.id }).ok).toBe(true);
+      expect(tower.garrisonCount).toBe(0);
+      expect(tower.garrisonType).toBeNull();
+      expect(countAliveSoldiers(reg)).toBe(10);
+
+      // Remove test regiment before testing next firearm unit type
+      sim.state.regiments = sim.state.regiments.filter((r) => r.id !== reg.id);
+    }
+  });
 });

@@ -7,7 +7,7 @@
 // - Control groups (Ctrl+1..9 / 1..9 + double-tap center) and Camera bookmarks (Ctrl+F5..F8 / F5..F8)!
 
 import { Raycaster, Vector2, Vector3, type PerspectiveCamera } from 'three/webgpu';
-import { BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId } from '../config.ts';
+import { BUILDING_DEFS, UNIT_DEFS, isWatchtowerGarrisonUnit, type BuildingTypeId } from '../config.ts';
 import type { FormationGhostPreview, FormationGhostUnitPreview, PlacementGhostPreview } from '../render/combatFx.ts';
 import { countAliveSoldiers } from '../sim/combat.ts';
 import type { SimEngine } from '../sim/engine.ts';
@@ -462,14 +462,14 @@ export class RtsInputController {
       return;
     }
 
-    // 3. Own Watchtower under cursor -> garrison archers/crossbowmen!
+    // 3. Own Watchtower under cursor -> garrison foot ranged units (archers, crossbowmen, musketeers, line infantry, riflemen)!
     const ownBldId = this.pickNearestBuilding(wx, wz, 0);
     if (ownBldId !== null) {
       const ob = sim.state.buildings.find((x) => x.id === ownBldId);
       if (ob && ob.type === 'watchtower' && ob.buildProgress >= 1) {
         const rangedIds = ids.filter((id) => {
           const r = sim.state.regiments.find((x) => x.id === id);
-          return r && (r.unitType === 'archers' || r.unitType === 'crossbowmen');
+          return r && isWatchtowerGarrisonUnit(r.unitType);
         });
         if (rangedIds.length > 0) {
           this.cb.onExecute({

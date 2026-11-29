@@ -339,7 +339,7 @@ export function applyMissionSetup(
       } else if (b.type === 'barracks') {
         b.level = 4;
       } else if (b.side === 1 && b.type === 'watchtower') {
-        b.garrisonType = 'crossbowmen';
+        b.garrisonType = 'musketeers';
         b.garrisonCount = 3;
       }
     }

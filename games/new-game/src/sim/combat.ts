@@ -12,6 +12,7 @@ import {
   SQUARE_FORMATION,
   STANCES,
   UNIT_DEFS,
+  isWatchtowerGarrisonUnit,
   type GoodId,
   type ResourceMap,
   type UnitClass,
@@ -621,7 +622,9 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
     let dmg = 9;
     let ap = 0;
     let shots = 1;
-    let kind: 'arrow' | 'bolt' = 'arrow';
+    let kind: 'arrow' | 'bolt' | 'musketball' = 'arrow';
+    let projSpeed = 38;
+    let accuracyMul = 1.15;
 
     if (b.type === 'keep') {
       const kLvl = ECONOMY.keepLevels[b.level - 1]!;
@@ -637,7 +640,14 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
       dmg = uDef.ranged.damage;
       ap = uDef.ranged.armorPierce;
       shots = 1;
-      kind = b.garrisonType === 'crossbowmen' ? 'bolt' : 'arrow';
+      kind =
+        uDef.ranged.kind === 'musketball'
+          ? 'musketball'
+          : uDef.ranged.kind === 'bolt' || b.garrisonType === 'crossbowmen'
+            ? 'bolt'
+            : 'arrow';
+      projSpeed = uDef.ranged.projectileSpeedMs ?? (kind === 'musketball' ? 160 : kind === 'bolt' ? 48 : 38);
+      accuracyMul = 1.15 / Math.max(0.5, uDef.ranged.spreadFactor ?? 1.0);
     } else {
       continue;
     }
@@ -661,8 +671,13 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
     b.fireCooldownS = reloadS;
     const sy = terrain.heightAt(b.x, b.z) + (b.type === 'keep' ? 7.5 : 8.5);
     const ty = terrain.heightAt(target.x, target.z) + 1.1;
-    const speed = kind === 'bolt' ? 48 : 38;
-    const flightS = Math.max(0.25, bestDist / speed);
+    const flightS = Math.max(kind === 'musketball' ? 0.08 : 0.25, bestDist / projSpeed);
+    const arcH =
+      kind === 'musketball'
+        ? Math.min(0.6, bestDist * 0.008)
+        : kind === 'bolt'
+          ? Math.min(5, bestDist * 0.06)
+          : Math.min(14, bestDist * 0.16);
 
     for (let i = 0; i < shots; i++) {
       state.projectiles.push({
@@ -681,7 +696,7 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
         targetZ: target.z + (nextSimRand(state) - 0.5) * 3.0,
         flightTimeS: flightS,
         elapsedS: 0,
-        arcHeightM: kind === 'bolt' ? Math.min(5, bestDist * 0.06) : Math.min(14, bestDist * 0.16),
+        arcHeightM: arcH,
         damage: dmg,
         armorPierce: ap,
         splashRadiusM: 0,
@@ -689,8 +704,11 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
         targetRegimentId: target.id,
         targetBuildingId: null,
         targetWallId: null,
-        shooterAccuracyMul: 1.15,
+        shooterAccuracyMul: accuracyMul,
       });
+      if (kind === 'musketball') {
+        state.fxEvents.push({ kind: 'musketShot', x: b.x, y: sy + 0.5, z: b.z, intensity: 1.0 });
+      }
     }
   }
 }
@@ -1217,7 +1235,7 @@ export function stepCombat(
         if (!tb) {
           reg.order = null;
         } else if (Math.hypot(tb.x - reg.x, tb.z - reg.z) <= 8.5) {
-          if (tb.type === 'watchtower' && (reg.unitType === 'archers' || reg.unitType === 'crossbowmen')) {
+          if (tb.type === 'watchtower' && isWatchtowerGarrisonUnit(reg.unitType)) {
             let room = ECONOMY.watchtowerGarrisonCap - tb.garrisonCount;
             if (room > 0 && (tb.garrisonType === null || tb.garrisonType === reg.unitType)) {
               // FPS/marchland stepGarrisoning: transfer up to `room` (max 4) soldiers into the tower; the rest stay outside!

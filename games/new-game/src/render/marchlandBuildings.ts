@@ -565,6 +565,369 @@ function registerAgesProceduralBuildings(result: Map<MarchlandBuildingLevelKey, 
   for (const kl of [1, 2, 3, 4, 5] as const) {
     result.set(`keep_${kl}`, buildKeepLevelGeometry(kl));
   }
+
+  // 6. Remaining town & military buildings without external GLB tiers: progressive L1..L3 (and L1..L5 for Gun Foundry)!
+  registerTownAndFoundryProgressiveBuildings(result);
+}
+
+/**
+ * Registers progressive multi-tier architectures for the 7 remaining town & artillery buildings
+ * (`market`, `storehouse`, `tavern`, `brewery`, `sawmill`, `well`, and L1..L5 `gunFoundry`)
+ * using the shared KTX2 `buildingMaterial` (zero extra textures or GPU pipelines).
+ */
+function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildingLevelKey, BufferGeometry>): void {
+  // --- MARKET (L1: twin stalls -> L2: 3-stall cobbled square + cross -> L3: arcaded stone guild hall + stalls) ---
+  for (const l of [1, 2, 3] as const) {
+    const parts: PartBox[] = [
+      // Cobbled market square pad
+      { kind: 'box', w: 7.4 + l * 0.7, h: 0.45, d: 6.4 + l * 0.6, x: 0, y: 0.08, z: 0, mat: 'cobble#b5aea2' },
+    ];
+    if (l === 1) {
+      // Twin timber stalls with striped linen awnings + crates
+      for (const sx of [-1.9, 1.9]) {
+        const cloth = sx < 0 ? 'linen#c9523c' : 'linen#3e6aa8';
+        parts.push(
+          { kind: 'box', w: 2.6, h: 0.95, d: 1.4, x: sx, y: 0.78, z: -0.6, mat: 'boards#8c6b47' },
+          { kind: 'box', w: 0.16, h: 2.35, d: 0.16, x: sx - 1.15, y: 1.5, z: -1.15, mat: 'beam#5c432b' },
+          { kind: 'box', w: 0.16, h: 2.35, d: 0.16, x: sx + 1.15, y: 1.5, z: -1.15, mat: 'beam#5c432b' },
+          { kind: 'box', w: 0.16, h: 2.05, d: 0.16, x: sx - 1.15, y: 1.35, z: 0.05, mat: 'beam#5c432b' },
+          { kind: 'box', w: 0.16, h: 2.05, d: 0.16, x: sx + 1.15, y: 1.35, z: 0.05, mat: 'beam#5c432b' },
+          { kind: 'box', w: 2.9, h: 0.14, d: 1.85, x: sx, y: 2.55, z: -0.55, rx: 0.22, mat: cloth },
+          { kind: 'box', w: 0.65, h: 0.55, d: 0.65, x: sx - 0.5, y: 1.5, z: -0.55, mat: 'sack#c8b07e' },
+          { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: sx + 0.8, y: 0.72, z: 0.75, mat: 'boards#6d4d2e' },
+        );
+      }
+      parts.push({ kind: 'box', w: 1.3, h: 0.5, d: 1.1, x: 0, y: 0.55, z: 1.5, mat: 'boards#7d5e3b' });
+    } else if (l === 2) {
+      // Three stalls around a central stone market cross
+      const stalls: readonly [number, number, number, string][] = [
+        [-2.5, -1.2, 0.0, 'linen#c9523c'],
+        [2.5, -1.2, 0.0, 'linen#3e6aa8'],
+        [0.0, -2.1, 0.0, 'linen#d4a644'],
+      ];
+      for (const [sx, sz, _ry, cloth] of stalls) {
+        parts.push(
+          { kind: 'box', w: 2.4, h: 1.0, d: 1.45, x: sx, y: 0.8, z: sz, mat: 'boards#896844' },
+          { kind: 'box', w: 0.16, h: 2.45, d: 0.16, x: sx - 1.08, y: 1.55, z: sz - 0.6, mat: 'beam#573f28' },
+          { kind: 'box', w: 0.16, h: 2.45, d: 0.16, x: sx + 1.08, y: 1.55, z: sz - 0.6, mat: 'beam#573f28' },
+          { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: sx - 1.08, y: 1.4, z: sz + 0.6, mat: 'beam#573f28' },
+          { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: sx + 1.08, y: 1.4, z: sz + 0.6, mat: 'beam#573f28' },
+          { kind: 'box', w: 2.75, h: 0.16, d: 1.9, x: sx, y: 2.65, z: sz, rx: 0.20, mat: cloth },
+          { kind: 'box', w: 0.72, h: 0.55, d: 0.65, x: sx - 0.35, y: 1.55, z: sz, mat: 'sack#cbb584' },
+        );
+      }
+      // Central stone market cross & timber trade shelter
+      parts.push(
+        { kind: 'box', w: 1.6, h: 0.65, d: 1.6, x: 0, y: 0.6, z: 1.25, mat: 'ashlar#c4bdb0' },
+        { kind: 'cyl', w: 0.36, h: 2.9, d: 0.36, x: 0, y: 2.25, z: 1.25, mat: 'ashlar#d2cbc0' },
+        { kind: 'box', w: 0.95, h: 0.24, d: 0.24, x: 0, y: 3.35, z: 1.25, mat: 'ashlar#d2cbc0' },
+        { kind: 'cyl', w: 0.7, h: 0.9, d: 0.7, x: -2.6, y: 0.75, z: 1.6, mat: 'boards#6a4a2c' },
+        { kind: 'cyl', w: 0.7, h: 0.9, d: 0.7, x: 2.6, y: 0.75, z: 1.6, mat: 'boards#6a4a2c' },
+      );
+    } else {
+      // L3: Arcaded stone guild market hall + flanking colorful awning stalls + stone cross
+      parts.push(
+        { kind: 'box', w: 6.4, h: 2.2, d: 3.6, x: 0, y: 1.4, z: -1.65, mat: 'ashlar#d2cabe' },
+        { kind: 'box', w: 6.8, h: 2.0, d: 3.9, x: 0, y: 3.45, z: -1.65, mat: 'plaster#e8dfd0' },
+        { kind: 'box', w: 6.9, h: 0.22, d: 4.0, x: 0, y: 2.5, z: -1.65, mat: 'beam#573e27' },
+        { kind: 'gable', w: 4.4, h: 2.4, d: 7.4, x: 0, y: 5.65, z: -1.65, ry: Math.PI * 0.5, mat: 'tiles#b85c3e' },
+        // Small guild bell-lantern on ridge
+        { kind: 'box', w: 1.0, h: 1.1, d: 1.0, x: 0, y: 7.1, z: -1.65, mat: 'beam#5a422b' },
+        { kind: 'spire', w: 1.3, h: 1.35, d: 1.3, x: 0, y: 8.25, z: -1.65, mat: 'shingles#4a5158' },
+      );
+      // Arched bays along hall front
+      for (const ax of [-2.0, 0, 2.0]) {
+        parts.push(
+          { kind: 'box', w: 1.35, h: 1.75, d: 0.22, x: ax, y: 1.25, z: 0.16, mat: 'beam#412e1d' },
+          { kind: 'box', w: 0.85, h: 1.05, d: 0.16, x: ax, y: 3.55, z: 0.32, mat: 'glass#2c3a46' },
+        );
+      }
+      // Twin front plaza awning stalls
+      for (const sx of [-2.85, 2.85]) {
+        const cloth = sx < 0 ? 'linen#c9523c' : 'linen#3a66a6';
+        parts.push(
+          { kind: 'box', w: 2.2, h: 0.95, d: 1.3, x: sx, y: 0.78, z: 1.9, mat: 'boards#876642' },
+          { kind: 'box', w: 2.5, h: 0.15, d: 1.7, x: sx, y: 2.35, z: 1.9, rx: 0.2, mat: cloth },
+          { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: sx - 0.95, y: 1.35, z: 1.4, mat: 'beam#543c25' },
+          { kind: 'box', w: 0.15, h: 2.1, d: 0.15, x: sx + 0.95, y: 1.35, z: 1.4, mat: 'beam#543c25' },
+        );
+      }
+      parts.push(
+        { kind: 'box', w: 1.5, h: 0.65, d: 1.5, x: 0, y: 0.6, z: 2.1, mat: 'ashlar#c4bdb0' },
+        { kind: 'cyl', w: 0.34, h: 2.8, d: 0.34, x: 0, y: 2.2, z: 2.1, mat: 'ashlar#d6cfc4' },
+        { kind: 'box', w: 0.92, h: 0.22, d: 0.22, x: 0, y: 3.3, z: 2.1, mat: 'ashlar#d6cfc4' },
+      );
+    }
+    result.set(`market_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- STOREHOUSE (L1: timber granary barn -> L2: 2-story half-timber warehouse + hoist -> L3: stone royal granary) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 5.4 + l * 0.9;
+    const d = 4.6 + l * 0.7;
+    const h = l === 1 ? 2.9 : l === 2 ? 4.1 : 5.0;
+    const roofMat = l === 1 ? 'thatch#cbb784' : l === 2 ? 'shingles#605950' : 'tiles#b65b3e';
+    const wallMat = l === 1 ? 'boards#8c6b48' : l === 2 ? 'plaster#e3dac9' : 'ashlar#cdc5b8';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.7, h: 1.0, d: d + 0.7, x: 0, y: 0.25, z: 0, mat: 'rubble#9b9386' },
+      { kind: 'box', w, h, d, x: 0, y: 0.75 + h * 0.5, z: 0, mat: wallMat },
+      { kind: 'gable', w: d + 0.8, h: 2.2 + l * 0.45, d: w + 0.9, x: 0, y: 0.75 + h + (2.2 + l * 0.45) * 0.5, z: 0, ry: Math.PI * 0.5, mat: roofMat },
+      // Wide double freight doors (+Z)
+      { kind: 'box', w: 2.1 + l * 0.2, h: 2.15, d: 0.26, x: 0, y: 1.82, z: d * 0.5 + 0.06, mat: 'beam#4d3622' },
+      // Timber belt / lintel
+      { kind: 'box', w: w + 0.2, h: 0.22, d: d + 0.2, x: 0, y: 0.75 + h, z: 0, mat: 'beam#573e26' },
+      // Outdoor barrels & timber crates by loading yard
+      { kind: 'cyl', w: 0.65, h: 0.85, d: 0.65, x: -w * 0.36, y: 0.88, z: d * 0.5 + 0.55, mat: 'boards#6d4e30' },
+      { kind: 'cyl', w: 0.65, h: 0.85, d: 0.65, x: -w * 0.36 + 0.72, y: 0.88, z: d * 0.5 + 0.55, mat: 'boards#745436' },
+      { kind: 'box', w: 0.95, h: 0.8, d: 0.95, x: w * 0.34, y: 0.88, z: d * 0.5 + 0.6, mat: 'boards#8c6b45' },
+    ];
+    if (l >= 2) {
+      // Projecting upper-floor hoist gable & iron pulley beam
+      parts.push(
+        { kind: 'box', w: w + 0.2, h: 0.22, d: d + 0.2, x: 0, y: 3.1, z: 0, mat: 'beam#573e26' },
+        { kind: 'box', w: 1.4, h: 1.5, d: 0.24, x: 0, y: 3.9, z: d * 0.5 + 0.06, mat: 'boards#5b412a' },
+        { kind: 'box', w: 0.22, h: 0.22, d: 1.6, x: 0, y: 0.75 + h + 0.75, z: d * 0.5 + 0.65, mat: 'beam#4a3320' },
+      );
+    }
+    if (l === 3) {
+      // Corner stone buttresses & twin hoist cranes
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          parts.push({ kind: 'box', w: 0.55, h: h + 0.4, d: 0.55, x: sx * (w * 0.5 + 0.08), y: 0.75 + h * 0.5, z: sz * (d * 0.5 + 0.08), mat: 'ashlar#b2aa9e' });
+        }
+      }
+      parts.push(
+        { kind: 'box', w: 2.9, h: 0.3, d: 0.35, x: 0, y: 3.05, z: d * 0.5 + 0.1, mat: 'ashlar#b8b0a3' },
+        { kind: 'box', w: 0.9, h: 0.95, d: 0.16, x: -2.1, y: 4.3, z: d * 0.5 + 0.04, mat: 'glass#2c3842' },
+        { kind: 'box', w: 0.9, h: 0.95, d: 0.16, x: 2.1, y: 4.3, z: d * 0.5 + 0.04, mat: 'glass#2c3842' },
+      );
+    }
+    result.set(`storehouse_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- TAVERN (L1: thatched alehouse -> L2: 2-story overhanging timber inn -> L3: grand stone-and-timber guild tavern) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 5.4 + l * 0.85;
+    const d = 4.4 + l * 0.65;
+    const roofMat = l === 1 ? 'thatch#cbb682' : l === 2 ? 'shingles#5f584f' : 'tiles#b5593c';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.7, h: 0.95, d: d + 0.7, x: 0, y: 0.25, z: 0, mat: 'rubble#9a9285' },
+      { kind: 'box', w, h: 2.6, d, x: 0, y: 2.0, z: 0, mat: l === 3 ? 'ashlar#ccc4b8' : 'plaster#e5dccb' },
+      // Chimney
+      { kind: 'box', w: 0.95, h: 4.8 + l * 1.1, d: 0.95, x: w * 0.36, y: 2.5 + l * 0.55, z: -d * 0.25, mat: 'rubble#8d857b' },
+      // Entrance door & hanging sign beam (+Z)
+      { kind: 'box', w: 1.3, h: 2.05, d: 0.24, x: 0, y: 1.72, z: d * 0.5 + 0.05, mat: 'boards#523822' },
+      { kind: 'box', w: 0.16, h: 0.16, d: 1.25, x: 1.45, y: 2.95, z: d * 0.5 + 0.55, mat: 'iron#43474d' },
+      { kind: 'box', w: 0.12, h: 0.65, d: 0.72, x: 1.45, y: 2.55, z: d * 0.5 + 0.95, mat: 'boards#946b3e' },
+      // Ale barrels & bench outside
+      { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: -w * 0.35, y: 0.82, z: d * 0.5 + 0.5, mat: 'boards#6d4c2e' },
+      { kind: 'box', w: 1.6, h: 0.45, d: 0.55, x: -1.65, y: 0.7, z: d * 0.5 + 0.8, mat: 'boards#7d5c3a' },
+    ];
+    if (l === 1) {
+      parts.push(
+        { kind: 'gable', w: d + 0.9, h: 2.5, d: w + 0.9, x: 0, y: 4.55, z: 0, ry: Math.PI * 0.5, mat: roofMat },
+        { kind: 'box', w: 0.85, h: 0.9, d: 0.16, x: -1.65, y: 2.1, z: d * 0.5 + 0.04, mat: 'ember#d68838' },
+        { kind: 'box', w: 0.85, h: 0.9, d: 0.16, x: 1.65, y: 2.1, z: d * 0.5 + 0.04, mat: 'ember#d68838' },
+      );
+    } else {
+      // Jetted second floor overhang + warm tavern windows
+      const h2 = l === 2 ? 2.2 : 2.5;
+      parts.push(
+        { kind: 'box', w: w + 0.5, h: h2, d: d + 0.5, x: 0, y: 3.3 + h2 * 0.5, z: 0, mat: 'plaster#ece3d2' },
+        { kind: 'box', w: w + 0.6, h: 0.24, d: d + 0.6, x: 0, y: 3.3, z: 0, mat: 'beam#573e27' },
+        { kind: 'box', w: w + 0.6, h: 0.24, d: d + 0.6, x: 0, y: 3.3 + h2, z: 0, mat: 'beam#573e27' },
+        { kind: 'gable', w: d + 1.2, h: 2.7 + (l - 2) * 0.4, d: w + 1.2, x: 0, y: 3.3 + h2 + (2.7 + (l - 2) * 0.4) * 0.5, z: 0, ry: Math.PI * 0.5, mat: roofMat },
+      );
+      for (const wx of [-2.1, 2.1]) {
+        parts.push(
+          { kind: 'box', w: 0.9, h: 0.95, d: 0.16, x: wx, y: 2.1, z: d * 0.5 + 0.04, mat: 'ember#dc903c' },
+          { kind: 'box', w: 0.9, h: 1.0, d: 0.16, x: wx, y: 4.4, z: (d + 0.5) * 0.5 + 0.04, mat: 'ember#dc903c' },
+        );
+      }
+      if (l === 3) {
+        // Side gable cross-wing & covered entrance porch
+        parts.push(
+          { kind: 'box', w: 2.4, h: 2.2, d: 1.3, x: 0, y: 1.8, z: d * 0.5 + 0.6, mat: 'beam#584028' },
+          { kind: 'gable', w: 2.8, h: 1.0, d: 1.7, x: 0, y: 3.35, z: d * 0.5 + 0.65, mat: roofMat },
+          { kind: 'gable', w: 3.0, h: 2.0, d: 2.8, x: -w * 0.25, y: 5.8, z: d * 0.38, mat: roofMat },
+        );
+      }
+    }
+    result.set(`tavern_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- BREWERY (L1: timber brewhouse + vat -> L2: half-timber malt-kiln -> L3: stone monastic brewery + copper vats) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 5.0 + l * 0.75;
+    const d = 4.2 + l * 0.55;
+    const h = 2.8 + l * 0.55;
+    const roofMat = l === 1 ? 'thatch#cbb682' : l === 2 ? 'shingles#5d564d' : 'tiles#b45a3d';
+    const wallMat = l === 1 ? 'boards#876746' : l === 2 ? 'plaster#e3dac9' : 'ashlar#cbc3b7';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.6, h: 0.9, d: d + 0.6, x: 0, y: 0.25, z: 0, mat: 'rubble#989083' },
+      { kind: 'box', w, h, d, x: -0.35, y: 0.7 + h * 0.5, z: 0, mat: wallMat },
+      { kind: 'gable', w: d + 0.8, h: 2.2 + l * 0.35, d: w + 0.8, x: -0.35, y: 0.7 + h + (2.2 + l * 0.35) * 0.5, z: 0, ry: Math.PI * 0.5, mat: roofMat },
+      // Boil-kettle chimney
+      { kind: 'box', w: 0.9, h: 5.0 + l * 0.9, d: 0.9, x: -w * 0.35, y: 2.6 + l * 0.45, z: -d * 0.25, mat: 'rubble#8c847a' },
+      // Outdoor wooden mash tun vat (+X side) & kegs
+      { kind: 'cyl', w: 1.65 + l * 0.15, h: 1.45, d: 1.65 + l * 0.15, x: w * 0.5 + 0.55, y: 1.15, z: -0.3, mat: 'boards#735232' },
+      { kind: 'cyl', w: 1.72 + l * 0.15, h: 0.14, d: 1.72 + l * 0.15, x: w * 0.5 + 0.55, y: 1.55, z: -0.3, mat: 'iron#42464c' },
+      { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: w * 0.5 + 0.35, y: 0.82, z: 1.1, mat: 'boards#6a4a2c' },
+      { kind: 'cyl', w: 0.62, h: 0.82, d: 0.62, x: w * 0.5 + 1.05, y: 0.82, z: 1.1, mat: 'boards#785636' },
+      { kind: 'box', w: 1.35, h: 2.05, d: 0.24, x: -0.35, y: 1.72, z: d * 0.5 + 0.05, mat: 'boards#523822' },
+    ];
+    if (l >= 2) {
+      // Malt-kiln roof ventilator cupola
+      parts.push(
+        { kind: 'box', w: 1.45, h: 1.35, d: 1.45, x: 0.5, y: 0.7 + h + 2.3 + l * 0.35, z: 0, mat: 'boards#6b4e32' },
+        { kind: 'spire', w: 1.85, h: 1.35, d: 1.85, x: 0.5, y: 0.7 + h + 3.6 + l * 0.35, z: 0, mat: roofMat },
+      );
+    }
+    if (l === 3) {
+      // Second gleaming copper-domed brew kettle & timber vat canopy
+      parts.push(
+        { kind: 'dome', w: 1.8, h: 0.9, d: 1.8, x: w * 0.5 + 0.55, y: 1.9, z: -0.3, mat: 'tiles#b96c3e' },
+        { kind: 'box', w: 0.9, h: 0.95, d: 0.16, x: -2.0, y: 2.6, z: d * 0.5 + 0.04, mat: 'glass#2c3842' },
+        { kind: 'box', w: 0.9, h: 0.95, d: 0.16, x: 1.3, y: 2.6, z: d * 0.5 + 0.04, mat: 'glass#2c3842' },
+      );
+    }
+    result.set(`brewery_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- SAWMILL (L1: open timber saw-shed + logs -> L2: half-timber saw-pit + plank stacks -> L3: stone-base timber mill + flywheel) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 5.8 + l * 0.75;
+    const d = 4.4 + l * 0.55;
+    const roofMat = l === 1 ? 'shingles#685e50' : l === 2 ? 'shingles#564f47' : 'tiles#b35a3c';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.8, h: 0.55, d: d + 0.8, x: 0, y: 0.12, z: 0, mat: 'dirt#8f7a64' },
+      // Stacked raw logs on left (-X) and sawn planks on right (+X)
+      { kind: 'cyl', w: 0.52, h: 3.0, d: 0.52, x: -w * 0.42, y: 0.65, z: 1.25, rx: Math.PI * 0.5, mat: 'bark#6d5137' },
+      { kind: 'cyl', w: 0.52, h: 3.0, d: 0.52, x: -w * 0.42 + 0.55, y: 0.65, z: 1.25, rx: Math.PI * 0.5, mat: 'bark#75573c' },
+      { kind: 'cyl', w: 0.48, h: 3.0, d: 0.48, x: -w * 0.42 + 0.27, y: 1.08, z: 1.25, rx: Math.PI * 0.5, mat: 'bark#684d34' },
+      { kind: 'box', w: 1.65, h: 0.65 + l * 0.18, d: 2.6, x: w * 0.36, y: 0.72 + l * 0.09, z: 0.9, mat: 'boards#b99564' },
+    ];
+    if (l === 1) {
+      // Open-sided timber saw shed on 6 oak posts + saw trestle
+      for (const px of [-2.4, 0, 2.4]) {
+        for (const pz of [-1.8, 0.2]) {
+          parts.push({ kind: 'box', w: 0.26, h: 2.9, d: 0.26, x: px, y: 1.7, z: pz, mat: 'beam#5c432b' });
+        }
+      }
+      parts.push(
+        { kind: 'gable', w: 3.1, h: 1.6, d: 5.6, x: 0, y: 3.9, z: -0.8, ry: Math.PI * 0.5, mat: roofMat },
+        { kind: 'box', w: 2.6, h: 0.28, d: 0.55, x: 0, y: 1.25, z: -0.8, mat: 'boards#a88555' },
+        { kind: 'box', w: 0.14, h: 1.35, d: 0.22, x: 0, y: 1.55, z: -0.8, mat: 'iron#6f747b' },
+      );
+    } else {
+      const h = l === 2 ? 3.2 : 4.0;
+      const wallMat = l === 2 ? 'boards#8c6b48' : 'plaster#e3dac9';
+      parts.push(
+        { kind: 'box', w: w * 0.76, h, d: d * 0.65, x: -0.4, y: 0.4 + h * 0.5, z: -0.75, mat: wallMat },
+        { kind: 'gable', w: d * 0.65 + 0.9, h: 2.1 + (l - 2) * 0.4, d: w * 0.76 + 0.9, x: -0.4, y: 0.4 + h + (2.1 + (l - 2) * 0.4) * 0.5, z: -0.75, ry: Math.PI * 0.5, mat: roofMat },
+        // Timber saw-frame lean-to canopy on front
+        { kind: 'box', w: 0.24, h: 2.7, d: 0.24, x: -2.4, y: 1.65, z: 1.4, mat: 'beam#573f28' },
+        { kind: 'box', w: 0.24, h: 2.7, d: 0.24, x: 1.6, y: 1.65, z: 1.4, mat: 'beam#573f28' },
+        { kind: 'box', w: 4.5, h: 0.18, d: 2.0, x: -0.4, y: 3.05, z: 0.95, rx: 0.22, mat: roofMat },
+      );
+      if (l === 3) {
+        // Stone plinth + big side wooden flywheel drive
+        parts.push(
+          { kind: 'box', w: w * 0.76 + 0.5, h: 1.4, d: d * 0.65 + 0.5, x: -0.4, y: 0.85, z: -0.75, mat: 'rubble#989083' },
+          { kind: 'cyl', w: 2.6, h: 0.42, d: 2.6, x: -w * 0.38 - 0.68, y: 1.9, z: -0.75, rz: Math.PI * 0.5, mat: 'beam#5c4228' },
+          { kind: 'cyl', w: 2.72, h: 0.18, d: 2.72, x: -w * 0.38 - 0.68, y: 1.9, z: -0.75, rz: Math.PI * 0.5, mat: 'iron#44484e' },
+        );
+      }
+    }
+    result.set(`sawmill_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- WELL (L1: rustic stone wellhead + windlass -> L2: shingled canopy well -> L3: ornate domed stone pavilion fountain) ---
+  for (const l of [1, 2, 3] as const) {
+    const parts: PartBox[] = [
+      { kind: 'cyl', w: 2.2 + l * 0.35, h: 0.36, d: 2.2 + l * 0.35, x: 0, y: 0.12, z: 0, mat: 'cobble#b0a89c' },
+      { kind: 'cyl', w: 1.45 + l * 0.12, h: 1.05, d: 1.45 + l * 0.12, x: 0, y: 0.78, z: 0, mat: l === 1 ? 'rubble#9f978a' : 'ashlar#cfc8bc' },
+      { kind: 'cyl', w: 1.12 + l * 0.08, h: 0.25, d: 1.12 + l * 0.08, x: 0, y: 1.22, z: 0, mat: 'water#2d4d58' },
+    ];
+    if (l === 1) {
+      parts.push(
+        { kind: 'box', w: 0.18, h: 2.1, d: 0.18, x: -0.78, y: 1.75, z: 0, mat: 'beam#5c432b' },
+        { kind: 'box', w: 0.18, h: 2.1, d: 0.18, x: 0.78, y: 1.75, z: 0, mat: 'beam#5c432b' },
+        { kind: 'cyl', w: 0.22, h: 1.7, d: 0.22, x: 0, y: 2.15, z: 0, rz: Math.PI * 0.5, mat: 'boards#7d5c3b' },
+        { kind: 'box', w: 1.9, h: 0.16, d: 0.24, x: 0, y: 2.8, z: 0, mat: 'beam#523a24' },
+        { kind: 'cyl', w: 0.38, h: 0.44, d: 0.38, x: 0.95, y: 0.52, z: 0.65, mat: 'boards#7d5a38' },
+      );
+    } else if (l === 2) {
+      parts.push(
+        { kind: 'box', w: 0.2, h: 2.45, d: 0.2, x: -0.85, y: 1.95, z: 0, mat: 'beam#553d26' },
+        { kind: 'box', w: 0.2, h: 2.45, d: 0.2, x: 0.85, y: 1.95, z: 0, mat: 'beam#553d26' },
+        { kind: 'cyl', w: 0.24, h: 1.85, d: 0.24, x: 0, y: 2.2, z: 0, rz: Math.PI * 0.5, mat: 'boards#7c5c3a' },
+        { kind: 'gable', w: 1.95, h: 1.25, d: 2.35, x: 0, y: 3.65, z: 0, ry: Math.PI * 0.5, mat: 'shingles#5d564d' },
+      );
+    } else {
+      // L3: 4-column carved ashlar pavilion with verdigris copper dome
+      for (const [cx, cz] of [[-0.85, -0.85], [0.85, -0.85], [-0.85, 0.85], [0.85, 0.85]] as const) {
+        parts.push({ kind: 'cyl', w: 0.26, h: 2.6, d: 0.26, x: cx, y: 2.05, z: cz, mat: 'ashlar#dbd4c8' });
+      }
+      parts.push(
+        { kind: 'cyl', w: 2.45, h: 0.32, d: 2.45, x: 0, y: 3.45, z: 0, mat: 'ashlar#d2cabe' },
+        { kind: 'dome', w: 2.25, h: 1.35, d: 2.25, x: 0, y: 3.6, z: 0, mat: 'shingles#4a6864' },
+        { kind: 'spire', w: 0.35, h: 0.75, d: 0.35, x: 0, y: 5.15, z: 0, mat: 'tiles#c99c3c' },
+      );
+    }
+    result.set(`well_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- GUN FOUNDRY / LUDWISARNIA (L1..L5 progressive evolution from medieval bronze forge to Era 3 imperial ordnance works!) ---
+  for (const l of [1, 2, 3, 4, 5] as const) {
+    const w = 6.2 + l * 0.7;
+    const d = 5.0 + l * 0.5;
+    const h = 3.2 + l * 0.45;
+    const wallMat = l <= 2 ? 'rubble#989083' : l === 3 ? 'ashlar#c9c1b5' : l === 4 ? 'tiles#a9573f' : 'tiles#934635';
+    const roofMat = l <= 2 ? 'shingles#565048' : l <= 4 ? 'tiles#9f4a34' : 'shingles#434b54';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.9, h: 1.05, d: d + 0.9, x: 0, y: 0.25, z: 0, mat: 'rubble#857e73' },
+      { kind: 'box', w, h, d, x: 0, y: 0.78 + h * 0.5, z: 0, mat: wallMat },
+      { kind: 'gable', w: d + 0.9, h: 2.2 + l * 0.22, d: w + 0.9, x: 0, y: 0.78 + h + (2.2 + l * 0.22) * 0.5, z: 0, ry: Math.PI * 0.5, mat: roofMat },
+      // Tall foundry smelting chimney (-X, -Z) with iron banding
+      { kind: 'box', w: 1.35 + l * 0.08, h: 6.8 + l * 1.15, d: 1.35 + l * 0.08, x: -w * 0.38, y: 3.4 + l * 0.58, z: -d * 0.32, mat: l >= 4 ? 'tiles#8e3d2b' : 'rubble#7e776d' },
+      { kind: 'box', w: 1.62 + l * 0.08, h: 0.32, d: 1.62 + l * 0.08, x: -w * 0.38, y: 6.9 + l * 1.15, z: -d * 0.32, mat: 'iron#3e4248' },
+      // Glowing casting furnace mouth & heavy arched double foundry doors (+Z)
+      { kind: 'box', w: 2.35, h: 2.45, d: 0.28, x: 0.5, y: 2.0, z: d * 0.5 + 0.06, mat: 'beam#453120' },
+      { kind: 'box', w: 1.15, h: 1.15, d: 0.22, x: -w * 0.28, y: 1.65, z: d * 0.5 + 0.05, mat: 'ember#ea6a22' },
+      // Cast bronze/iron cannon barrel resting on timber cradle in the yard (+Z)
+      { kind: 'cyl', w: 0.34, h: 1.9, d: 0.34, x: 2.1, y: 0.92, z: d * 0.5 + 0.85, rz: Math.PI * 0.5, mat: l >= 4 ? 'iron#464a52' : 'tiles#9d7a3c' },
+      { kind: 'box', w: 1.1, h: 0.52, d: 0.62, x: 2.1, y: 0.55, z: d * 0.5 + 0.85, mat: 'beam#573e26' },
+      // Pyramid of iron cannonballs
+      { kind: 'box', w: 0.85, h: 0.42, d: 0.85, x: -1.8, y: 0.5, z: d * 0.5 + 0.78, mat: 'iron#32353a' },
+    ];
+    if (l >= 2) {
+      // Twin smelting stack + timber hoist crane over casting yard
+      parts.push(
+        { kind: 'box', w: 1.15, h: 5.8 + l * 0.85, d: 1.15, x: w * 0.38, y: 2.9 + l * 0.42, z: -d * 0.32, mat: l >= 4 ? 'tiles#8e3d2b' : 'rubble#7e776d' },
+        { kind: 'box', w: 0.26, h: 0.26, d: 1.75, x: 0.5, y: 0.78 + h - 0.15, z: d * 0.5 + 0.82, mat: 'iron#40444a' },
+      );
+    }
+    if (l >= 4) {
+      // Era 2-3 Royal/Imperial Foundry: tall arched industrial windows, brick piers & ridge skylight monitor
+      parts.push(
+        { kind: 'box', w: w * 0.65, h: 1.05, d: 1.55, x: 0, y: 0.78 + h + 2.2 + l * 0.22, z: 0, mat: 'glass#2c3f4e' },
+        { kind: 'box', w: w * 0.7, h: 0.28, d: 1.85, x: 0, y: 0.78 + h + 2.8 + l * 0.22, z: 0, mat: roofMat },
+      );
+      for (const wx of [-2.4, -0.8, 2.4]) {
+        parts.push({ kind: 'box', w: 0.95, h: 2.0, d: 0.16, x: wx, y: 3.1, z: d * 0.5 + 0.04, mat: 'glass#2a3a48' });
+      }
+    }
+    if (l === 5) {
+      // Era 3 towering cylindrical banded factory smokestack
+      parts.push(
+        { kind: 'cyl', w: 1.5, h: 13.4, d: 1.5, x: -w * 0.44, y: 6.7, z: -d * 0.38, mat: 'tiles#8c3b2a' },
+        { kind: 'cyl', w: 1.7, h: 0.42, d: 1.7, x: -w * 0.44, y: 13.45, z: -d * 0.38, mat: 'iron#3d4147' },
+        { kind: 'cyl', w: 1.62, h: 0.2, d: 1.62, x: -w * 0.44, y: 9.6, z: -d * 0.38, mat: 'iron#4a4e54' },
+      );
+    }
+    result.set(`gunFoundry_${l}`, buildProceduralBuildingGeometry(parts));
+  }
 }
 
 /**

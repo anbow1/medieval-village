@@ -868,6 +868,24 @@ export const ALL_UNIT_TYPES: readonly UnitTypeId[] = [
   'fieldGuns',
 ];
 
+/** Foot ranged units eligible to garrison Watchtowers (Era 1 bows/crossbows + Era 2–3 firearms). */
+export type WatchtowerGarrisonUnitType =
+  | 'archers'
+  | 'crossbowmen'
+  | 'musketeers'
+  | 'lineInfantry'
+  | 'riflemen';
+
+export function isWatchtowerGarrisonUnit(t: UnitTypeId): t is WatchtowerGarrisonUnitType {
+  return (
+    t === 'archers' ||
+    t === 'crossbowmen' ||
+    t === 'musketeers' ||
+    t === 'lineInfantry' ||
+    t === 'riflemen'
+  );
+}
+
 export type UnitClass = 'infantry' | 'ranged' | 'cavalry' | 'siege';
 
 export interface UnitDef {

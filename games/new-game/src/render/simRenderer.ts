@@ -809,6 +809,7 @@ export function buildSimWorldRenderer(opts: {
     'smithy',
     'armourer',
     'gunsmith',
+    'gunFoundry',
     'manufactory',
     'butcher',
   ]);

@@ -2023,7 +2023,7 @@ export class GameHud {
         b.type === 'watchtower' && b.buildProgress >= 1
           ? b.garrisonCount > 0 && b.garrisonType
             ? ` · 🏰 ${this.lang === 'pl' ? 'Obsada' : 'Garrison'}: ${b.garrisonCount}/${ECONOMY.watchtowerGarrisonCap} (${s.units[b.garrisonType]})`
-            : ` · 🏰 ${this.lang === 'pl' ? 'Obsada: 0/4 (pusta — PPM Łucznikami/Kusznikami)' : 'Garrison: 0/4 (empty — RMB with Archers/Crossbows)'}`
+            : ` · 🏰 ${this.lang === 'pl' ? 'Obsada: 0/4 (pusta — PPM strzelcami: łucznicy/kusznicy/muszkieterzy/strzelcy)' : 'Garrison: 0/4 (empty — RMB with foot ranged units)'}`
           : '';
 
       const extra =
@@ -2160,8 +2160,8 @@ export class GameHud {
           }
           case 'watchtower':
             prodInfoText = isPl
-              ? `${lblProd}: obrona (+25 m zasięgu dla 4 obsadzonych łuczników/kuszników) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: defence (+25 m range for 4 garrisoned archers/crossbows) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: obrona (+25 m zasięgu dla 4 obsadzonych strzelców: łucznicy/kusznicy/muszkieterzy/strzelcy) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: defence (+25 m range for 4 garrisoned foot ranged: archers/crossbows/musketeers/riflemen) · ${lblCost}: ${lblFree}`;
             break;
           case 'gate':
             prodInfoText = isPl

@@ -6,6 +6,7 @@ import type {
   GoodId,
   ResourceMap,
   UnitTypeId,
+  WatchtowerGarrisonUnitType,
 } from '../config.ts';
 import type { MapLayoutId } from './terrain.ts';
 
@@ -151,10 +152,10 @@ export interface BuildingEntity {
   strips: FarmStripState[];
   /** Barracks / Keep / GunFoundry recruitment queue (max 3). */
   recruitQueue: RecruitQueueItem[];
-  /** Watchtower / Keep arrow cooldown & garrisoned archer/crossbowmen count. */
+  /** Watchtower / Keep ranged fire cooldown & garrisoned foot ranged soldier count. */
   fireCooldownS: number;
   garrisonRegimentIds: number[];
-  garrisonType: 'archers' | 'crossbowmen' | null;
+  garrisonType: WatchtowerGarrisonUnitType | null;
   garrisonCount: number;
   /** Mission 5 indestructible Fortress Donżon flag. */
   indestructible?: boolean;
