@@ -19,8 +19,8 @@ function runDuel(
   startDistM = 40,
   opts?: {
     flankSide0?: boolean;
-    formation0?: 'line' | 'schiltron' | 'wedge' | 'loose';
-    formation1?: 'line' | 'schiltron' | 'wedge' | 'loose';
+    formation0?: 'line' | 'schiltron' | 'wedge' | 'loose' | 'square';
+    formation1?: 'line' | 'schiltron' | 'wedge' | 'loose' | 'square';
     dtS?: number;
   },
 ): DuelOutcome {
@@ -482,6 +482,20 @@ describe('Stage 6 combat system & 10x10 unit balance matrix', () => {
       if (sim.state.projectiles.some((p) => p.side === 0)) firedInSquare = true;
     }
     expect(firedInSquare).toBe(true);
+  });
+
+  it('lets cavalry charges shatter unbraced Line Infantry in line formation while Hollow Square stops the charge', () => {
+    const baseSim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 1200 });
+    let hussarWinsVsLine = 0;
+    let squareWinsVsHussars = 0;
+    for (let s = 1; s <= 10; s++) {
+      const vsLine = runDuel(baseSim, 'hussars', 'lineInfantry', 1200 + s, 48, { dtS: 0.15, formation1: 'line' });
+      if (vsLine.winner === 0) hussarWinsVsLine++;
+      const vsSquare = runDuel(baseSim, 'hussars', 'lineInfantry', 1300 + s, 48, { dtS: 0.15, formation1: 'square' });
+      if (vsSquare.winner === 1) squareWinsVsHussars++;
+    }
+    expect(hussarWinsVsLine).toBeGreaterThanOrEqual(8);
+    expect(squareWinsVsHussars).toBeGreaterThanOrEqual(8);
   });
 });
 

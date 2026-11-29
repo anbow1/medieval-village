@@ -683,12 +683,23 @@ export function stepAiForSide(
       }
 
       if (r.unitType !== 'musketeers' && r.unitType !== 'lineInfantry') continue;
-      const nearCav = allHostileRegs.some(
-        (e) =>
-          UNIT_DEFS[e.unitType].unitClass === 'cavalry' &&
-          !e.dismounted &&
-          Math.hypot(e.x - r.x, e.z - r.z) < 26,
-      );
+      const pinnedInMelee = allHostileRegs.some((e) => Math.hypot(e.x - r.x, e.z - r.z) < 7.5);
+      const fwdX = Math.sin(r.yawRad);
+      const fwdZ = Math.cos(r.yawRad);
+      const nearCav =
+        !pinnedInMelee &&
+        r.currentSpeedMs < 1.2 &&
+        allHostileRegs.some((e) => {
+          if (UNIT_DEFS[e.unitType].unitClass !== 'cavalry' || e.dismounted) return false;
+          const dx = e.x - r.x;
+          const dz = e.z - r.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 1e-4) return false;
+          if (difficulty === 'hard' && dist < 22) return true;
+          // Normal AI only reacts in time to cavalry spotted approaching from the front (not surprise flank/rear charges!)
+          const dot = (dx * fwdX + dz * fwdZ) / dist;
+          return dist >= 8 && dist < 24 && dot > 0.25;
+        });
       if (nearCav && r.formation !== 'square') {
         executeCommand(state, { type: 'setFormation', side, regimentIds: [r.id], formation: 'square' }, terrain, nav, forest, onNavDirty);
       } else if (!nearCav && r.formation === 'square') {

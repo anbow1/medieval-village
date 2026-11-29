@@ -866,9 +866,9 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
       // Accuracy & cover modifiers (loose formation −40%, forest cover −35%)
       let acc =
         p.kind === 'cannonball'
-          ? 0.38
+          ? 0.24
           : p.kind === 'mortar'
-            ? 0.42
+            ? 0.28
             : p.kind === 'musketball'
               ? 0.26
               : p.kind === 'bolt'
@@ -890,12 +890,12 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
         reg.aiShieldWallTimerS = 4.0;
       }
       if (p.splashRadiusM > 0) {
-        // Artillery splash can hit multiple men in dense formations (and deals 1.4x vs packed Squares!)
-        const splashRolls = p.kind === 'mortar' ? 3 : 2;
+        // Artillery splash hits dense formations (and deals 1.4x vs packed Squares!) without erasing entire lines per salvo
+        const splashRolls = p.kind === 'mortar' ? 2 : 1;
         for (let r = 0; r < splashRolls; r++) {
           if (nextSimRand(state) < acc) {
             const arc = classifyAttackArc(p.startX, p.startZ, reg);
-            applyDamageToRegiment(state, reg, shooter, p.damage, p.armorPierce, true, arc, p.kind === 'mortar' ? 5 : 3, false, isSiege);
+            applyDamageToRegiment(state, reg, shooter, p.damage, p.armorPierce, true, arc, p.kind === 'mortar' ? 3 : 2, false, isSiege);
           }
         }
       } else if (nextSimRand(state) < acc) {
@@ -916,6 +916,7 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
         const dirX = fdx / fLen;
         const dirZ = fdz / fLen;
         const rollDist = p.rollDistM!;
+        const rollDistAcc = Math.max(0.42, Math.min(1.15, 1.15 - fLen / 110));
         // Visual dust splashes where the roundshot bounces & skids across the turf!
         const puffCount = rollDist >= 8 ? 3 : 2;
         for (let pi = 1; pi <= puffCount; pi++) {
@@ -949,9 +950,12 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
           });
           const attempts = Math.min(GUNS.rollMaxHits - rollHits, Math.max(1, corridorMen.length));
           const arc = classifyAttackArc(p.startX, p.startZ, reg);
+          let effRollChance = GUNS.rollHitChance * rollDistAcc;
+          if (reg.formation === 'loose') effRollChance *= 1 - COMBAT.missileLooseReduction;
+          if (nav.isForestCellAt(reg.x, reg.z)) effRollChance *= 1 - COMBAT.missileForestCover;
           for (let k = 0; k < attempts; k++) {
-            if (nextSimRand(state) < GUNS.rollHitChance) {
-              const taper = Math.max(0.5, 1.0 - rollHits * 0.14);
+            if (nextSimRand(state) < effRollChance) {
+              const taper = Math.max(0.45, 0.85 - rollHits * 0.18);
               applyDamageToRegiment(
                 state,
                 reg,
@@ -1406,6 +1410,11 @@ export function stepCombat(
     if (!inMeleeRange && nearestEnemy && nearestEnemyDist <= Math.max(4.6, def.weaponReachM + 2.4)) {
       inMeleeRange = true;
       meleeTarget = nearestEnemy;
+      if (reg.currentSpeedMs >= COMBAT.chargeMinSpeedMs && reg.chargeTimerS <= 0 && def.chargeAttackBonus > 0) {
+        reg.chargeTimerS = COMBAT.chargeDurationS;
+        applyChargeImpact(state, reg, nearestEnemy, terrain);
+      }
+      reg.currentSpeedMs = 0;
     }
 
     // 7b. Field blackpowder logistics: resupply firearm pouches near Keep/Storehouse/Barracks (or via field courier)
@@ -1468,10 +1477,12 @@ export function stepCombat(
       const chargeMul =
         (reg.formation === 'wedge' ? 1.3 : 1.0) *
         (elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0);
-      // Braced pikes/halberds, Pike Wall, and 360-degree Infantry Squares negate cavalry charges!
+      // Braced pikes/halberds (infantry, antiCavBonus >= 5), Pike Wall, and 360-degree Infantry Squares negate cavalry charges!
+      // Unbraced Line Infantry in line formation does NOT negate cavalry charge follow-through — they must form Square.
       const cavBlockedByPikes =
         (regEffClass === 'cavalry' &&
-          tgtDef.antiCavBonus > 0 &&
+          tgtDef.unitClass === 'infantry' &&
+          tgtDef.antiCavBonus >= 5 &&
           arc === 'front' &&
           meleeTarget.currentSpeedMs < 2.2) ||
         (meleeTarget.stance === 'pikeWall' && arc === 'front') ||
@@ -1794,11 +1805,13 @@ function applyChargeImpact(
   const attClass = effectiveUnitClass(attacker);
   const arc = classifyAttackArc(attacker.x, attacker.z, defender);
 
-  // Charge into braced pikes/halberds, Pike Wall, OR 360-degree Hollow Square severely punishes cavalry!
+  // Charge into braced polearms (pikemen/halberdiers, antiCavBonus >= 5), Pike Wall, OR 360-degree Hollow Square severely punishes cavalry!
+  // Unbraced Line Infantry in line formation does NOT block a cavalry charge — they MUST form Hollow Square!
   const blockedBySquare = attClass === 'cavalry' && defender.formation === 'square';
   const blockedByPikes =
     attClass === 'cavalry' &&
-    tgtDef.antiCavBonus > 0 &&
+    tgtDef.unitClass === 'infantry' &&
+    tgtDef.antiCavBonus >= 5 &&
     arc === 'front' &&
     (defender.currentSpeedMs < 2.2 || defender.stance === 'pikeWall');
   if (blockedBySquare || blockedByPikes) {
@@ -1809,8 +1822,18 @@ function applyChargeImpact(
         : 1.0;
     const antiBonus = blockedBySquare ? Math.max(SQUARE_FORMATION.antiCavFlatBonus, tgtDef.antiCavBonus) : tgtDef.antiCavBonus;
     const counterHits = Math.min(6, Math.ceil(countAliveSoldiers(defender) * 0.42));
+    const counterShock = blockedBySquare ? 22 : 16;
     for (let k = 0; k < counterHits; k++) {
-      applyDamageToRegiment(state, attacker, defender, (tgtDef.meleeDamage + antiBonus * 0.85) * mult, 0.48, false, 'front', 7);
+      applyDamageToRegiment(
+        state,
+        attacker,
+        defender,
+        (tgtDef.meleeDamage + antiBonus * 0.85) * mult,
+        0.48,
+        false,
+        'front',
+        k === 0 ? counterShock : 0,
+      );
     }
     return;
   }
@@ -1819,16 +1842,16 @@ function applyChargeImpact(
   const downhillMul = elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0;
   const wedgeMul = attacker.formation === 'wedge' ? 1.3 : 1.0;
   const arcShock = arc === 'rear' ? COMBAT.rearMoraleShock : arc === 'flank' ? COMBAT.flankMoraleShock : 0;
-  const shock = (def.chargeMoraleShock * wedgeMul + arcShock) * downhillMul;
+  const shock = (def.chargeMoraleShock * (attClass === 'cavalry' ? 1.45 : 1.0) * wedgeMul + arcShock) * downhillMul;
 
-  const impactSwings = Math.min(countAliveSoldiers(attacker), attClass === 'cavalry' ? 6 : 4);
+  const impactSwings = Math.min(countAliveSoldiers(attacker), attClass === 'cavalry' ? 10 : 5);
   for (let i = 0; i < impactSwings; i++) {
     applyDamageToRegiment(
       state,
       defender,
       attacker,
-      (def.meleeDamage * 1.5 + def.chargeAttackBonus * 0.75) * wedgeMul * downhillMul,
-      attClass === 'cavalry' ? 0.25 : 0.0,
+      (def.meleeDamage * 1.85 + def.chargeAttackBonus * 1.15) * wedgeMul * downhillMul,
+      attClass === 'cavalry' ? 0.38 : 0.0,
       false,
       arc,
       i === 0 ? shock : 0,
