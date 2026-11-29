@@ -928,6 +928,176 @@ function registerTownAndFoundryProgressiveBuildings(result: Map<MarchlandBuildin
     }
     result.set(`gunFoundry_${l}`, buildProceduralBuildingGeometry(parts));
   }
+
+  // --- CHAPEL / KAPLICA (L1: timber wayside chapel -> L2: stone parish chapel + belfry -> L3: Gothic stone church + rose window & copper spire) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 4.2 + l * 0.7;
+    const d = 6.2 + l * 1.1;
+    const h = 3.2 + l * 0.75;
+    const wallMat = l === 1 ? 'plaster#e3dac9' : l === 2 ? 'ashlar#d1c9bd' : 'ashlar#dad3c7';
+    const roofMat = l === 1 ? 'shingles#5d564d' : l === 2 ? 'tiles#b0583c' : 'shingles#47525c';
+    const parts: PartBox[] = [
+      // Stepped stone foundation plinth & forecourt steps (+Z)
+      { kind: 'box', w: w + 1.0, h: 1.0, d: d + 1.0, x: 0, y: 0.25, z: 0, mat: 'rubble#989083' },
+      { kind: 'box', w: 2.6, h: 0.45, d: 1.4, x: 0, y: 0.15, z: d * 0.5 + 0.7, mat: 'ashlar#c4bdb0' },
+      // Main nave body (ridge along Z)
+      { kind: 'box', w, h, d, x: 0, y: 0.75 + h * 0.5, z: 0, mat: wallMat },
+      { kind: 'gable', w: w + 0.85, h: 2.3 + l * 0.45, d: d + 0.85, x: 0, y: 0.75 + h + (2.3 + l * 0.45) * 0.5, z: 0, mat: roofMat },
+      // Arched oak entrance portal (+Z)
+      { kind: 'box', w: 1.55 + l * 0.15, h: 2.35, d: 0.3, x: 0, y: 1.92, z: d * 0.5 + 0.06, mat: 'beam#4b3420' },
+      // Semi-circular rear apse (-Z)
+      { kind: 'cyl', w: w * 0.68, h: h * 0.82, d: w * 0.68, x: 0, y: 0.75 + h * 0.41, z: -d * 0.5, mat: wallMat },
+      { kind: 'cone', w: w * 0.74, h: 1.65 + l * 0.2, d: w * 0.74, x: 0, y: 0.75 + h * 0.82 + (1.65 + l * 0.2) * 0.5, z: -d * 0.5, mat: roofMat },
+    ];
+    if (l === 1) {
+      // Wooden timber framing + modest ridge bell-cote & timber cross
+      parts.push(
+        { kind: 'box', w: w + 0.18, h: 0.22, d: d + 0.18, x: 0, y: 0.75 + h, z: 0, mat: 'beam#573e26' },
+        { kind: 'box', w: 1.15, h: 1.35, d: 1.15, x: 0, y: 0.75 + h + 2.8, z: d * 0.22, mat: 'boards#6d4f32' },
+        { kind: 'spire', w: 1.55, h: 1.75, d: 1.55, x: 0, y: 0.75 + h + 4.3, z: d * 0.22, mat: roofMat },
+        // Timber cross on ridge
+        { kind: 'box', w: 0.14, h: 1.05, d: 0.14, x: 0, y: 0.75 + h + 5.45, z: d * 0.22, mat: 'beam#4a3522' },
+        { kind: 'box', w: 0.62, h: 0.14, d: 0.14, x: 0, y: 0.75 + h + 5.65, z: d * 0.22, mat: 'beam#4a3522' },
+      );
+      for (const sz of [-1.5, 1.5]) {
+        parts.push(
+          { kind: 'box', w: 0.16, h: 1.3, d: 0.65, x: -w * 0.5 - 0.04, y: 2.6, z: sz, mat: 'glass#2c3c4c' },
+          { kind: 'box', w: 0.16, h: 1.3, d: 0.65, x: w * 0.5 + 0.04, y: 2.6, z: sz, mat: 'glass#2c3c4c' },
+        );
+      }
+    } else {
+      // L2 & L3: Rising front stone belfry tower + pointed spire + gilt cross + stained-glass lancets
+      const tw = l === 2 ? 2.4 : 2.9;
+      const th = l === 2 ? 8.2 : 10.6;
+      const spireH = l === 2 ? 3.8 : 5.2;
+      const spireMat = l === 2 ? 'shingles#4a5057' : 'shingles#466863';
+      parts.push(
+        { kind: 'box', w: tw, h: th, d: tw, x: 0, y: 0.75 + th * 0.5, z: d * 0.5 - tw * 0.35, mat: wallMat },
+        { kind: 'spire', w: tw + 0.45, h: spireH, d: tw + 0.45, x: 0, y: 0.75 + th + spireH * 0.5, z: d * 0.5 - tw * 0.35, mat: spireMat },
+        // Gilt spire cross
+        { kind: 'box', w: 0.15, h: 1.25, d: 0.15, x: 0, y: 0.75 + th + spireH + 0.55, z: d * 0.5 - tw * 0.35, mat: 'tiles#d4a63e' },
+        { kind: 'box', w: 0.72, h: 0.15, d: 0.15, x: 0, y: 0.75 + th + spireH + 0.82, z: d * 0.5 - tw * 0.35, mat: 'tiles#d4a63e' },
+        // Belfry arched louvre openings
+        { kind: 'box', w: 0.75, h: 1.35, d: tw + 0.12, x: 0, y: 0.75 + th - 1.25, z: d * 0.5 - tw * 0.35, mat: 'beam#3a2b1c' },
+        { kind: 'box', w: tw + 0.12, h: 1.35, d: 0.75, x: 0, y: 0.75 + th - 1.25, z: d * 0.5 - tw * 0.35, mat: 'beam#3a2b1c' },
+      );
+      for (const sz of [-2.4, 0, 2.0]) {
+        parts.push(
+          { kind: 'box', w: 0.18, h: 2.1, d: 0.72, x: -w * 0.5 - 0.04, y: 3.1, z: sz, mat: 'glass#3a5272' },
+          { kind: 'box', w: 0.18, h: 2.1, d: 0.72, x: w * 0.5 + 0.04, y: 3.1, z: sz, mat: 'glass#3a5272' },
+        );
+      }
+      if (l === 3) {
+        // Gothic side aisles, stone buttresses & stained-glass rose window above portal
+        for (const sx of [-1, 1]) {
+          parts.push(
+            { kind: 'box', w: 1.35, h: 3.1, d: d * 0.72, x: sx * (w * 0.5 + 0.65), y: 2.3, z: -0.35, mat: wallMat },
+            { kind: 'box', w: 1.55, h: 0.25, d: d * 0.76, x: sx * (w * 0.5 + 0.68), y: 4.0, z: -0.35, rz: -sx * 0.32, mat: roofMat },
+          );
+          for (const bz of [-2.8, -0.4, 2.0]) {
+            parts.push({ kind: 'box', w: 0.55, h: 4.6, d: 0.55, x: sx * (w * 0.5 + 1.35), y: 2.7, z: bz, mat: 'ashlar#bfb7aa' });
+          }
+        }
+        parts.push(
+          { kind: 'cyl', w: 1.45, h: 0.24, d: 1.45, x: 0, y: 5.2, z: d * 0.5 + tw * 0.16 + 0.05, rx: Math.PI * 0.5, mat: 'glass#4a6896' },
+          { kind: 'box', w: 2.4, h: 0.32, d: 0.45, x: 0, y: 3.25, z: d * 0.5 + tw * 0.16 + 0.08, mat: 'ashlar#c4bdb0' },
+        );
+      }
+    }
+    result.set(`chapel_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- FORESTER / LEŚNICZÓWKA (L1: timber cabin + sapling bed -> L2: half-timber ranger lodge -> L3: stone-plinth royal forester lodge + greenhouse frame) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 4.2 + l * 0.55;
+    const d = 3.6 + l * 0.45;
+    const h = 2.4 + l * 0.45;
+    const wallMat = l === 1 ? 'boards#846444' : l === 2 ? 'plaster#e3dac9' : 'plaster#ebe3d3';
+    const roofMat = l === 1 ? 'thatch#cbb682' : l === 2 ? 'shingles#555c4a' : 'tiles#a9593c';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.6, h: 0.8, d: d + 0.6, x: -0.4, y: 0.2, z: -0.25, mat: 'rubble#958d80' },
+      { kind: 'box', w, h, d, x: -0.4, y: 0.6 + h * 0.5, z: -0.25, mat: wallMat },
+      { kind: 'gable', w: d + 0.85, h: 1.9 + l * 0.35, d: w + 0.85, x: -0.4, y: 0.6 + h + (1.9 + l * 0.35) * 0.5, z: -0.25, ry: Math.PI * 0.5, mat: roofMat },
+      { kind: 'box', w: 1.1, h: 1.9, d: 0.22, x: -0.4, y: 1.55, z: -0.25 + d * 0.5 + 0.05, mat: 'boards#523923' },
+      // Timber-framed sapling nursery bed (+X side) with dark soil & lush green young saplings
+      { kind: 'box', w: 2.0 + l * 0.2, h: 0.42, d: 2.6 + l * 0.3, x: w * 0.5 + 0.85, y: 0.25, z: 0.2, mat: 'beam#5e442c' },
+      { kind: 'box', w: 1.75 + l * 0.2, h: 0.36, d: 2.35 + l * 0.3, x: w * 0.5 + 0.85, y: 0.34, z: 0.2, mat: 'farm_soil#6c533c' },
+    ];
+    // Young green pine/oak saplings growing in the nursery bed
+    const sapRows = l === 1 ? [-0.65, 0.2, 1.05] : [-0.85, -0.15, 0.55, 1.25];
+    for (const sz of sapRows) {
+      for (const sxOff of [-0.45, 0.45]) {
+        const sx = w * 0.5 + 0.85 + sxOff;
+        parts.push(
+          { kind: 'cyl', w: 0.12, h: 0.65 + l * 0.14, d: 0.12, x: sx, y: 0.72 + l * 0.07, z: sz, mat: 'bark#6b4f35' },
+          { kind: 'cone', w: 0.58 + l * 0.08, h: 0.95 + l * 0.18, d: 0.58 + l * 0.08, x: sx, y: 1.25 + l * 0.15, z: sz, mat: 'leaves#588642' },
+        );
+      }
+    }
+    if (l >= 2) {
+      // Stone chimney, covered wooden veranda & stacked firewood
+      parts.push(
+        { kind: 'box', w: 0.82, h: 4.6 + l * 0.7, d: 0.82, x: -w * 0.5 - 0.1, y: 2.3 + l * 0.35, z: -0.9, mat: 'rubble#8d857a' },
+        { kind: 'box', w: 0.18, h: 2.2, d: 0.18, x: -1.8, y: 1.4, z: -0.25 + d * 0.5 + 1.05, mat: 'beam#573f28' },
+        { kind: 'box', w: 0.18, h: 2.2, d: 0.18, x: 1.0, y: 1.4, z: -0.25 + d * 0.5 + 1.05, mat: 'beam#573f28' },
+        { kind: 'box', w: 3.2, h: 0.16, d: 1.35, x: -0.4, y: 2.65, z: -0.25 + d * 0.5 + 0.65, rx: 0.22, mat: roofMat },
+      );
+    }
+    if (l === 3) {
+      // Stone lower story, roof dormer & glass nursery cold-frame beside the saplings
+      parts.push(
+        { kind: 'box', w: w + 0.16, h: 1.75, d: d + 0.16, x: -0.4, y: 1.45, z: -0.25, mat: 'ashlar#cbc3b7' },
+        { kind: 'gable', w: 1.7, h: 1.2, d: 1.6, x: -0.4, y: 0.6 + h + 1.5, z: -0.25 + d * 0.35, mat: roofMat },
+        { kind: 'box', w: 1.9, h: 0.9, d: 1.35, x: -1.6, y: 0.5, z: 2.45, mat: 'glass#426470' },
+        { kind: 'box', w: 2.05, h: 0.16, d: 1.45, x: -1.6, y: 0.96, z: 2.45, rx: 0.18, mat: 'beam#594129' },
+      );
+    }
+    result.set(`forester_${l}`, buildProceduralBuildingGeometry(parts));
+  }
+
+  // --- HUNTER / CHATA MYŚLIWEGO (L1: rustic bark shack + hide rack -> L2: half-timber hunting lodge + twin racks -> L3: stone-base master huntsman lodge + smokehouse) ---
+  for (const l of [1, 2, 3] as const) {
+    const w = 4.2 + l * 0.55;
+    const d = 3.6 + l * 0.45;
+    const h = 2.3 + l * 0.48;
+    const wallMat = l === 1 ? 'bark#75593d' : l === 2 ? 'boards#876645' : 'plaster#e3dac9';
+    const roofMat = l === 1 ? 'thatch#c8b37f' : l === 2 ? 'shingles#5d554c' : 'tiles#ab5639';
+    const parts: PartBox[] = [
+      { kind: 'box', w: w + 0.6, h: 0.85, d: d + 0.6, x: -0.35, y: 0.22, z: -0.2, mat: 'rubble#948c7f' },
+      { kind: 'box', w, h, d, x: -0.35, y: 0.62 + h * 0.5, z: -0.2, mat: wallMat },
+      { kind: 'gable', w: d + 0.85, h: 1.95 + l * 0.35, d: w + 0.85, x: -0.35, y: 0.62 + h + (1.95 + l * 0.35) * 0.5, z: -0.2, ry: Math.PI * 0.5, mat: roofMat },
+      { kind: 'box', w: 1.1, h: 1.85, d: 0.22, x: -0.35, y: 1.55, z: -0.2 + d * 0.5 + 0.05, mat: 'boards#4d3521' },
+      // Stone hearth chimney
+      { kind: 'box', w: 0.82, h: 4.3 + l * 0.85, d: 0.82, x: -w * 0.5 - 0.05, y: 2.15 + l * 0.42, z: -0.8, mat: 'rubble#8a8278' },
+      // Wooden hide-drying frame with stretched tanned leather pelt (+X side)
+      { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: w * 0.5 + 0.55, y: 1.15, z: -0.85, mat: 'beam#573f27' },
+      { kind: 'box', w: 0.16, h: 2.15, d: 0.16, x: w * 0.5 + 0.55, y: 1.15, z: 0.85, mat: 'beam#573f27' },
+      { kind: 'box', w: 0.16, h: 0.16, d: 1.95, x: w * 0.5 + 0.55, y: 2.15, z: 0, mat: 'beam#573f27' },
+      { kind: 'box', w: 0.16, h: 0.16, d: 1.95, x: w * 0.5 + 0.55, y: 0.55, z: 0, mat: 'beam#573f27' },
+      { kind: 'box', w: 0.08, h: 1.35, d: 1.35, x: w * 0.5 + 0.55, y: 1.35, z: 0, mat: 'hide#9c7852' },
+    ];
+    if (l >= 2) {
+      // Second angled pelt rack, hanging game timber gantry & antler porch gable
+      parts.push(
+        { kind: 'box', w: 0.16, h: 2.0, d: 0.16, x: w * 0.5 + 1.45, y: 1.08, z: 0.15, mat: 'beam#573f27' },
+        { kind: 'box', w: 0.16, h: 2.0, d: 0.16, x: w * 0.5 + 1.45, y: 1.08, z: 1.65, mat: 'beam#573f27' },
+        { kind: 'box', w: 0.08, h: 1.25, d: 1.2, x: w * 0.5 + 1.45, y: 1.28, z: 0.9, mat: 'leather#7b5537' },
+        { kind: 'box', w: 1.85, h: 0.18, d: 1.15, x: -0.35, y: 2.75, z: -0.2 + d * 0.5 + 0.58, rx: 0.25, mat: roofMat },
+      );
+    }
+    if (l === 3) {
+      // Stone ground floor + dedicated stone smokehouse annex with glowing ember hearth
+      parts.push(
+        { kind: 'box', w: w + 0.16, h: 1.85, d: d + 0.16, x: -0.35, y: 1.55, z: -0.2, mat: 'ashlar#cbc3b6' },
+        { kind: 'box', w: 2.0, h: 2.8, d: 2.0, x: -w * 0.5 - 1.1, y: 1.8, z: 0.85, mat: 'rubble#928a7e' },
+        { kind: 'spire', w: 2.35, h: 1.65, d: 2.35, x: -w * 0.5 - 1.1, y: 3.95, z: 0.85, mat: roofMat },
+        { kind: 'box', w: 0.65, h: 0.72, d: 0.18, x: -w * 0.5 - 1.1, y: 1.05, z: 1.88, mat: 'ember#dc6a24' },
+        { kind: 'box', w: 0.85, h: 0.9, d: 0.16, x: -1.65, y: 2.8, z: -0.2 + d * 0.5 + 0.04, mat: 'glass#2c3842' },
+        { kind: 'box', w: 0.85, h: 0.9, d: 0.16, x: 0.95, y: 2.8, z: -0.2 + d * 0.5 + 0.04, mat: 'glass#2c3842' },
+      );
+    }
+    result.set(`hunter_${l}`, buildProceduralBuildingGeometry(parts));
+  }
 }
 
 /**

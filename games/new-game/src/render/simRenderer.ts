@@ -812,6 +812,7 @@ export function buildSimWorldRenderer(opts: {
     'gunFoundry',
     'manufactory',
     'butcher',
+    'hunter',
   ]);
   const chimneyEmitters: Vector3[] = [];
 
