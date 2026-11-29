@@ -6,6 +6,7 @@ import {
   ALL_UNIT_TYPES,
   BUILDING_DEFS,
   CAMPAIGN,
+  COMBAT,
   ECONOMY,
   EQUIPMENT_GOODS,
   GOOD_TO_WORKSHOP,
@@ -27,7 +28,7 @@ import {
 import type { PlacementTool } from '../app/input.ts';
 import { countAliveSoldiers, countSideArmyMen, getArmyCap } from '../sim/combat.ts';
 import { inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
-import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, listBottlenecks } from '../sim/economy.ts';
+import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
 import { ALL_MAP_IDS } from '../sim/maps.ts';
 import type { TerrainField, MapLayoutId } from '../sim/terrain.ts';
 import type {
@@ -2044,16 +2045,18 @@ export class GameHud {
         b.type === 'keep'
           ? ` · 🛞 ${s.transportLabel}: ${s.transportLevels[(state.sides[0].transportLevel ?? 1) - 1]}`
           : '';
+      const lvlIdx = Math.max(0, Math.min(4, b.level - 1));
+      const watchCap = ECONOMY.watchtowerGarrisonByLevel[lvlIdx]!;
       const garrisonStr =
         b.type === 'watchtower' && b.buildProgress >= 1
           ? b.garrisonCount > 0 && b.garrisonType
-            ? ` · 🏰 ${this.lang === 'pl' ? 'Obsada' : 'Garrison'}: ${b.garrisonCount}/${ECONOMY.watchtowerGarrisonCap} (${s.units[b.garrisonType]})`
-            : ` · 🏰 ${this.lang === 'pl' ? 'Obsada: 0/4 (pusta — PPM strzelcami: łucznicy/kusznicy/muszkieterzy/strzelcy)' : 'Garrison: 0/4 (empty — RMB with foot ranged units)'}`
+            ? ` · 🏰 ${this.lang === 'pl' ? 'Obsada' : 'Garrison'}: ${b.garrisonCount}/${watchCap} (${s.units[b.garrisonType]})`
+            : ` · 🏰 ${this.lang === 'pl' ? `Obsada: 0/${watchCap} (pusta — PPM strzelcami: łucznicy/kusznicy/muszkieterzy/strzelcy)` : `Garrison: 0/${watchCap} (empty — RMB with foot ranged units)`}`
           : '';
 
       const extra =
         b.type === 'house'
-          ? ` · ${s.residentsLabel}: ${b.residents}/${ECONOMY.houseCapacityByLevel[b.level - 1]} · 🍞${b.houseFoodRations.toFixed(1)} 🍷${b.houseWineCasks.toFixed(1)}`
+          ? ` · ${s.residentsLabel}: ${b.residents}/${ECONOMY.houseCapacityByLevel[lvlIdx]} · 🍞${b.houseFoodRations.toFixed(1)} 🍷${b.houseWineCasks.toFixed(1)}`
           : b.buildProgress < 1
             ? ` · ${Math.round(b.buildProgress * 100)}%${matProgressStr()}`
             : b.upgradingToLevel !== null
@@ -2079,76 +2082,111 @@ export class GameHud {
       const lblProd = isPl ? 'Produkcja' : 'Produces';
       const lblCost = isPl ? 'Koszt' : 'Cost';
       const lblFree = isPl ? 'bez surowców' : 'no input materials';
+      const marketRates = getMarketTradeMultipliers(state, b.side);
       let prodInfoText = '';
       if (def.recipe) {
         const outStr = formatIconGoods(def.recipe.outputs);
         const inStr = formatIconGoods(def.recipe.inputs);
-        const lvlSpeed = ECONOMY.levelSpeedMul[Math.max(0, Math.min(4, b.level - 1))] ?? 1;
+        const lvlSpeed = ECONOMY.levelSpeedMul[lvlIdx] ?? 1;
+        const bonusPct = Math.round((ECONOMY.levelOutputBonus[lvlIdx] ?? 0) * 100);
         const effCycleS = def.recipe.cycleS / lvlSpeed;
         const cycStr = effCycleS < 10 ? effCycleS.toFixed(1) : Math.round(effCycleS).toString();
+        const bonusNote = bonusPct > 0 ? (isPl ? ` · +${bonusPct}% premii plonu` : ` · +${bonusPct}% bonus yield`) : '';
         const orderNote = isEquipShop ? (isPl ? ' · na zamówienie' : ' · on order') : '';
-        prodInfoText = `${lblProd}: ${outStr} · ${lblCost}: ${inStr || lblFree} (${cycStr} s${orderNote})`;
+        prodInfoText = `${lblProd}: ${outStr} · ${lblCost}: ${inStr || lblFree} (${cycStr} s · ×${lvlSpeed.toFixed(1)}${bonusNote}${orderNote})`;
       } else {
         switch (b.type) {
-          case 'woodcutter':
+          case 'woodcutter': {
+            const timberY = ECONOMY.woodcutterTimberByLevel[lvlIdx]!;
+            const fellR = ECONOMY.woodcutterFellRadiusByLevel[lvlIdx]!;
+            const spd = ECONOMY.levelSpeedMul[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: 1 ${GOOD_ICONS.timber} ${s.goods.timber} / drzewo · ${lblCost}: ${lblFree} (las ≤ 26 m)`
-              : `${lblProd}: 1 ${GOOD_ICONS.timber} ${s.goods.timber} / tree · ${lblCost}: ${lblFree} (forest ≤ 26 m)`;
+              ? `${lblProd}: ${timberY} ${GOOD_ICONS.timber} ${s.goods.timber} / drzewo (×${spd.toFixed(1)}, zasięg ${fellR} m) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${timberY} ${GOOD_ICONS.timber} ${s.goods.timber} / tree (×${spd.toFixed(1)}, ${fellR} m reach) · ${lblCost}: ${lblFree}`;
             break;
-          case 'forester':
+          }
+          case 'forester': {
+            const fRad = ECONOMY.foresterRadiusByLevel[lvlIdx]!;
+            const fMul = ECONOMY.foresterRegrowMulByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: sadzi nowe drzewa (odnawia las) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: plants saplings (regrows forest) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: odnawia las ×${fMul.toFixed(1)} w promieniu ${fRad} m · ${lblCost}: ${lblFree}`
+              : `${lblProd}: regrows forest ×${fMul.toFixed(1)} within ${fRad} m · ${lblCost}: ${lblFree}`;
             break;
-          case 'farm':
+          }
+          case 'farm': {
+            const gr = ECONOMY.farmGrainByLevel[lvlIdx]!;
+            const growMul = ECONOMY.cropGrowSpeedByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: ${ECONOMY.farmGrainPerStrip} ${GOOD_ICONS.grain} ${s.goods.grain} / pas (${b.strips.length}/12) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: ${ECONOMY.farmGrainPerStrip} ${GOOD_ICONS.grain} ${s.goods.grain} / strip (${b.strips.length}/12) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: ${gr} ${GOOD_ICONS.grain} ${s.goods.grain} / pas (${b.strips.length}/12 · wzrost ×${growMul.toFixed(2)}) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${gr} ${GOOD_ICONS.grain} ${s.goods.grain} / strip (${b.strips.length}/12 · growth ×${growMul.toFixed(2)}) · ${lblCost}: ${lblFree}`;
             break;
-          case 'vineyard':
+          }
+          case 'vineyard': {
+            const gp = ECONOMY.vineyardGrapesByLevel[lvlIdx]!;
+            const growMul = ECONOMY.cropGrowSpeedByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: ${ECONOMY.vineyardGrapesPerStrip} ${GOOD_ICONS.grapes} ${s.goods.grapes} / pas (${b.strips.length}/12) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: ${ECONOMY.vineyardGrapesPerStrip} ${GOOD_ICONS.grapes} ${s.goods.grapes} / strip (${b.strips.length}/12) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: ${gp} ${GOOD_ICONS.grapes} ${s.goods.grapes} / pas (${b.strips.length}/12 · wzrost ×${growMul.toFixed(2)}) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${gp} ${GOOD_ICONS.grapes} ${s.goods.grapes} / strip (${b.strips.length}/12 · growth ×${growMul.toFixed(2)}) · ${lblCost}: ${lblFree}`;
             break;
-          case 'fisher':
+          }
+          case 'fisher': {
+            const fy = ECONOMY.fisherFishByLevel[lvlIdx]!;
+            const spd = ECONOMY.levelSpeedMul[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: 1 ${GOOD_ICONS.fish} ${s.goods.fish} / połów · ${lblCost}: ${lblFree} (jezioro ≤ 16 m)`
-              : `${lblProd}: 1 ${GOOD_ICONS.fish} ${s.goods.fish} / catch · ${lblCost}: ${lblFree} (lake ≤ 16 m)`;
+              ? `${lblProd}: ${fy} ${GOOD_ICONS.fish} ${s.goods.fish} / połów (×${spd.toFixed(1)}) · ${lblCost}: ${lblFree}`
+              : `${lblProd}: ${fy} ${GOOD_ICONS.fish} ${s.goods.fish} / catch (×${spd.toFixed(1)}) · ${lblCost}: ${lblFree}`;
             break;
+          }
           case 'house': {
-            const cap = ECONOMY.houseCapacityByLevel[Math.max(0, Math.min(4, b.level - 1))] ?? 4;
+            const cap = ECONOMY.houseCapacityByLevel[lvlIdx]!;
+            const taxPct = Math.round((ECONOMY.houseTaxMulByLevel[lvlIdx]! - 1) * 100);
+            const taxNote = taxPct > 0 ? (isPl ? `, +${taxPct}% podatku` : `, +${taxPct}% tax`) : '';
             prodInfoText = isPl
-              ? `${lblProd}: +${cap} osadników i podatki w ${GOOD_ICONS.gold} złocie · ${lblCost}: 1 racja żywności / 60 s (${GOOD_ICONS.wine} Wino: ×1,8 podatku)`
-              : `${lblProd}: +${cap} residents & ${GOOD_ICONS.gold} gold taxes · ${lblCost}: 1 food ration / 60 s (${GOOD_ICONS.wine} Wine: ×1.8 tax)`;
+              ? `${lblProd}: +${cap} osadników${taxNote} · ${lblCost}: żywność (${GOOD_ICONS.wine} Wino: ×1,8 podatku)`
+              : `${lblProd}: +${cap} residents${taxNote} · ${lblCost}: food (${GOOD_ICONS.wine} Wine: ×1.8 tax)`;
             break;
           }
           case 'keep': {
-            const kl = ECONOMY.keepLevels[Math.max(0, Math.min(4, b.level - 1))]!;
+            const kl = ECONOMY.keepLevels[lvlIdx]!;
+            const kTax = ECONOMY.keepTaxPerMinByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: podatki, Pospolite ruszenie, zasięg budowy ${kl.reachM} m, limit armii · ${lblCost}: brak utrzymania`
-              : `${lblProd}: taxes, Militia levy, ${kl.reachM} m build reach, army cap · ${lblCost}: no upkeep`;
+              ? `${lblProd}: +${kTax} zł/min, zasięg ${kl.reachM} m, strzały ${kl.arrowDamage} obr./${kl.arrowIntervalS}s (${kl.arrowRangeM} m)`
+              : `${lblProd}: +${kTax} g/min, ${kl.reachM} m reach, arrows ${kl.arrowDamage} dmg/${kl.arrowIntervalS}s (${kl.arrowRangeM} m)`;
             break;
           }
-          case 'storehouse':
+          case 'storehouse': {
+            const capB = ECONOMY.storehouseCarrierBonusByLevel[lvlIdx]!;
+            const spdPct = Math.round((ECONOMY.storehouseSpeedMulByLevel[lvlIdx]! - 1) * 100);
             prodInfoText = isPl
-              ? `${lblProd}: magazyn osady (skraca trasy tragarzy) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: town depot (shortens carrier routes) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: magazyn osady · tragarze +${capB} ładunku, +${spdPct}% tempa logistyki`
+              : `${lblProd}: town depot · carriers +${capB} cargo, +${spdPct}% logistics speed`;
             break;
-          case 'market':
+          }
+          case 'market': {
+            const sellPct = Math.round(ECONOMY.marketSellMulByLevel[lvlIdx]! * 100);
+            const buyPct = Math.round(ECONOMY.marketBuyMulByLevel[lvlIdx]! * 100);
+            const toll = ECONOMY.marketTollPerMinByLevel[lvlIdx]!;
+            const tollNote = toll > 0 ? (isPl ? ` · cło +${toll} zł/min` : ` · tolls +${toll} g/min`) : '';
             prodInfoText = isPl
-              ? `${lblProd}: handel partiami po 10 szt. (sprzedaż 60% / zakup 160%) · ${lblCost}: ${GOOD_ICONS.gold} złoto lub towary`
-              : `${lblProd}: trades 10-unit lots (sell 60% / buy 160%) · ${lblCost}: ${GOOD_ICONS.gold} gold or goods`;
+              ? `${lblProd}: handel po 10 szt. (sprzedaż ${sellPct}% / kupno ${buyPct}%${tollNote})`
+              : `${lblProd}: 10-unit trades (sell ${sellPct}% / buy ${buyPct}%${tollNote})`;
             break;
-          case 'chapel':
+          }
+          case 'chapel': {
+            const mor = ECONOMY.chapelMoraleByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: +6 morale dla całej armii · ${lblCost}: ${lblFree}`
-              : `${lblProd}: +6 morale for all armies · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: +${mor} morale dla całej armii · ${lblCost}: ${lblFree}`
+              : `${lblProd}: +${mor} morale for all armies · ${lblCost}: ${lblFree}`;
             break;
-          case 'well':
+          }
+          case 'well': {
+            const wr = ECONOMY.wellRadiusByLevel[lvlIdx]!;
+            const speedGainPct = Math.round((1 / ECONOMY.wellGrowthMulByLevel[lvlIdx]! - 1) * 100);
             prodInfoText = isPl
-              ? `${lblProd}: +25% tempa pracy warsztatów w promieniu 40 m · ${lblCost}: ${lblFree}`
-              : `${lblProd}: +25% workshop speed within 40 m · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: +${speedGainPct}% szybszy przyrost domów w promieniu ${wr} m · ${lblCost}: ${lblFree}`
+              : `${lblProd}: +${speedGainPct}% faster house growth within ${wr} m · ${lblCost}: ${lblFree}`;
             break;
+          }
           case 'cathedral':
             prodInfoText = isPl
               ? `${lblProd}: Wielka Budowla (+8 morale armii, +15% wzrostu osady) · ${lblCost}: ${lblFree}`
@@ -2164,12 +2202,17 @@ export class GameHud {
               ? `${lblProd}: Wielka Budowla (+20% tempa produkcji wszystkich warsztatów) · ${lblCost}: ${lblFree}`
               : `${lblProd}: Great Building (+20% production speed for all workshops) · ${lblCost}: ${lblFree}`;
             break;
-          case 'barracks':
+          case 'barracks': {
+            const rSpd = ECONOMY.recruitSpeedByLevel[lvlIdx]!;
+            const qMax = COMBAT.barracksQueueMax + Math.max(0, b.level - 1);
             prodInfoText = isPl
-              ? `${lblProd}: szkoli oddziały do Poz.${b.level} i zleca uzbrojenie · ${lblCost}: ${GOOD_ICONS.gold} złoto + uzbrojenie oddziału`
-              : `${lblProd}: trains regiments up to L${b.level} & orders gear · ${lblCost}: ${GOOD_ICONS.gold} gold + unit equipment`;
+              ? `${lblProd}: szkoli do Poz.${b.level} (tempo ×${rSpd.toFixed(2)}, kolejka ${qMax}) · ${lblCost}: ${GOOD_ICONS.gold} złoto + uzbrojenie`
+              : `${lblProd}: trains up to L${b.level} (×${rSpd.toFixed(2)} speed, queue ${qMax}) · ${lblCost}: ${GOOD_ICONS.gold} gold + gear`;
             break;
+          }
           case 'gunFoundry': {
+            const rSpd = ECONOMY.recruitSpeedByLevel[lvlIdx]!;
+            const qMax = COMBAT.barracksQueueMax + Math.max(0, b.level - 1);
             const gunsUnlocked =
               b.level >= 5
                 ? isPl ? 'Armaty, Moździerze, Falkonety, Kolubryny, Konne i Polowe' : 'Cannons, Mortars, Falconets, Culverins, Horse & Field Guns'
@@ -2179,15 +2222,18 @@ export class GameHud {
                     ? isPl ? 'Armaty, Moździerze' : 'Cannons, Mortars'
                     : isPl ? 'Armaty' : 'Cannons';
             prodInfoText = isPl
-              ? `${lblProd}: odlewa artylerię (${gunsUnlocked}) · ${lblCost}: ${GOOD_ICONS.gold} złoto + ${GOOD_ICONS.iron} żelazo + ${GOOD_ICONS.timber} drewno / ${GOOD_ICONS.powder} proch`
-              : `${lblProd}: casts artillery (${gunsUnlocked}) · ${lblCost}: ${GOOD_ICONS.gold} gold + ${GOOD_ICONS.iron} iron + ${GOOD_ICONS.timber} timber / ${GOOD_ICONS.powder} powder`;
+              ? `${lblProd}: ${gunsUnlocked} (tempo ×${rSpd.toFixed(2)}, kolejka ${qMax})`
+              : `${lblProd}: ${gunsUnlocked} (×${rSpd.toFixed(2)} speed, queue ${qMax})`;
             break;
           }
-          case 'watchtower':
+          case 'watchtower': {
+            const wRange = ECONOMY.watchtowerRangeBonusByLevel[lvlIdx]!;
+            const wRate = ECONOMY.watchtowerFireRateByLevel[lvlIdx]!;
             prodInfoText = isPl
-              ? `${lblProd}: obrona (+25 m zasięgu dla 4 obsadzonych strzelców: łucznicy/kusznicy/muszkieterzy/strzelcy) · ${lblCost}: ${lblFree}`
-              : `${lblProd}: defence (+25 m range for 4 garrisoned foot ranged: archers/crossbows/musketeers/riflemen) · ${lblCost}: ${lblFree}`;
+              ? `${lblProd}: obrona (+${wRange} m zasięgu, ×${wRate.toFixed(2)} szybkostrzelności, ${watchCap} miejsc dla strzelców)`
+              : `${lblProd}: defence (+${wRange} m range, ×${wRate.toFixed(2)} fire rate, ${watchCap} ranged slots)`;
             break;
+          }
           case 'gate':
             prodInfoText = isPl
               ? `${lblProd}: brama w murze (przepuszcza swoich, blokuje wroga) · ${lblCost}: ${lblFree}`
@@ -2195,8 +2241,8 @@ export class GameHud {
             break;
           case 'ruin':
             prodInfoText = isPl
-              ? `${lblProd}: ruina — po odbudowie działa jak Dom (+4 osadników) · ${lblCost} odbudowy: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`
-              : `${lblProd}: ruin — rebuilds into a House (+4 residents) · Rebuild ${lblCost}: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`;
+              ? `${lblProd}: ruina — po odbudowie działa jak Dom (+8 osadników) · ${lblCost} odbudowy: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`
+              : `${lblProd}: ruin — rebuilds into a House (+8 residents) · Rebuild ${lblCost}: 20 ${GOOD_ICONS.gold}, 5 ${GOOD_ICONS.timber}`;
             break;
           default:
             prodInfoText = isPl
@@ -2206,8 +2252,87 @@ export class GameHud {
         }
       }
 
+      const describeNextUpgrade = (tLvl: number): string => {
+        const ti = Math.max(0, Math.min(4, tLvl - 1));
+        if (def.recipe) {
+          const sp = ECONOMY.levelSpeedMul[ti]!;
+          const bp = Math.round((ECONOMY.levelOutputBonus[ti] ?? 0) * 100);
+          return isPl
+            ? `tempo ×${sp.toFixed(1)}, +${bp}% premii plonu, większy skład i PŻ`
+            : `×${sp.toFixed(1)} speed, +${bp}% bonus yield, larger buffer & HP`;
+        }
+        switch (b.type) {
+          case 'market': {
+            const sp = Math.round(ECONOMY.marketSellMulByLevel[ti]! * 100);
+            const bp = Math.round(ECONOMY.marketBuyMulByLevel[ti]! * 100);
+            const tl = ECONOMY.marketTollPerMinByLevel[ti]!;
+            return isPl
+              ? `sprzedaż ${sp}% / kupno ${bp}%, cło +${tl} zł/min`
+              : `sell ${sp}% / buy ${bp}%, tolls +${tl} g/min`;
+          }
+          case 'house': {
+            const cap = ECONOMY.houseCapacityByLevel[ti]!;
+            const tp = Math.round((ECONOMY.houseTaxMulByLevel[ti]! - 1) * 100);
+            return isPl ? `${cap} osadników, +${tp}% podatku` : `${cap} residents, +${tp}% tax`;
+          }
+          case 'keep': {
+            const kl = ECONOMY.keepLevels[ti]!;
+            const kt = ECONOMY.keepTaxPerMinByLevel[ti]!;
+            return isPl
+              ? `+${kt} zł/min, zasięg ${kl.reachM} m, strzały ${kl.arrowDamage} obr./${kl.arrowIntervalS}s`
+              : `+${kt} g/min, ${kl.reachM} m reach, arrows ${kl.arrowDamage} dmg/${kl.arrowIntervalS}s`;
+          }
+          case 'storehouse': {
+            const cb = ECONOMY.storehouseCarrierBonusByLevel[ti]!;
+            const sp = Math.round((ECONOMY.storehouseSpeedMulByLevel[ti]! - 1) * 100);
+            return isPl ? `tragarze +${cb} ładunku, +${sp}% tempa logistyki` : `carriers +${cb} cargo, +${sp}% logistics speed`;
+          }
+          case 'chapel':
+            return isPl
+              ? `+${ECONOMY.chapelMoraleByLevel[ti]} morale armii`
+              : `+${ECONOMY.chapelMoraleByLevel[ti]} army morale`;
+          case 'well': {
+            const wr = ECONOMY.wellRadiusByLevel[ti]!;
+            const sg = Math.round((1 / ECONOMY.wellGrowthMulByLevel[ti]! - 1) * 100);
+            return isPl ? `zasięg ${wr} m, +${sg}% przyrostu domów` : `${wr} m radius, +${sg}% house growth`;
+          }
+          case 'forester':
+            return isPl
+              ? `odnawianie lasu ×${ECONOMY.foresterRegrowMulByLevel[ti]!.toFixed(1)}, zasięg ${ECONOMY.foresterRadiusByLevel[ti]} m`
+              : `forest regrowth ×${ECONOMY.foresterRegrowMulByLevel[ti]!.toFixed(1)}, ${ECONOMY.foresterRadiusByLevel[ti]} m radius`;
+          case 'woodcutter':
+            return isPl
+              ? `${ECONOMY.woodcutterTimberByLevel[ti]} drewna/drzewo, tempo ×${ECONOMY.levelSpeedMul[ti]!.toFixed(1)}, zasięg ${ECONOMY.woodcutterFellRadiusByLevel[ti]} m`
+              : `${ECONOMY.woodcutterTimberByLevel[ti]} timber/tree, ×${ECONOMY.levelSpeedMul[ti]!.toFixed(1)} speed, ${ECONOMY.woodcutterFellRadiusByLevel[ti]} m reach`;
+          case 'fisher':
+            return isPl
+              ? `${ECONOMY.fisherFishByLevel[ti]} ryb/połów, tempo ×${ECONOMY.levelSpeedMul[ti]!.toFixed(1)}`
+              : `${ECONOMY.fisherFishByLevel[ti]} fish/catch, ×${ECONOMY.levelSpeedMul[ti]!.toFixed(1)} speed`;
+          case 'farm':
+            return isPl
+              ? `${ECONOMY.farmStripsByLevel[ti]} pól, ${ECONOMY.farmGrainByLevel[ti]} zboża/pas, wzrost ×${ECONOMY.cropGrowSpeedByLevel[ti]!.toFixed(2)}`
+              : `${ECONOMY.farmStripsByLevel[ti]} strips, ${ECONOMY.farmGrainByLevel[ti]} grain/strip, growth ×${ECONOMY.cropGrowSpeedByLevel[ti]!.toFixed(2)}`;
+          case 'vineyard':
+            return isPl
+              ? `${ECONOMY.farmStripsByLevel[ti]} pól, ${ECONOMY.vineyardGrapesByLevel[ti]} winogron/pas, wzrost ×${ECONOMY.cropGrowSpeedByLevel[ti]!.toFixed(2)}`
+              : `${ECONOMY.farmStripsByLevel[ti]} strips, ${ECONOMY.vineyardGrapesByLevel[ti]} grapes/strip, growth ×${ECONOMY.cropGrowSpeedByLevel[ti]!.toFixed(2)}`;
+          case 'barracks':
+          case 'gunFoundry':
+            return isPl
+              ? `nowe oddziały Poz.${tLvl}, szkolenie ×${ECONOMY.recruitSpeedByLevel[ti]!.toFixed(2)}, kolejka ${COMBAT.barracksQueueMax + tLvl - 1}`
+              : `L${tLvl} units, ×${ECONOMY.recruitSpeedByLevel[ti]!.toFixed(2)} training, queue ${COMBAT.barracksQueueMax + tLvl - 1}`;
+          case 'watchtower':
+            return isPl
+              ? `${ECONOMY.watchtowerGarrisonByLevel[ti]} strzelców, +${ECONOMY.watchtowerRangeBonusByLevel[ti]} m zasięgu, ×${ECONOMY.watchtowerFireRateByLevel[ti]!.toFixed(2)} ognia`
+              : `${ECONOMY.watchtowerGarrisonByLevel[ti]} slots, +${ECONOMY.watchtowerRangeBonusByLevel[ti]} m range, ×${ECONOMY.watchtowerFireRateByLevel[ti]!.toFixed(2)} fire rate`;
+          default:
+            return isPl ? `więcej PŻ` : `higher HP`;
+        }
+      };
+
       let upgradeNoteText = '';
       let upgradeNoteWarn = false;
+      const nextBonusSummary = uCheck.targetLevel !== null ? describeNextUpgrade(uCheck.targetLevel) : '';
       if (b.side === 0 && b.type !== 'ruin' && def.maxLevel > 1) {
         if (uCheck.reason === 'maxLevel') {
           upgradeNoteText = `✓ ${s.upgradeMaxLevel(b.level)}`;
@@ -2225,8 +2350,10 @@ export class GameHud {
           } else if (uCheck.reason === 'needsKeepUpgrade') {
             upgradeNoteText = `⚠ ${s.upgradeNeedsKeep(uCheck.requiredKeepLevel ?? uCheck.targetLevel)}`;
           } else if (uCheck.reason === 'insufficientResources') {
-            upgradeNoteText = `⚠ ${s.upgradeMissing(formatGoodList(uCheck.missing, true))}`;
+            upgradeNoteText = `⚠ ${s.upgradeMissing(formatGoodList(uCheck.missing, true))} · ↑ ${s.levelLabel}${uCheck.targetLevel}: ${nextBonusSummary}`;
           }
+        } else if (uCheck.targetLevel !== null && nextBonusSummary) {
+          upgradeNoteText = `↑ ${s.levelLabel}${uCheck.targetLevel}: ${nextBonusSummary}`;
         }
       }
 
@@ -2249,7 +2376,9 @@ export class GameHud {
             ? `t:${state.sides[0].transportLevel ?? 1}:${state.sides[0].upgradingTransportTo ?? 0}:${Math.floor(state.sides[0].transportUpgradeTimerS ?? 0)}:${tCheck?.canUpgrade}:${tCheck?.reason}`
             : b.type === 'watchtower'
               ? `g:${b.garrisonCount}:${b.garrisonType ?? ''}:${b.garrisonRegimentIds.join(',')}`
-              : String(b.pendingOrders ?? 0);
+              : b.type === 'market'
+                ? `mk:${marketRates.level}`
+                : String(b.pendingOrders ?? 0);
       const bldSig = `b:${b.id}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${this.lang}`;
 
       if (!force && bldSig === this.lastInspectorSig) {
@@ -2312,6 +2441,7 @@ export class GameHud {
             up.className = `insp-btn ${uCheck.canUpgrade ? 'btn-primary' : 'disabled'}`;
             up.disabled = !uCheck.canUpgrade;
             up.textContent = `${s.upgradeBtn} → ${s.levelLabel}${uCheck.targetLevel} (${costStr})`;
+            if (nextBonusSummary) up.title = `${s.levelLabel}${uCheck.targetLevel}: ${nextBonusSummary}`;
             up.addEventListener('click', () => {
               this.cb.onExecute({ type: 'upgradeBuilding', side: 0, buildingId: b.id });
               this.refreshInspector(true);
@@ -2422,13 +2552,13 @@ export class GameHud {
           this.inspectorEl.appendChild(this.buildBarracksEquipPanel(state));
         }
 
-        // Market (`Targ`): full 20-good trade grid (from raw materials to weapons & armour)!
+        // Market (`Targ`): full 20-good trade grid (from raw materials to weapons & armour) with level-scaled spread!
         if (b.type === 'market' && b.buildProgress >= 1) {
           const mRow = document.createElement('div');
           mRow.className = 'insp-market-grid';
           for (const g of MARKET_GOODS) {
-            const sellP = Math.round(ECONOMY.marketLotSize * GOOD_VALUE_GOLD[g] * ECONOMY.marketSellMul);
-            const buyP = Math.round(ECONOMY.marketLotSize * GOOD_VALUE_GOLD[g] * ECONOMY.marketBuyMul);
+            const sellP = Math.round(ECONOMY.marketLotSize * GOOD_VALUE_GOLD[g] * marketRates.sellMul);
+            const buyP = Math.round(ECONOMY.marketLotSize * GOOD_VALUE_GOLD[g] * marketRates.buyMul);
             const cell = document.createElement('div');
             cell.className = 'insp-market-cell';
             const lbl = document.createElement('span');

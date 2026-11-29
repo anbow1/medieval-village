@@ -621,12 +621,12 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
         }
       }
       expect(tower.garrisonType).toBe(uType);
-      expect(tower.garrisonCount).toBe(4);
-      expect(countAliveSoldiers(reg)).toBe(6);
+      expect(tower.garrisonCount).toBe(8);
+      expect(countAliveSoldiers(reg)).toBe(2);
       expect(sawMusketProj).toBe(true);
       expect(sawMusketFx).toBe(true);
 
-      // Ungarrison folds the 4 men cleanly back into the waiting regiment outside
+      // Ungarrison folds the 8 men cleanly back into the waiting regiment outside
       expect(sim.execute({ type: 'ungarrisonWatchtower', side: 0, buildingId: tower.id }).ok).toBe(true);
       expect(tower.garrisonCount).toBe(0);
       expect(tower.garrisonType).toBeNull();

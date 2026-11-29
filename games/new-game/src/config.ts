@@ -477,9 +477,11 @@ export const ECONOMY = {
   /** Carrier capacity & load/unload duration (s). */
   carrierCapacity: 8,
   carrierTransferS: 1.0,
-  /** Workshop input & yard output capacities. */
+  /** Workshop input & yard output capacities (L1 base + per-level expansion). */
   workshopInputMax: 8,
+  workshopInputMaxByLevel: [8, 12, 16, 20, 24] as readonly [number, number, number, number, number],
   workshopYardMax: 24,
+  workshopYardMaxByLevel: [24, 34, 44, 56, 68] as readonly [number, number, number, number, number],
   yardPickupThreshold: 4,
   /** Role allocator guarantees at least 4 free carriers (+1 builder if building). */
   minFreeCarriers: 4,
@@ -491,16 +493,27 @@ export const ECONOMY = {
   /** Building level multipliers (L1–L5; L4–L5 require matching Keep era) & upgrade builder-seconds. */
   levelCostMul: [1.0, 1.5, 2.5, 3.5, 5.0] as readonly [number, number, number, number, number],
   levelSpeedMul: [1.0, 1.6, 2.3, 2.9, 3.5] as readonly [number, number, number, number, number],
+  /** Deterministic bonus output efficiency per recipe cycle by level (L1: +0%, L2: +15%, L3: +30%, L4: +50%, L5: +75%). */
+  levelOutputBonus: [0, 0.15, 0.3, 0.5, 0.75] as readonly [number, number, number, number, number],
+  /** House tax multiplier by level (wealthier burghers in upgraded stone houses). */
+  houseTaxMulByLevel: [1.0, 1.12, 1.25, 1.4, 1.55] as readonly [number, number, number, number, number],
+  /** Keep passive income per minute by Keep level (gold/min). */
+  keepTaxPerMinByLevel: [24, 32, 42, 54, 68] as readonly [number, number, number, number, number],
+  /** Storehouse carrier cargo bonus & logistics speed multiplier (from highest active Storehouse level). */
+  storehouseCarrierBonusByLevel: [0, 2, 4, 6, 8] as readonly [number, number, number, number, number],
+  storehouseSpeedMulByLevel: [1.0, 1.06, 1.12, 1.18, 1.25] as readonly [number, number, number, number, number],
+  /** Barracks & Gun Foundry recruitment / refit speed multiplier by level. */
+  recruitSpeedByLevel: [1.0, 1.25, 1.55, 1.85, 2.2] as readonly [number, number, number, number, number],
   upgradeBuilderS: 15,
   buildBaseBuilderS: 14,
   demolishRefundFrac: 0.5,
   /** Keep L1–5 parameters (L1–3 Middle Ages, L4 Early Modern, L5 19th Century; marchland KEEP_LEVELS). */
   keepLevels: [
     { level: 1, reachM: 280, farmReachM: 340, maxBarracksLevel: 1, maxHp: 1800, arrowIntervalS: 1.0, arrowRangeM: 55, arrowDamage: 9, cost: {} as ResourceMap, upgradeS: 0 },
-    { level: 2, reachM: 330, farmReachM: 390, maxBarracksLevel: 2, maxHp: 2600, arrowIntervalS: 0.75, arrowRangeM: 55, arrowDamage: 9, cost: { gold: 250, timber: 60, stone: 120 } as ResourceMap, upgradeS: 60 },
-    { level: 3, reachM: 380, farmReachM: 440, maxBarracksLevel: 3, maxHp: 3600, arrowIntervalS: 0.5, arrowRangeM: 55, arrowDamage: 9, cost: { gold: 500, timber: 100, stone: 240 } as ResourceMap, upgradeS: 60 },
-    { level: 4, reachM: 420, farmReachM: 480, maxBarracksLevel: 4, maxHp: 4800, arrowIntervalS: 0.4, arrowRangeM: 55, arrowDamage: 9, cost: { gold: 1200, planks: 200, stone: 400, iron: 40 } as ResourceMap, upgradeS: 180 },
-    { level: 5, reachM: 460, farmReachM: 520, maxBarracksLevel: 5, maxHp: 6000, arrowIntervalS: 0.3, arrowRangeM: 55, arrowDamage: 9, cost: { gold: 2200, planks: 300, stone: 600, iron: 120 } as ResourceMap, upgradeS: 240 },
+    { level: 2, reachM: 330, farmReachM: 390, maxBarracksLevel: 2, maxHp: 2600, arrowIntervalS: 0.75, arrowRangeM: 58, arrowDamage: 11, cost: { gold: 250, timber: 60, stone: 120 } as ResourceMap, upgradeS: 60 },
+    { level: 3, reachM: 380, farmReachM: 440, maxBarracksLevel: 3, maxHp: 3600, arrowIntervalS: 0.5, arrowRangeM: 62, arrowDamage: 13, cost: { gold: 500, timber: 100, stone: 240 } as ResourceMap, upgradeS: 60 },
+    { level: 4, reachM: 420, farmReachM: 480, maxBarracksLevel: 4, maxHp: 4800, arrowIntervalS: 0.4, arrowRangeM: 66, arrowDamage: 16, cost: { gold: 1200, planks: 200, stone: 400, iron: 40 } as ResourceMap, upgradeS: 180 },
+    { level: 5, reachM: 460, farmReachM: 520, maxBarracksLevel: 5, maxHp: 6000, arrowIntervalS: 0.3, arrowRangeM: 70, arrowDamage: 20, cost: { gold: 2200, planks: 300, stone: 600, iron: 120 } as ResourceMap, upgradeS: 240 },
   ] as const,
   /** Placement rules (docs/ECONOMY.md §7). */
   ownBuildingExtendM: 70,
@@ -508,15 +521,25 @@ export const ECONOMY = {
   maxGroundRiseM: 2.2,
   minBuildingClearanceM: 1.5,
   maxBuildingsPerSide: 64,
-  /** Market trade lot size & sell/buy fractions. */
+  /** Market trade lot size, narrowing buy/sell spread by highest Market level, and passive stall toll income (gold/min). */
   marketLotSize: 10,
   marketSellMul: 0.6,
   marketBuyMul: 1.6,
-  /** Chapel morale bonus. */
+  marketSellMulByLevel: [0.6, 0.7, 0.78, 0.84, 0.9] as readonly [number, number, number, number, number],
+  marketBuyMulByLevel: [1.6, 1.45, 1.32, 1.22, 1.12] as readonly [number, number, number, number, number],
+  marketTollPerMinByLevel: [0, 6, 12, 20, 30] as readonly [number, number, number, number, number],
+  /** Chapel morale bonus by highest active Chapel level. */
   chapelMoraleBonus: 6,
-  /** Watchtower garrison slots & extra bow/crossbow range (m). */
+  chapelMoraleByLevel: [6, 9, 12, 15, 18] as readonly [number, number, number, number, number],
+  /** Well coverage radius (m) & newcomer growth interval multiplier by level. */
+  wellRadiusByLevel: [40, 52, 65, 78, 92] as readonly [number, number, number, number, number],
+  wellGrowthMulByLevel: [0.75, 0.65, 0.56, 0.48, 0.42] as readonly [number, number, number, number, number],
+  /** Watchtower garrison slots, extra ranged reach (m) & fire rate multiplier by level. */
   watchtowerGarrisonCap: 4,
+  watchtowerGarrisonByLevel: [4, 6, 8, 10, 12] as readonly [number, number, number, number, number],
   watchtowerRangeBonusM: 12,
+  watchtowerRangeBonusByLevel: [12, 16, 20, 25, 30] as readonly [number, number, number, number, number],
+  watchtowerFireRateByLevel: [1.0, 1.15, 1.3, 1.45, 1.6] as readonly [number, number, number, number, number],
   /** Road, Wall & Gate costs and HP. */
   roadStonePer10M: 1.0,
   wallStonePer10M: 15,
@@ -526,27 +549,35 @@ export const ECONOMY = {
   gateWidthM: 6.0,
   gateHp: 400,
   gateOpenRadiusM: 9.0,
-  /** Forest felling & regrowth (docs/GAMEPLAY.md). */
+  /** Forest felling & regrowth (docs/GAMEPLAY.md) with per-level radius & yield scaling. */
   woodcutterFellRadiusM: 48,
+  woodcutterFellRadiusByLevel: [48, 56, 64, 74, 84] as readonly [number, number, number, number, number],
   woodcutterTimberPerTree: 8,
+  woodcutterTimberByLevel: [8, 10, 12, 14, 16] as readonly [number, number, number, number, number],
   woodcutterChopS: 8,
   saplingRegrowS: 600,
   foresterRegrowMultiplier: 2.0,
+  foresterRegrowMulByLevel: [2.0, 2.8, 3.6, 4.5, 5.5] as readonly [number, number, number, number, number],
   foresterRadiusM: 42,
+  foresterRadiusByLevel: [42, 54, 66, 78, 90] as readonly [number, number, number, number, number],
   forestCellSizeM: 12,
-  /** Farm & Vineyard strip cycles (docs/ECONOMY.md §5–6). */
+  /** Farm & Vineyard strip cycles (docs/ECONOMY.md §5–6) with per-level yield & growth speed. */
   farmClearS: 7,
   farmSowS: 5,
   farmGrowS: 60,
   farmHarvestS: 6,
   farmGrainPerStrip: 6,
+  farmGrainByLevel: [6, 7, 8, 10, 12] as readonly [number, number, number, number, number],
   farmStripsByLevel: [4, 8, 12, 12, 12] as readonly [number, number, number, number, number],
   vineyardPlantS: 15,
   vineyardGrowS: 110,
   vineyardHarvestS: 7,
   vineyardGrapesPerStrip: 3,
+  vineyardGrapesByLevel: [3, 4, 5, 6, 7] as readonly [number, number, number, number, number],
+  cropGrowSpeedByLevel: [1.0, 1.12, 1.25, 1.4, 1.55] as readonly [number, number, number, number, number],
   fisherTripS: 10,
   fisherFishPerTrip: 3,
+  fisherFishByLevel: [3, 4, 5, 6, 8] as readonly [number, number, number, number, number],
 } as const;
 
 export type BuildingTypeId =

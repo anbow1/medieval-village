@@ -723,9 +723,11 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   });
   lineMat.name = 'MarchlandCombatFxLines';
   mats.push(lineMat);
-  const tacticalLineMesh = makeInstanced(scene, 'Fx_TacticalLines', lineGeo, lineMat, 256, false);
+  const tacticalLineMesh = makeInstanced(scene, 'Fx_TacticalLines', lineGeo, lineMat, 1024, false);
   tacticalLineMesh.renderOrder = 5;
   const colPlannedRoad = new Color(0xdcd7c8);
+  const colBowRange = new Color(0x88e474);
+  const colFirearmRange = new Color(0x66c8ff);
 
   // Active particle pools (bounded, zero GC thrash)
   const puffs: PuffParticle[] = [];
@@ -1335,10 +1337,10 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       flashCount++;
     }
 
-    // 6. Tactical Ground Lines: Selected Artillery ±15° firing cone (min/max range) + 3D Planned Road survey dashes
+    // 6. Tactical Ground Lines: Selected Artillery ±15° firing cone + Selected Ranged Unit (archers/crossbowmen/musketeers/line/riflemen/dragoons) range rings + Planned Roads
     let lineCount = 0;
     const pushGroundSegment = (x0: number, z0: number, x1: number, z1: number, width: number, col: Color): void => {
-      if (lineCount >= 256) return;
+      if (lineCount >= 1024) return;
       const dx = x1 - x0;
       const dz = z1 - z0;
       const len = Math.hypot(dx, dz);
@@ -1358,52 +1360,91 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       if (reg.side !== 0 || !selectedRegimentIds.has(reg.id) || reg.garrisonedInBuildingId !== null) continue;
       if (countAliveSoldiers(reg) === 0) continue;
       const def = UNIT_DEFS[reg.unitType];
-      if (def.unitClass !== 'siege' || !def.ranged) continue;
-      const minR = Math.max(4, def.ranged.minRangeM);
-      const maxR = def.ranged.maxRangeM;
-      const arcHalf = GUNS.arcRad;
-      const arcCol = reg.limbered || (reg.limberTimerS ?? 0) > 0 ? COL_OCHRE : COL_GOLD;
+      if (!def.ranged) continue;
 
-      // Left & right ±15° boundary rays split into 4 terrain-draped segments each
-      for (const sideSign of [-1, 1] as const) {
-        const ang = reg.yawRad + sideSign * arcHalf;
-        const sx = Math.sin(ang);
-        const sz = Math.cos(ang);
-        const raySegs = 4;
-        for (let ri = 0; ri < raySegs; ri++) {
-          const r0 = minR + ((maxR - minR) * ri) / raySegs;
-          const r1 = minR + ((maxR - minR) * (ri + 0.82)) / raySegs;
-          pushGroundSegment(reg.x + sx * r0, reg.z + sz * r0, reg.x + sx * r1, reg.z + sz * r1, 0.34, arcCol);
+      if (def.unitClass === 'siege') {
+        const minR = Math.max(4, def.ranged.minRangeM);
+        const maxR = def.ranged.maxRangeM;
+        const arcHalf = GUNS.arcRad;
+        const arcCol = reg.limbered || (reg.limberTimerS ?? 0) > 0 ? COL_OCHRE : COL_GOLD;
+
+        // Left & right ±15° boundary rays split into 4 terrain-draped segments each
+        for (const sideSign of [-1, 1] as const) {
+          const ang = reg.yawRad + sideSign * arcHalf;
+          const sx = Math.sin(ang);
+          const sz = Math.cos(ang);
+          const raySegs = 4;
+          for (let ri = 0; ri < raySegs; ri++) {
+            const r0 = minR + ((maxR - minR) * ri) / raySegs;
+            const r1 = minR + ((maxR - minR) * (ri + 0.82)) / raySegs;
+            pushGroundSegment(reg.x + sx * r0, reg.z + sz * r0, reg.x + sx * r1, reg.z + sz * r1, 0.34, arcCol);
+          }
         }
-      }
-      // Outer max-range firing arc
-      const arcSegs = 6;
-      for (let ai = 0; ai < arcSegs; ai++) {
-        const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / arcSegs;
-        const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / arcSegs;
-        pushGroundSegment(
-          reg.x + Math.sin(a0) * maxR,
-          reg.z + Math.cos(a0) * maxR,
-          reg.x + Math.sin(a1) * maxR,
-          reg.z + Math.cos(a1) * maxR,
-          0.52,
-          arcCol,
-        );
-      }
-      // Inner dead-zone arc (red) for mortars & field artillery minimum range
-      if (def.ranged.minRangeM >= 8) {
-        const minSegs = 4;
-        for (let ai = 0; ai < minSegs; ai++) {
-          const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / minSegs;
-          const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / minSegs;
+        // Outer max-range firing arc
+        const arcSegs = 6;
+        for (let ai = 0; ai < arcSegs; ai++) {
+          const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / arcSegs;
+          const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / arcSegs;
           pushGroundSegment(
-            reg.x + Math.sin(a0) * minR,
-            reg.z + Math.cos(a0) * minR,
-            reg.x + Math.sin(a1) * minR,
-            reg.z + Math.cos(a1) * minR,
-            0.42,
-            COL_INVALID,
+            reg.x + Math.sin(a0) * maxR,
+            reg.z + Math.cos(a0) * maxR,
+            reg.x + Math.sin(a1) * maxR,
+            reg.z + Math.cos(a1) * maxR,
+            0.52,
+            arcCol,
           );
+        }
+        // Inner dead-zone arc (red) for mortars & field artillery minimum range
+        if (def.ranged.minRangeM >= 8) {
+          const minSegs = 4;
+          for (let ai = 0; ai < minSegs; ai++) {
+            const a0 = reg.yawRad - arcHalf + (2 * arcHalf * ai) / minSegs;
+            const a1 = reg.yawRad - arcHalf + (2 * arcHalf * (ai + 1)) / minSegs;
+            pushGroundSegment(
+              reg.x + Math.sin(a0) * minR,
+              reg.z + Math.cos(a0) * minR,
+              reg.x + Math.sin(a1) * minR,
+              reg.z + Math.cos(a1) * minR,
+              0.42,
+              COL_INVALID,
+            );
+          }
+        }
+      } else {
+        // Ranged infantry & cavalry (archers, crossbowmen, musketeers, line infantry, riflemen, dragoons):
+        // crisp terrain-draped dashed 360° max-range ring (+ red inner min-range ring if applicable)
+        const maxR = def.ranged.maxRangeM;
+        const ringCol = def.firearm ? colFirearmRange : colBowRange;
+        const segs = 36;
+        const step = (Math.PI * 2) / segs;
+        for (let si = 0; si < segs; si++) {
+          const a0 = si * step;
+          const a1 = a0 + step * 0.64;
+          pushGroundSegment(
+            reg.x + Math.sin(a0) * maxR,
+            reg.z + Math.cos(a0) * maxR,
+            reg.x + Math.sin(a1) * maxR,
+            reg.z + Math.cos(a1) * maxR,
+            0.42,
+            ringCol,
+          );
+        }
+        if (def.ranged.minRangeM >= 6) {
+          const minR = def.ranged.minRangeM;
+          const mSegs = 16;
+          const mStep = (Math.PI * 2) / mSegs;
+          for (let si = 0; si < mSegs; si++) {
+            const a0 = si * mStep;
+            const a1 = a0 + mStep * 0.55;
+            pushGroundSegment(
+              reg.x + Math.sin(a0) * minR,
+              reg.z + Math.cos(a0) * minR,
+              reg.x + Math.sin(a1) * minR,
+              reg.z + Math.cos(a1) * minR,
+              0.3,
+              COL_INVALID,
+            );
+          }
         }
       }
     }
@@ -1417,7 +1458,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       if (len < 1) continue;
       const ux = dx / len;
       const uz = dz / len;
-      for (let d = 0.6; d < len - 0.4 && lineCount < 256; d += 5.2) {
+      for (let d = 0.6; d < len - 0.4 && lineCount < 1024; d += 5.2) {
         const dEnd = Math.min(len - 0.2, d + 2.6);
         pushGroundSegment(rd.x0 + ux * d, rd.z0 + uz * d, rd.x0 + ux * dEnd, rd.z0 + uz * dEnd, 0.85, colPlannedRoad);
       }

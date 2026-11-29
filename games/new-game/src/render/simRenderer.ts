@@ -40,7 +40,9 @@ import type { TerrainField } from '../sim/terrain.ts';
 import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import type { PlacementGhostPreview } from './combatFx.ts';
 import {
+  FORTRESS_DONZON_KEY,
   KEEP_LEVEL_METRICS,
+  WALL_SEGMENT_KEY,
   WINDMILL_SAILS_KEY,
   WINDMILL_SAIL_PIVOT,
   type MarchlandBuildingLevelKey,
@@ -540,6 +542,7 @@ export function buildSimWorldRenderer(opts: {
     for (const [key, geo] of marchlandBuildingLevels) {
       geo.computeBoundingBox();
       disposableGeos.push(geo);
+      if (key === WALL_SEGMENT_KEY) continue;
       if (key === WINDMILL_SAILS_KEY) {
         const cap = 24;
         const eraAttr = attachEraAttr(geo, cap);
@@ -563,7 +566,12 @@ export function buildSimWorldRenderer(opts: {
         };
         continue;
       }
-      const cap = key.startsWith('house_') || key.startsWith('farm_') || key.startsWith('watchtower_') ? 48 : 20;
+      const cap =
+        key === FORTRESS_DONZON_KEY
+          ? 4
+          : key.startsWith('house_') || key.startsWith('farm_') || key.startsWith('watchtower_')
+            ? 48
+            : 20;
       const eraAttr = attachEraAttr(geo, cap);
       const im = new InstancedMesh(geo, dynBuildingMat, cap);
       im.name = `MarchlandBld_${key}`;
@@ -612,9 +620,13 @@ export function buildSimWorldRenderer(opts: {
     }
   }
 
-  // 2. Pre-warmed dynamic walls (capacity 520 covers Mission 5's 360 fortress wall segments + player walls!), stumps & saplings
+  // 2. Pre-warmed dynamic walls (prefers sculpted marchland `wall.glb` with 2 m slope plinth; falls back to wallTemplate)
   let dynWallMeshes: InstancedMesh[] = [];
-  if (wallTemplate) {
+  const marchlandWallGeo = marchlandBuildingLevels?.get(WALL_SEGMENT_KEY);
+  if (marchlandWallGeo) {
+    dynWallMeshes = createPreWarmedPool(scene, 'DynWalls', [{ geometry: marchlandWallGeo, material: buildingMaterial }], 520, true);
+    allMeshes.push(...dynWallMeshes);
+  } else if (wallTemplate) {
     const wParts = extractPartsFromRoot(wallTemplate.lod0, buildingMaterial);
     for (const p of wParts) disposableGeos.push(p.geometry);
     dynWallMeshes = createPreWarmedPool(scene, 'DynWalls', wParts, 520, true);
@@ -1182,16 +1194,20 @@ export function buildSimWorldRenderer(opts: {
       const scaleY = b.buildProgress < 1 ? 0.22 + 0.78 * b.buildProgress : 1.0;
       const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
       const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
-      const exactKey = `${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey;
-      const fallbackKey = `${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey;
-      const hasExactMesh = !b.isFortressDonzon && marchlandLevelPools.has(exactKey);
+      const exactKey: MarchlandBuildingLevelKey = b.isFortressDonzon
+        ? FORTRESS_DONZON_KEY
+        : (`${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey);
+      const fallbackKey: MarchlandBuildingLevelKey = b.isFortressDonzon
+        ? FORTRESS_DONZON_KEY
+        : (`${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey);
+      const hasExactMesh = marchlandLevelPools.has(exactKey);
       const mKey = hasExactMesh ? exactKey : fallbackKey;
-      const mPool = !b.isFortressDonzon ? marchlandLevelPools.get(mKey) : undefined;
+      const mPool = marchlandLevelPools.get(mKey);
 
       // Course-by-course shader construction clipping for active construction sites!
       const bEra = buildingVisualEra(b);
-      // Dedicated L4/L5 meshes (e.g., Keep L4/L5) already have authentic larger footprints/heights — skip artificial lift!
-      const eraLift = hasExactMesh && b.level >= 4 ? 1.0 : b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
+      // Dedicated L4/L5 meshes (e.g., Keep L4/L5, Fortress Donżon) already have authentic larger footprints/heights — skip artificial lift!
+      const eraLift = b.isFortressDonzon || (hasExactMesh && b.level >= 4) ? 1.0 : b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
       if (b.buildProgress < 1 && siteSlotIdx < siteSlots.length) {
         const kind: BuildingKind = b.isFortressDonzon ? 'fortress_donzon' : BUILDING_DEFS[b.type].modelKind;
         const fallbackPool = dynamicBuildingPools.get(kind);

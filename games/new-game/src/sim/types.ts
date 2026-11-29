@@ -146,6 +146,8 @@ export interface BuildingEntity {
   growthTimerS: number;
   /** Active work cycle progress (seconds). */
   cycleTimerS: number;
+  /** Deterministic fractional bonus output accumulator for L2–L5 workshop yield efficiency. */
+  bonusYieldFrac?: number;
   /** Time spent with full yard (triggers bottleneck alert after 60 s). */
   yardFullTimerS: number;
   /** Farm / Vineyard strips behind the building. */

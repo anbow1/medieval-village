@@ -31,7 +31,7 @@ import {
   refreshRegimentStats,
   spawnRegiment,
 } from './combat.ts';
-import { distributeQueuedEquipmentOrders, findKeep } from './economy.ts';
+import { distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -605,19 +605,17 @@ export function executeCommand(
 
     case 'marketTrade': {
       if (cmd.good === 'gold') return { ok: false, reason: 'cannotTradeGold' };
-      const hasMarket = state.buildings.some(
-        (b) => b.side === cmd.side && b.type === 'market' && b.buildProgress >= 1 && b.hp > 0 && !b.paused,
-      );
-      if (!hasMarket) return { ok: false, reason: 'needsMarket' };
+      const rates = getMarketTradeMultipliers(state, cmd.side);
+      if (rates.level <= 0) return { ok: false, reason: 'needsMarket' };
 
       const lot = ECONOMY.marketLotSize;
       const baseUnitPrice = GOOD_VALUE_GOLD[cmd.good];
       if (cmd.action === 'sell') {
         if ((sideState.stock[cmd.good] ?? 0) < lot) return { ok: false, reason: 'insufficientResources' };
         sideState.stock[cmd.good] -= lot;
-        sideState.stock.gold += Math.round(lot * baseUnitPrice * ECONOMY.marketSellMul);
+        sideState.stock.gold += Math.round(lot * baseUnitPrice * rates.sellMul);
       } else {
-        const buyPrice = Math.round(lot * baseUnitPrice * ECONOMY.marketBuyMul);
+        const buyPrice = Math.round(lot * baseUnitPrice * rates.buyMul);
         if (sideState.stock.gold < buyPrice) return { ok: false, reason: 'insufficientResources' };
         sideState.stock.gold -= buyPrice;
         sideState.stock[cmd.good] = (sideState.stock[cmd.good] ?? 0) + lot;
@@ -636,6 +634,8 @@ export function executeCommand(
         return { ok: false, reason: 'armyCapReached' };
       }
 
+      const maxQueueOf = (b: BuildingEntity): number => COMBAT.barracksQueueMax + Math.max(0, b.level - 1);
+
       // Find appropriate recruitment building (Keep for militia, Barracks for infantry/cav, GunFoundry for artillery)
       let trainer: BuildingEntity | null = null;
       if (cmd.buildingId !== undefined) {
@@ -644,18 +644,18 @@ export function executeCommand(
       if (!trainer) {
         if (def.gunFoundryLevel > 0) {
           trainer = state.buildings.find(
-            (b) => b.side === cmd.side && b.type === 'gunFoundry' && b.buildProgress >= 1 && b.hp > 0 && b.level >= def.gunFoundryLevel && b.recruitQueue.length < COMBAT.barracksQueueMax,
+            (b) => b.side === cmd.side && b.type === 'gunFoundry' && b.buildProgress >= 1 && b.hp > 0 && b.level >= def.gunFoundryLevel && b.recruitQueue.length < maxQueueOf(b),
           ) ?? null;
         } else if (def.barracksLevel === 0) {
           trainer = findKeep(state, cmd.side);
         } else {
           trainer = state.buildings.find(
-            (b) => b.side === cmd.side && b.type === 'barracks' && b.buildProgress >= 1 && b.hp > 0 && b.level >= def.barracksLevel && b.recruitQueue.length < COMBAT.barracksQueueMax,
+            (b) => b.side === cmd.side && b.type === 'barracks' && b.buildProgress >= 1 && b.hp > 0 && b.level >= def.barracksLevel && b.recruitQueue.length < maxQueueOf(b),
           ) ?? null;
         }
       }
       if (!trainer) return { ok: false, reason: 'needsBarracks' };
-      if (trainer.recruitQueue.length >= COMBAT.barracksQueueMax) return { ok: false, reason: 'queueFull' };
+      if (trainer.recruitQueue.length >= maxQueueOf(trainer)) return { ok: false, reason: 'queueFull' };
       if (def.gunFoundryLevel > 0 && (trainer.type !== 'gunFoundry' || trainer.level < def.gunFoundryLevel)) {
         return { ok: false, reason: 'needsGunFoundry' };
       }

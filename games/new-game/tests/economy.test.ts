@@ -454,4 +454,93 @@ describe('Stage 6 living town economy & logistics', () => {
     expect(site.buildProgress).toBe(1);
     expect(brew.hp).toBeGreaterThan(0);
   });
+
+  it('gives meaningful upgrade perks across Market spread/tolls, Storehouse logistics, Chapel morale, Watchtower slots, and Workshop bonus yield', async () => {
+    const { getChapelMoraleBonus, getMarketTradeMultipliers, getStorehouseBonuses } = await import('../src/sim/economy.ts');
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 777 });
+    const keep = sim.state.buildings.find((b) => b.side === 0 && b.type === 'keep')!;
+    const stock = sim.state.sides[0].stock;
+    stock.gold = 10000;
+    stock.timber = 500;
+    stock.planks = 200;
+    stock.stone = 500;
+    stock.iron = 200;
+
+    // 1. Market: L1 (60%/160%) -> L3 (78%/132%) -> L5 (90%/112%) narrows buy/sell spread!
+    const mSp = findValidSpot(sim, 'market', keep.x + 18, keep.z, 40);
+    const mRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'market', x: mSp.x, z: mSp.z, yawRad: 0 });
+    expect(mRes.ok).toBe(true);
+    const market = sim.state.buildings.find((b) => b.id === mRes.createdId)!;
+    market.buildProgress = 1;
+
+    const r1 = getMarketTradeMultipliers(sim.state, 0);
+    expect(r1.sellMul).toBeCloseTo(0.6, 5);
+    expect(r1.buyMul).toBeCloseTo(1.6, 5);
+    const gBefore1 = stock.gold;
+    expect(sim.execute({ type: 'marketTrade', side: 0, action: 'buy', good: 'iron' }).ok).toBe(true);
+    const buyCostL1 = gBefore1 - stock.gold;
+    const gBeforeSell1 = stock.gold;
+    expect(sim.execute({ type: 'marketTrade', side: 0, action: 'sell', good: 'iron' }).ok).toBe(true);
+    const sellRevL1 = stock.gold - gBeforeSell1;
+
+    market.level = 3;
+    const r3 = getMarketTradeMultipliers(sim.state, 0);
+    expect(r3.sellMul).toBeGreaterThan(r1.sellMul);
+    expect(r3.buyMul).toBeLessThan(r1.buyMul);
+    const gBefore3 = stock.gold;
+    expect(sim.execute({ type: 'marketTrade', side: 0, action: 'buy', good: 'iron' }).ok).toBe(true);
+    const buyCostL3 = gBefore3 - stock.gold;
+    const gBeforeSell3 = stock.gold;
+    expect(sim.execute({ type: 'marketTrade', side: 0, action: 'sell', good: 'iron' }).ok).toBe(true);
+    const sellRevL3 = stock.gold - gBeforeSell3;
+    expect(buyCostL3).toBeLessThan(buyCostL1);
+    expect(sellRevL3).toBeGreaterThan(sellRevL1);
+
+    // 2. Storehouse L1 -> L4 boosts carrier capacity and logistics speed
+    const sSp = findValidSpot(sim, 'storehouse', keep.x - 18, keep.z, 40);
+    const sRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'storehouse', x: sSp.x, z: sSp.z, yawRad: 0 });
+    expect(sRes.ok).toBe(true);
+    const store = sim.state.buildings.find((b) => b.id === sRes.createdId)!;
+    store.buildProgress = 1;
+    expect(getStorehouseBonuses(sim.state, 0).extraCap).toBe(0);
+    store.level = 4;
+    const sb4 = getStorehouseBonuses(sim.state, 0);
+    expect(sb4.extraCap).toBeGreaterThan(0);
+    expect(sb4.speedMul).toBeGreaterThan(1.1);
+
+    // 3. Chapel L1 -> L3 increases army morale bonus (+6 -> +12)
+    const cSp = findValidSpot(sim, 'chapel', keep.x, keep.z + 20, 40);
+    const cRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'chapel', x: cSp.x, z: cSp.z, yawRad: 0 });
+    expect(cRes.ok).toBe(true);
+    const chapel = sim.state.buildings.find((b) => b.id === cRes.createdId)!;
+    chapel.buildProgress = 1;
+    expect(getChapelMoraleBonus(sim.state, 0)).toBe(6);
+    chapel.level = 3;
+    expect(getChapelMoraleBonus(sim.state, 0)).toBe(12);
+
+    // 4. Bakery L3 produces faster AND yields deterministic bonus bread from the same flour input
+    const bSp = findValidSpot(sim, 'bakery', keep.x, keep.z - 20, 40);
+    const bRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'bakery', x: bSp.x, z: bSp.z, yawRad: 0 });
+    expect(bRes.ok).toBe(true);
+    const bakery = sim.state.buildings.find((b) => b.id === bRes.createdId)!;
+    bakery.buildProgress = 1;
+    bakery.level = 3;
+    bakery.inputs.flour = 10;
+    const worker = sim.state.citizens.find((c) => c.side === 0)!;
+    worker.role = 'worker';
+    worker.assignedBuildingId = bakery.id;
+    worker.x = bakery.x;
+    worker.z = bakery.z;
+    // Measure total bread produced (both in yard and any hauled by carriers to Keep stock)
+    const breadBefore = (stock.bread ?? 0) + (bakery.yard.bread ?? 0);
+    // 4 cycles at L3 (cycleS=5 / 2.3 ≈ 2.17 s -> 10 s completes 4 cycles, consuming 4 flour and yielding 4 + floor(4*0.3)=5 bread!)
+    for (let i = 0; i < 40; i++) sim.step(0.25);
+    const inFlightBread = sim.state.citizens
+      .filter((c) => c.side === 0 && c.carryJob?.good === 'bread')
+      .reduce((sum, c) => sum + (c.carryJob?.amount ?? 0), 0);
+    const flourUsed = 10 - (bakery.inputs.flour ?? 0);
+    const breadMade = (stock.bread ?? 0) + (bakery.yard.bread ?? 0) + inFlightBread - breadBefore;
+    expect(flourUsed).toBeGreaterThanOrEqual(4);
+    expect(breadMade).toBeGreaterThan(flourUsed);
+  });
 });

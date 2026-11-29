@@ -19,7 +19,7 @@ import {
   type UnitDef,
   type UnitTypeId,
 } from '../config.ts';
-import { consumeRationsFromStock, findKeep, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
+import { consumeRationsFromStock, findKeep, getChapelMoraleBonus, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type {
@@ -367,7 +367,9 @@ export function refreshRegimentStats(state: SimWorldState, reg: RegimentEntity):
   let maxM = def.morale + reg.veteranTier * COMBAT.vetMaxMoraleBonusPerTier;
   if (!reg.captainAlive && def.unitClass !== 'siege') maxM -= COMBAT.missingCaptainMaxMoralePenalty;
   if (isNearArmyCaptain(state, reg)) maxM += ARMY_CAPTAIN.moraleBonus;
-  if (sideState?.hasChapel) maxM += ECONOMY.chapelMoraleBonus;
+  const chapelBonus = getChapelMoraleBonus(state, reg.side);
+  if (chapelBonus > 0) maxM += chapelBonus;
+  else if (sideState?.hasChapel) maxM += ECONOMY.chapelMoraleBonus;
   if (sideState?.hasCathedral) maxM += GREAT.cathedralMorale;
   if (sideState?.armyStarving && !reg.noUpkeep) maxM -= ECONOMY.starvingArmyMoralePenalty;
   if (sideState?.unpaidPenaltyActive && !reg.noUpkeep) maxM -= COMBAT.unpaidMoralePenalty;
@@ -513,13 +515,14 @@ function applyDamageToRegiment(
   return killed;
 }
 
-/** Checks & advances recruitment queues at Keep, Barracks, and Gun Foundry. */
+/** Checks & advances recruitment queues at Keep, Barracks, and Gun Foundry (faster at higher levels). */
 function stepRecruitmentQueues(state: SimWorldState, dtS: number): void {
   for (const b of state.buildings) {
     if (b.hp <= 0 || b.buildProgress < 1 || b.recruitQueue.length === 0) continue;
     const head = b.recruitQueue[0]!;
     if (head.arrivedCrew >= head.neededCrew) {
-      head.trainTimerS += dtS;
+      const speedMul = ECONOMY.recruitSpeedByLevel[Math.max(0, Math.min(4, b.level - 1))]!;
+      head.trainTimerS += dtS * speedMul;
       if (head.trainTimerS >= 2.0) {
         const fx = Math.sin(b.yawRad);
         const fz = Math.cos(b.yawRad);
@@ -634,9 +637,10 @@ function stepFortifications(state: SimWorldState, dtS: number, terrain: TerrainF
     } else if (b.garrisonCount > 0 && b.garrisonType) {
       const uDef = UNIT_DEFS[b.garrisonType];
       if (!uDef.ranged) continue;
-      rangeM = uDef.ranged.maxRangeM + ECONOMY.watchtowerRangeBonusM;
-      // FPS/marchland stepTowers: garrisoned men fire one after another from the battlements
-      reloadS = uDef.ranged.reloadS / Math.max(1, b.garrisonCount);
+      const wIdx = Math.max(0, Math.min(4, b.level - 1));
+      rangeM = uDef.ranged.maxRangeM + ECONOMY.watchtowerRangeBonusByLevel[wIdx]!;
+      // Garrisoned men fire one after another from the battlements (faster from higher stone towers)
+      reloadS = uDef.ranged.reloadS / (Math.max(1, b.garrisonCount) * ECONOMY.watchtowerFireRateByLevel[wIdx]!);
       dmg = uDef.ranged.damage;
       ap = uDef.ranged.armorPierce;
       shots = 1;
@@ -1003,9 +1007,15 @@ export function stepCombat(
     if (reg.chargeTimerS > 0) reg.chargeTimerS = Math.max(0, reg.chargeTimerS - dtS);
     if ((reg.aiShieldWallTimerS ?? 0) > 0) reg.aiShieldWallTimerS = Math.max(0, (reg.aiShieldWallTimerS ?? 0) - dtS);
 
-    // 1. Active refitting (20 s stationary near barracks)
+    // 1. Active refitting (20 s base stationary near barracks, accelerated by Barracks level)
     if (reg.refittingTo !== null) {
-      reg.refitTimerS += dtS;
+      let bestBarLvl = 1;
+      for (const b of state.buildings) {
+        if (b.side === reg.side && b.type === 'barracks' && b.buildProgress >= 1 && b.hp > 0 && Math.hypot(b.x - reg.x, b.z - reg.z) <= 28) {
+          if (b.level > bestBarLvl) bestBarLvl = b.level;
+        }
+      }
+      reg.refitTimerS += dtS * ECONOMY.recruitSpeedByLevel[Math.max(0, Math.min(4, bestBarLvl - 1))]!;
       reg.currentSpeedMs = 0;
       if (reg.refitTimerS >= COMBAT.refitDurationS) {
         const newDef = UNIT_DEFS[reg.refittingTo];
@@ -1236,7 +1246,8 @@ export function stepCombat(
           reg.order = null;
         } else if (Math.hypot(tb.x - reg.x, tb.z - reg.z) <= 8.5) {
           if (tb.type === 'watchtower' && isWatchtowerGarrisonUnit(reg.unitType)) {
-            let room = ECONOMY.watchtowerGarrisonCap - tb.garrisonCount;
+            const towerCap = ECONOMY.watchtowerGarrisonByLevel[Math.max(0, Math.min(4, tb.level - 1))]!;
+            let room = towerCap - tb.garrisonCount;
             if (room > 0 && (tb.garrisonType === null || tb.garrisonType === reg.unitType)) {
               // FPS/marchland stepGarrisoning: transfer up to `room` (max 4) soldiers into the tower; the rest stay outside!
               // Take from the rear ranks first so slot 0 (Captain) remains with the remaining soldiers outside if any stay.

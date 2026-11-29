@@ -96,24 +96,30 @@ export class ForestGrid {
     return true;
   }
 
-  /** Advances sapling regrowth (2x faster within 42 m of an active Forester's Hut). Returns true if any tree matured. */
+  /** Advances sapling regrowth (scaled radius & regrowth speed by Forester's Hut level). Returns true if any tree matured. */
   stepRegrowth(trees: readonly TreeEntity[], buildings: readonly BuildingEntity[], dtS: number): boolean {
-    const foresters: BuildingEntity[] = [];
+    const foresters: { x: number; z: number; radSq: number; regrowMul: number }[] = [];
     for (const b of buildings) {
       if (b.type === 'forester' && b.buildProgress >= 1 && !b.paused && b.hp > 0) {
-        foresters.push(b);
+        const idx = Math.max(0, Math.min(4, b.level - 1));
+        const r = ECONOMY.foresterRadiusByLevel[idx]!;
+        foresters.push({
+          x: b.x,
+          z: b.z,
+          radSq: r * r,
+          regrowMul: ECONOMY.foresterRegrowMulByLevel[idx]!,
+        });
       }
     }
 
     let changed = false;
-    const fRadSq = ECONOMY.foresterRadiusM * ECONOMY.foresterRadiusM;
     for (const t of trees) {
       if (t.state === 'stump') {
-        // Forester automatically plants saplings at bare stumps within 42 m
+        // Forester automatically plants saplings at bare stumps within its level-scaled radius
         for (const f of foresters) {
           const dx = t.x - f.x;
           const dz = t.z - f.z;
-          if (dx * dx + dz * dz <= fRadSq) {
+          if (dx * dx + dz * dz <= f.radSq) {
             t.state = 'sapling';
             t.regrowTimerS = ECONOMY.saplingRegrowS;
             changed = true;
@@ -128,9 +134,8 @@ export class ForestGrid {
       for (const f of foresters) {
         const dx = t.x - f.x;
         const dz = t.z - f.z;
-        if (dx * dx + dz * dz <= fRadSq) {
-          speed = ECONOMY.foresterRegrowMultiplier;
-          break;
+        if (dx * dx + dz * dz <= f.radSq && f.regrowMul > speed) {
+          speed = f.regrowMul;
         }
       }
       t.regrowTimerS -= dtS * speed;

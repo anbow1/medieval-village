@@ -54,6 +54,67 @@ export function greatTaxFactor(state: SimWorldState, side: SideId): number {
   return state.sides[side]?.hasTownHall ? GREAT.townHallGoldMultiplier : 1.0;
 }
 
+/** Returns Market sell/buy price multipliers based on the side's highest active completed Market level (L1–L5). */
+export function getMarketTradeMultipliers(
+  state: SimWorldState,
+  side: SideId,
+): { level: number; sellMul: number; buyMul: number } {
+  let bestLevel = 0;
+  for (const b of state.buildings) {
+    if (b.side === side && b.type === 'market' && b.buildProgress >= 1 && b.hp > 0 && !b.paused) {
+      if (b.level > bestLevel) bestLevel = b.level;
+    }
+  }
+  const idx = Math.max(0, Math.min(4, (bestLevel || 1) - 1));
+  return {
+    level: bestLevel,
+    sellMul: ECONOMY.marketSellMulByLevel[idx]!,
+    buyMul: ECONOMY.marketBuyMulByLevel[idx]!,
+  };
+}
+
+/** Returns carrier cargo bonus & logistics speed multiplier from the side's highest active Storehouse level (L1–L5). */
+export function getStorehouseBonuses(
+  state: SimWorldState,
+  side: SideId,
+): { level: number; extraCap: number; speedMul: number } {
+  let bestLevel = 0;
+  for (const b of state.buildings) {
+    if (b.side === side && b.type === 'storehouse' && b.buildProgress >= 1 && b.hp > 0 && !b.paused) {
+      if (b.level > bestLevel) bestLevel = b.level;
+    }
+  }
+  if (bestLevel <= 0) return { level: 0, extraCap: 0, speedMul: 1.0 };
+  const idx = Math.max(0, Math.min(4, bestLevel - 1));
+  return {
+    level: bestLevel,
+    extraCap: ECONOMY.storehouseCarrierBonusByLevel[idx]!,
+    speedMul: ECONOMY.storehouseSpeedMulByLevel[idx]!,
+  };
+}
+
+/** Returns army morale bonus from the side's highest active Chapel level (0 if none, +6..+18 for L1..L5). */
+export function getChapelMoraleBonus(state: SimWorldState, side: SideId): number {
+  let bestLevel = 0;
+  for (const b of state.buildings) {
+    if (b.side === side && b.type === 'chapel' && b.buildProgress >= 1 && b.hp > 0 && !b.paused) {
+      if (b.level > bestLevel) bestLevel = b.level;
+    }
+  }
+  if (bestLevel <= 0) return 0;
+  return ECONOMY.chapelMoraleByLevel[Math.max(0, Math.min(4, bestLevel - 1))]!;
+}
+
+/** Scaled per-good input capacity for a workshop at level 1–5. */
+export function getWorkshopInputMax(level: number): number {
+  return ECONOMY.workshopInputMaxByLevel[Math.max(0, Math.min(4, level - 1))]!;
+}
+
+/** Scaled total output yard capacity for a workshop/gatherer at level 1–5. */
+export function getWorkshopYardMax(level: number): number {
+  return ECONOMY.workshopYardMaxByLevel[Math.max(0, Math.min(4, level - 1))]!;
+}
+
 export interface ProductionRateEntry {
   readonly good: GoodId;
   readonly stock: number;
@@ -466,7 +527,8 @@ function findSourceForGood(
 function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
   const side = c.side;
   const sideState = state.sides[side];
-  const carryCap = TRANSPORT_LEVELS[(sideState.transportLevel ?? 1) - 1]!.capacity;
+  const storeBonus = getStorehouseBonuses(state, side);
+  const carryCap = TRANSPORT_LEVELS[(sideState.transportLevel ?? 1) - 1]!.capacity + storeBonus.extraCap;
   const buildings = state.buildings;
 
   // Count in-flight reservations per (toBuildingId, good) so carriers don't pile 5 trips onto one slot
@@ -622,10 +684,11 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.paused) continue;
     const recipe = BUILDING_DEFS[b.type].recipe;
     if (!recipe) continue;
-    if (totalMapUnits(b.yard) >= ECONOMY.workshopYardMax) continue;
+    if (totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) continue;
+    const inputCap = getWorkshopInputMax(b.level);
     for (const g of Object.keys(recipe.inputs) as GoodId[]) {
       const have = (b.inputs[g] ?? 0) + getReserved(b.id, g);
-      const need = ECONOMY.workshopInputMax - have;
+      const need = inputCap - have;
       if (need < 1) continue;
       const empty = (b.inputs[g] ?? 0) < (recipe.inputs[g] ?? 1);
       const dist = Math.hypot(b.x - c.x, b.z - c.z);
@@ -893,7 +956,9 @@ export function stepEconomy(
           };
         };
         const tLevel = state.sides[c.side].transportLevel ?? 1;
-        let carrierPace = TRANSPORT_LEVELS[tLevel - 1]!.pace;
+        const storeBonus = getStorehouseBonuses(state, c.side);
+        let carrierPace = TRANSPORT_LEVELS[tLevel - 1]!.pace * storeBonus.speedMul;
+        const transferReqS = ECONOMY.carrierTransferS / storeBonus.speedMul;
         // Cart & wagon road spacing: slow slightly if trailing another carrier closer than barrowGapM/wagonGapM
         if (tLevel >= 2) {
           const minGap = tLevel >= 3 ? CART_SPACING.wagonGapM : CART_SPACING.barrowGapM;
@@ -919,7 +984,7 @@ export function stepEconomy(
           if (arrived) {
             c.yawRad = Math.atan2(fromB.x - c.x, fromB.z - c.z);
             job.transferTimerS += dtS;
-            if (job.transferTimerS >= ECONOMY.carrierTransferS) {
+            if (job.transferTimerS >= transferReqS) {
               job.pickedUp = true;
               job.transferTimerS = 0;
               c.carryingGood = job.good;
@@ -933,7 +998,7 @@ export function stepEconomy(
           if (arrived) {
             c.yawRad = Math.atan2(toB.x - c.x, toB.z - c.z);
             job.transferTimerS += dtS;
-            if (job.transferTimerS >= ECONOMY.carrierTransferS) {
+            if (job.transferTimerS >= transferReqS) {
               // Deposit into destination!
               if (job.forConstruction) {
                 toB.buildCostDelivered[job.good] = (toB.buildCostDelivered[job.good] ?? 0) + job.amount;
@@ -995,15 +1060,18 @@ export function stepEconomy(
       // Specialized walking gatherers: Woodcutter & Fisher
       if (shop.type === 'woodcutter') {
         workerAtShop.set(shop.id, c);
-        if (totalMapUnits(shop.yard) >= ECONOMY.workshopYardMax) {
+        const lvlIdx = Math.max(0, Math.min(4, shop.level - 1));
+        const fellRadius = ECONOMY.woodcutterFellRadiusByLevel[lvlIdx]!;
+        const timberYield = ECONOMY.woodcutterTimberByLevel[lvlIdx]!;
+        if (totalMapUnits(shop.yard) >= getWorkshopYardMax(shop.level)) {
           shop.status = 'yardFull';
           c.workPhase = 'atShop';
           continue;
         }
         if (c.workPhase === 'atShop') {
           const tree =
-            forest.nearestMatureTree(state.trees, shop.x, shop.z, ECONOMY.woodcutterFellRadiusM, true) ??
-            forest.nearestMatureTree(state.trees, shop.x, shop.z, ECONOMY.woodcutterFellRadiusM * 2, true);
+            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius, true) ??
+            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius * 2, true);
           if (!tree) {
             shop.status = 'idle';
             continue;
@@ -1033,14 +1101,15 @@ export function stepEconomy(
             }
             c.workTargetTreeId = null;
             c.carryingGood = 'timber';
-            c.carryingAmount = ECONOMY.woodcutterTimberPerTree;
+            c.carryingAmount = timberYield;
             c.workPhase = 'returning';
           }
         } else if (c.workPhase === 'returning') {
           shop.status = 'working';
           if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, true, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
-            shop.yard.timber = (shop.yard.timber ?? 0) + ECONOMY.woodcutterTimberPerTree;
-            recordProduced(state.sides[c.side], 'timber', ECONOMY.woodcutterTimberPerTree);
+            const delivered = c.carryingAmount > 0 ? c.carryingAmount : timberYield;
+            shop.yard.timber = (shop.yard.timber ?? 0) + delivered;
+            recordProduced(state.sides[c.side], 'timber', delivered);
             c.carryingGood = null;
             c.carryingAmount = 0;
             c.workPhase = 'atShop';
@@ -1051,7 +1120,9 @@ export function stepEconomy(
       }
 
       if (shop.type === 'fisher') {
-        if (totalMapUnits(shop.yard) >= ECONOMY.workshopYardMax) {
+        const lvlIdx = Math.max(0, Math.min(4, shop.level - 1));
+        const fishYield = ECONOMY.fisherFishByLevel[lvlIdx]!;
+        if (totalMapUnits(shop.yard) >= getWorkshopYardMax(shop.level)) {
           shop.status = 'yardFull';
           c.workPhase = 'atShop';
           continue;
@@ -1071,13 +1142,14 @@ export function stepEconomy(
           c.workTimerS += dtS * speedMul;
           if (c.workTimerS >= ECONOMY.fisherTripS) {
             c.carryingGood = 'fish';
-            c.carryingAmount = ECONOMY.fisherFishPerTrip;
+            c.carryingAmount = fishYield;
             c.workPhase = 'returning';
           }
         } else if (c.workPhase === 'returning') {
           if (moveCitizenToward(c, shop.x, shop.z, dtS, nav, true, BUILDING_DEFS[shop.type].radiusM + 1.1)) {
-            shop.yard.fish = (shop.yard.fish ?? 0) + ECONOMY.fisherFishPerTrip;
-            recordProduced(state.sides[c.side], 'fish', ECONOMY.fisherFishPerTrip);
+            const delivered = c.carryingAmount > 0 ? c.carryingAmount : fishYield;
+            shop.yard.fish = (shop.yard.fish ?? 0) + delivered;
+            recordProduced(state.sides[c.side], 'fish', delivered);
             c.carryingGood = null;
             c.carryingAmount = 0;
             c.workPhase = 'atShop';
@@ -1363,10 +1435,11 @@ export function stepEconomy(
       continue;
     }
 
-    // Keep passive tax & Keep crew food consumption
+    // Keep passive tax (scales with Keep level) & Keep crew food consumption
     if (b.type === 'keep') {
       b.status = 'working';
-      const keepGold = (ECONOMY.keepTaxPerMin / 60) * dtS;
+      const keepTaxPerMin = ECONOMY.keepTaxPerMinByLevel[Math.max(0, Math.min(4, b.level - 1))]!;
+      const keepGold = (keepTaxPerMin / 60) * dtS;
       sideState.stock.gold += keepGold;
       recordProduced(sideState, 'gold', keepGold);
       const crewRations = (b.residents * ECONOMY.residentRationsPerMin / 60) * dtS;
@@ -1374,9 +1447,10 @@ export function stepEconomy(
       continue;
     }
 
-    // House: food, wine, tax (Town Hall +25%), newcomers (Well 0.75x & Cathedral 0.75x)
+    // House: food, wine, tax (scales with house level + Town Hall +25%), newcomers (Well radius/speed by level & Cathedral 0.75x)
     if (b.type === 'house') {
-      const cap = ECONOMY.houseCapacityByLevel[b.level - 1]!;
+      const lvlIdx = Math.max(0, Math.min(4, b.level - 1));
+      const cap = ECONOMY.houseCapacityByLevel[lvlIdx]!;
       const eatRations = (b.residents * ECONOMY.residentRationsPerMin / 60) * dtS;
       if (b.houseFoodRations >= eatRations) {
         b.houseFoodRations -= eatRations;
@@ -1397,6 +1471,7 @@ export function stepEconomy(
         b.status = 'working';
         const tax =
           (b.residents * ECONOMY.taxPerFedPersonPerMin / 60) *
+          ECONOMY.houseTaxMulByLevel[lvlIdx]! *
           (hasWine ? ECONOMY.wineTaxMultiplier : 1.0) *
           greatTaxFactor(state, b.side) *
           dtS;
@@ -1404,18 +1479,20 @@ export function stepEconomy(
         recordProduced(sideState, 'gold', tax);
 
         if (b.residents < cap) {
-          let nearWell = false;
-          const wrSq = ECONOMY.wellRadiusM * ECONOMY.wellRadiusM;
+          let bestWellMul = 1.0;
           for (const w of wells) {
-            if (w.side === b.side && (w.x - b.x) * (w.x - b.x) + (w.z - b.z) * (w.z - b.z) <= wrSq) {
-              nearWell = true;
-              break;
+            if (w.side !== b.side) continue;
+            const wIdx = Math.max(0, Math.min(4, w.level - 1));
+            const wr = ECONOMY.wellRadiusByLevel[wIdx]!;
+            if ((w.x - b.x) * (w.x - b.x) + (w.z - b.z) * (w.z - b.z) <= wr * wr) {
+              const wMul = ECONOMY.wellGrowthMulByLevel[wIdx]!;
+              if (wMul < bestWellMul) bestWellMul = wMul;
             }
           }
           const interval =
             ECONOMY.newcomerIntervalS *
             (hasWine ? ECONOMY.wineGrowthMultiplier : 1.0) *
-            (nearWell ? ECONOMY.wellGrowthMultiplier : 1.0) *
+            bestWellMul *
             (sideState.hasCathedral ? GREAT.cathedralGrowthMultiplier : 1.0);
           b.growthTimerS += dtS;
           if (b.growthTimerS >= interval) {
@@ -1436,9 +1513,21 @@ export function stepEconomy(
       continue;
     }
 
+    // Market: L2+ Weigh-House / Cloth Hall generates passive stall & guild toll income while active!
+    if (b.type === 'market') {
+      const tollPerMin = ECONOMY.marketTollPerMinByLevel[Math.max(0, Math.min(4, b.level - 1))]!;
+      if (tollPerMin > 0) {
+        const tollGold = (tollPerMin / 60) * dtS;
+        sideState.stock.gold += tollGold;
+        recordProduced(sideState, 'gold', tollGold);
+      }
+      b.status = 'working';
+      continue;
+    }
+
     if (b.type === 'woodcutter' || b.type === 'fisher') {
       if (!workerAtShop.has(b.id)) b.status = 'noWorker';
-      if (totalMapUnits(b.yard) >= ECONOMY.workshopYardMax) {
+      if (totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) {
         b.status = 'yardFull';
         b.yardFullTimerS += dtS;
       } else {
@@ -1447,17 +1536,18 @@ export function stepEconomy(
       continue;
     }
 
-    // Farm & Vineyard strip lifecycle
+    // Farm & Vineyard strip lifecycle (strips, ripening speed, and per-strip harvest yield scale with level!)
     if (b.type === 'farm' || b.type === 'vineyard') {
       const worker = workerAtShop.get(b.id);
       const isVine = b.type === 'vineyard';
-      const targetStrips = ECONOMY.farmStripsByLevel[b.level - 1]!;
+      const lvlIdx = Math.max(0, Math.min(4, b.level - 1));
+      const targetStrips = ECONOMY.farmStripsByLevel[lvlIdx]!;
       while (b.strips.length < targetStrips) {
         b.strips.push({ phase: 'uncleared', timerS: 0, growth01: 0 });
       }
 
-      // Passive ripening of growing strips happens regardless of farmer presence!
-      const growS = isVine ? ECONOMY.vineyardGrowS : ECONOMY.farmGrowS;
+      // Passive ripening of growing strips happens regardless of farmer presence (faster at higher levels)!
+      const growS = (isVine ? ECONOMY.vineyardGrowS : ECONOMY.farmGrowS) / ECONOMY.cropGrowSpeedByLevel[lvlIdx]!;
       for (const st of b.strips) {
         if (st.phase === 'growing') {
           st.timerS += dtS;
@@ -1474,7 +1564,7 @@ export function stepEconomy(
         b.status = 'noWorker';
         continue;
       }
-      if (totalMapUnits(b.yard) >= ECONOMY.workshopYardMax) {
+      if (totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) {
         b.status = 'yardFull';
         b.yardFullTimerS += dtS;
         continue;
@@ -1483,7 +1573,7 @@ export function stepEconomy(
 
       const home = buildingById.get(worker.homeBuildingId);
       const speedMul =
-        ECONOMY.levelSpeedMul[b.level - 1]! *
+        ECONOMY.levelSpeedMul[lvlIdx]! *
         (home?.hungry ? ECONOMY.hungryWorkSpeedMul : 1.0) *
         greatWorkSpeedFactor(state, b.side) *
         (b.side !== 0 ? aiProdMul : 1.0);
@@ -1520,12 +1610,14 @@ export function stepEconomy(
           active.timerS = 0;
           active.growth01 = 0;
           if (isVine) {
-            b.yard.grapes = (b.yard.grapes ?? 0) + ECONOMY.vineyardGrapesPerStrip;
-            recordProduced(sideState, 'grapes', ECONOMY.vineyardGrapesPerStrip);
+            const grapesYield = ECONOMY.vineyardGrapesByLevel[lvlIdx]!;
+            b.yard.grapes = (b.yard.grapes ?? 0) + grapesYield;
+            recordProduced(sideState, 'grapes', grapesYield);
             active.phase = 'growing'; // Vines never re-sow!
           } else {
-            b.yard.grain = (b.yard.grain ?? 0) + ECONOMY.farmGrainPerStrip;
-            recordProduced(sideState, 'grain', ECONOMY.farmGrainPerStrip);
+            const grainYield = ECONOMY.farmGrainByLevel[lvlIdx]!;
+            b.yard.grain = (b.yard.grain ?? 0) + grainYield;
+            recordProduced(sideState, 'grain', grainYield);
             active.phase = 'sowing';
           }
         }
@@ -1545,7 +1637,7 @@ export function stepEconomy(
         b.status = 'noWorker';
         continue;
       }
-      if (totalMapUnits(b.yard) >= ECONOMY.workshopYardMax) {
+      if (totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) {
         b.status = 'yardFull';
         b.yardFullTimerS += dtS;
         continue;
@@ -1565,9 +1657,10 @@ export function stepEconomy(
         continue;
       }
 
+      const lvlIdx = Math.max(0, Math.min(4, b.level - 1));
       const home = buildingById.get(worker.homeBuildingId);
       const speedMul =
-        ECONOMY.levelSpeedMul[b.level - 1]! *
+        ECONOMY.levelSpeedMul[lvlIdx]! *
         (home?.hungry ? ECONOMY.hungryWorkSpeedMul : 1.0) *
         greatWorkSpeedFactor(state, b.side) *
         (b.side !== 0 ? aiProdMul : 1.0);
@@ -1581,9 +1674,19 @@ export function stepEconomy(
           b.inputs[g] = Math.max(0, (b.inputs[g] ?? 0) - req);
           recordConsumed(sideState, g, req);
         }
+        // Deterministic bonus output efficiency on L2–L5 (more output from the same inputs!)
+        const bonusRate = ECONOMY.levelOutputBonus[lvlIdx]!;
+        let extraUnits = 0;
+        if (bonusRate > 0) {
+          const acc = (b.bonusYieldFrac ?? 0) + bonusRate;
+          extraUnits = Math.floor(acc + 1e-9);
+          b.bonusYieldFrac = acc - extraUnits;
+        }
         let totalOut = 0;
-        for (const g of Object.keys(def.recipe.outputs) as GoodId[]) {
-          const out = def.recipe.outputs[g] ?? 0;
+        const outKeys = Object.keys(def.recipe.outputs) as GoodId[];
+        for (let oi = 0; oi < outKeys.length; oi++) {
+          const g = outKeys[oi]!;
+          const out = (def.recipe.outputs[g] ?? 0) + (oi === 0 ? extraUnits : 0);
           totalOut += out;
           if (g === 'gold') {
             sideState.stock.gold += out;

@@ -149,6 +149,8 @@ function resolveSurfaceTag(matName: string): {
 }
 
 export const WINDMILL_SAILS_KEY = 'windmill_sails' as const;
+export const WALL_SEGMENT_KEY = 'wall_segment' as const;
+export const FORTRESS_DONZON_KEY = 'fortress_donzon' as const;
 export const WINDMILL_SAIL_PIVOT: readonly [number, number, number] = [0, 6.9, 2.0];
 
 function isUnderSailsNode(obj: Object3D): boolean {
@@ -266,7 +268,52 @@ function convertMarchlandGlbToBuildingGeometry(
   return merged;
 }
 
-export type MarchlandBuildingLevelKey = `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}` | typeof WINDMILL_SAILS_KEY;
+export type MarchlandBuildingLevelKey =
+  | `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}`
+  | typeof WINDMILL_SAILS_KEY
+  | typeof WALL_SEGMENT_KEY
+  | typeof FORTRESS_DONZON_KEY;
+
+/** Cuts out triangles whose XZ centroid lies inside `box` (ported from anbow1/marchland townView.ts for fortress_1.glb Donżon). */
+function cutOutGeometryXZ(
+  source: BufferGeometry,
+  box: { readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number },
+): BufferGeometry | null {
+  const g = source.index ? source.toNonIndexed() : source;
+  const pos = g.getAttribute('position');
+  if (!pos || pos.count < 3) return null;
+  const keptTris: number[] = [];
+  for (let t = 0; t + 2 < pos.count; t += 3) {
+    const cx = (pos.getX(t) + pos.getX(t + 1) + pos.getX(t + 2)) / 3;
+    const cz = (pos.getZ(t) + pos.getZ(t + 1) + pos.getZ(t + 2)) / 3;
+    if (cx >= box.minX && cx <= box.maxX && cz >= box.minZ && cz <= box.maxZ) {
+      keptTris.push(t);
+    }
+  }
+  if (keptTris.length === 0) return null;
+  const out = new BufferGeometry();
+  const outCount = keptTris.length * 3;
+  for (const attrName of ['position', 'normal', 'uv', 'uv1', 'color'] as const) {
+    const srcAttr = g.getAttribute(attrName);
+    if (!srcAttr) continue;
+    const itemSize = srcAttr.itemSize;
+    const arr = new Float32Array(outCount * itemSize);
+    for (let i = 0; i < keptTris.length; i++) {
+      const t = keptTris[i]!;
+      for (let v = 0; v < 3; v++) {
+        const dstBase = (i * 3 + v) * itemSize;
+        const srcIdx = t + v;
+        arr[dstBase] = srcAttr.getX(srcIdx);
+        if (itemSize >= 2) arr[dstBase + 1] = srcAttr.getY(srcIdx);
+        if (itemSize >= 3) arr[dstBase + 2] = srcAttr.getZ(srcIdx);
+      }
+    }
+    out.setAttribute(attrName, new Float32BufferAttribute(arr, itemSize));
+  }
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
 
 /** Exact local-space chimney & flagpole coordinates for each Keep tier (L1..L5) so smoke & faction banners sit flush! */
 export interface KeepLevelMetric {
@@ -2243,5 +2290,76 @@ export async function loadMarchlandBuildingLevels(
   };
 
   await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
+
+  // Load sculpted stone curtain wall segment (LucasPresoto `wall.glb`, exact 2.08 m cell + 2 m slope plinth!)
+  try {
+    const wallGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/wall.glb'), 12000);
+    const wallGeo = convertMarchlandGlbToBuildingGeometry(wallGltf.scene, 'all');
+    if (wallGeo) {
+      wallGeo.computeBoundingBox();
+      wallGeo.computeBoundingSphere();
+      result.set(WALL_SEGMENT_KEY, wallGeo);
+    }
+    wallGltf.scene.traverse((o) => {
+      if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+    });
+  } catch {
+    // Fall back gracefully to base wall_segment_lod0.glb
+  }
+
+  // On `high` quality, also load Buckstone Castle (`keep_1.glb`) for Keep L3 and Medieval Castle Donżon (`fortress_1.glb`) for Mission 5–6!
+  if (quality === 'high') {
+    await Promise.all([
+      (async () => {
+        try {
+          const keepGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/keep_1.glb'), 15000);
+          const keepGeo = convertMarchlandGlbToBuildingGeometry(keepGltf.scene, 'all');
+          if (keepGeo) {
+            keepGeo.computeBoundingBox();
+            const bb = keepGeo.boundingBox!;
+            const cx = (bb.min.x + bb.max.x) * 0.5;
+            const cz = (bb.min.z + bb.max.z) * 0.5;
+            keepGeo.translate(-cx, -bb.min.y, -cz);
+            keepGeo.scale(0.58, 0.58, 0.58);
+            keepGeo.computeBoundingBox();
+            keepGeo.computeBoundingSphere();
+            result.set('keep_3', keepGeo);
+          }
+          keepGltf.scene.traverse((o) => {
+            if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+          });
+        } catch {
+          // Keep procedural keep_3 fallback
+        }
+      })(),
+      (async () => {
+        try {
+          const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);
+          const fortGeo = convertMarchlandGlbToBuildingGeometry(fortGltf.scene, 'all');
+          if (fortGeo) {
+            const donjon = cutOutGeometryXZ(fortGeo, { minX: -19, maxX: 18, minZ: -46, maxZ: -8 });
+            fortGeo.dispose();
+            if (donjon) {
+              donjon.computeBoundingBox();
+              const bb = donjon.boundingBox!;
+              const cx = (bb.min.x + bb.max.x) * 0.5;
+              const cz = (bb.min.z + bb.max.z) * 0.5;
+              donjon.translate(-cx, -bb.min.y, -cz);
+              donjon.scale(0.52, 0.52, 0.52);
+              donjon.computeBoundingBox();
+              donjon.computeBoundingSphere();
+              result.set(FORTRESS_DONZON_KEY, donjon);
+            }
+          }
+          fortGltf.scene.traverse((o) => {
+            if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+          });
+        } catch {
+          // Keep base fortress_donzon_lod0.glb fallback
+        }
+      })(),
+    ]);
+  }
+
   return result;
 }
