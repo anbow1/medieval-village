@@ -21,6 +21,7 @@ export const CELL_GATE_S0 = 1 << 4;
 export const CELL_GATE_S1 = 1 << 5;
 export const CELL_WALL = 1 << 6;
 export const CELL_GATE_S2 = 1 << 7;
+export const CELL_TRACK = 1 << 8;
 
 /**
  * Canonical solid masonry/plinth collision radius for a building, shared by BOTH the 2 m A* NavGrid
@@ -43,9 +44,9 @@ export class NavGrid {
   readonly cellM = PATH_CELL_M;
   readonly halfM: number;
   /** Static base flags (water + impassable steep/mountain terrain). */
-  private readonly baseFlags: Uint8Array;
-  /** Live flags combining static terrain + dynamic roads, forests, buildings, walls, and gates. */
-  readonly flags: Uint8Array;
+  private readonly baseFlags: Uint16Array;
+  /** Live flags combining static terrain + dynamic roads, dirt tracks, forests, buildings, walls, and gates. */
+  readonly flags: Uint16Array;
   /** 2-cell Chebyshev clearance to nearest water/wall/blocked cell (0=blocked, 1=adjacent, 2=2 cells, 3=open). */
   readonly clearance: Uint8Array;
   /** Incremented whenever dynamic nav flags rebuild (used by crossing queue & route caches). */
@@ -68,8 +69,8 @@ export class NavGrid {
     this.n = Math.round(terrain.config.sizeM / PATH_CELL_M);
     this.halfM = terrain.halfSizeM;
     const total = this.n * this.n;
-    this.baseFlags = new Uint8Array(total);
-    this.flags = new Uint8Array(total);
+    this.baseFlags = new Uint16Array(total);
+    this.flags = new Uint16Array(total);
     this.clearance = new Uint8Array(total);
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
@@ -185,9 +186,15 @@ export class NavGrid {
       }
     }
 
-    // 2. Roads (1.4x walk speed, also clears forest flag along road corridor; skip staked planned roads until paved)
+    // 2a. Free dirt tracks (1.2x walk speed, cleared of forest cover; never overwrites paved road)
     for (const rd of roads) {
-      if (rd.planned) continue;
+      if (rd.planned || !rd.track) continue;
+      this.stampTrack(rd.x0, rd.z0, rd.x1, rd.z1, rd.widthM);
+    }
+
+    // 2b. Paved stone roads (1.4x walk speed, clears forest flag & overrides tracks; skip staked planned roads until paved)
+    for (const rd of roads) {
+      if (rd.planned || rd.track) continue;
       this.stampRoad(rd.x0, rd.z0, rd.x1, rd.z1, rd.widthM);
     }
 
@@ -261,6 +268,35 @@ export class NavGrid {
     }
   }
 
+  stampTrack(x0: number, z0: number, x1: number, z1: number, widthM = 2.6): void {
+    const len = Math.hypot(x1 - x0, z1 - z0);
+    const steps = Math.max(1, Math.ceil(len / 1.0));
+    const halfW = Math.max(1.1, widthM * 0.5);
+    const radCells = Math.ceil(halfW / this.cellM);
+    const n = this.n;
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const px = x0 + (x1 - x0) * t;
+      const pz = z0 + (z1 - z0) * t;
+      const cgx = this.worldToCell(px);
+      const cgz = this.worldToCell(pz);
+      for (let dz = -radCells; dz <= radCells; dz++) {
+        const gz = cgz + dz;
+        if (gz < 0 || gz >= n) continue;
+        for (let dx = -radCells; dx <= radCells; dx++) {
+          const gx = cgx + dx;
+          if (gx < 0 || gx >= n) continue;
+          const idx = gz * n + gx;
+          if ((this.flags[idx]! & (CELL_WATER | CELL_ROAD)) !== 0) continue;
+          const d = Math.hypot(this.cellToWorld(gx) - px, this.cellToWorld(gz) - pz);
+          if (d <= halfW) {
+            this.flags[idx] = (this.flags[idx]! & ~CELL_FOREST) | CELL_TRACK;
+          }
+        }
+      }
+    }
+  }
+
   private stampCircleFlag(cx: number, cz: number, rM: number, flag: number): void {
     const radCells = Math.ceil(rM / this.cellM);
     const cgx = this.worldToCell(cx);
@@ -299,12 +335,23 @@ export class NavGrid {
     return this.isWalkableCell(this.worldToCell(x), this.worldToCell(z), side);
   }
 
-  /** Returns surface speed multiplier at `(x, z)`: 1.4x road, 0.7x forest, 1.0x open turf. */
+  /** Returns surface speed multiplier at `(x, z)`: 1.4x paved road, 1.2x dirt track, 0.7x forest, 1.0x open turf. */
   speedMultiplierAt(x: number, z: number): number {
     const f = this.flags[this.worldToCell(z) * this.n + this.worldToCell(x)]!;
     if ((f & CELL_ROAD) !== 0) return ECONOMY.roadSpeedMultiplier;
+    if ((f & CELL_TRACK) !== 0) return ECONOMY.trackSpeedMultiplier;
     if ((f & CELL_FOREST) !== 0) return ECONOMY.forestSpeedMultiplier;
     return 1.0;
+  }
+
+  isPavedRoadAt(x: number, z: number): boolean {
+    const f = this.flags[this.worldToCell(z) * this.n + this.worldToCell(x)]!;
+    return (f & CELL_ROAD) !== 0;
+  }
+
+  isAnyRoadAt(x: number, z: number): boolean {
+    const f = this.flags[this.worldToCell(z) * this.n + this.worldToCell(x)]!;
+    return (f & (CELL_ROAD | CELL_TRACK)) !== 0;
   }
 
   isForestCellAt(x: number, z: number): boolean {
@@ -534,6 +581,7 @@ export class NavGrid {
         const nf = this.flags[nIdx]!;
         let cellCost = 1.0;
         if ((nf & CELL_ROAD) !== 0) cellCost = 1.0 / ECONOMY.roadSpeedMultiplier;
+        else if ((nf & CELL_TRACK) !== 0) cellCost = 1.0 / ECONOMY.trackSpeedMultiplier;
         else if ((nf & CELL_FOREST) !== 0) cellCost = 1.0 / ECONOMY.forestSpeedMultiplier;
 
         // 2-cell SHORE / wall clearance weighting (O(1) precomputed lookup keeps wide columns centered through 6 m fords & gates!)

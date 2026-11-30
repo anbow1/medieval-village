@@ -22,6 +22,7 @@ import { countAliveSoldiers, nextSimRand } from './combat.ts';
 import { executeCommand, hasResources, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, eraOfKeepLevel, findKeep } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
+import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, planIntersectionStreet } from './streetNet.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
 import type {
@@ -520,23 +521,34 @@ export function stepAiForSide(
         onNavDirty,
       );
       if (res.ok) {
-        if (stock.stone >= 45) {
-          // Lay orthogonal cobbled street segment connecting the new block toward the Keep axial street!
-          const roadCornerX = Math.abs(site.z - keep.z) <= Math.abs(site.x - keep.x) ? site.x : keep.x;
-          const roadCornerZ = Math.abs(site.z - keep.z) <= Math.abs(site.x - keep.x) ? keep.z : site.z;
-          executeCommand(
-            state,
-            { type: 'placeRoad', side, x0: roadCornerX, z0: roadCornerZ, x1: keep.x, z1: keep.z },
-            terrain,
-            nav,
-            forest,
-            onNavDirty,
-          );
+        const created = state.buildings.find((b) => b.id === res.createdId);
+        if (created && !isOutlyingTrackBuilding(created.type) && (stock.stone ?? 0) >= 40) {
+          // Plan intersection-to-intersection chessboard avenue segments via Dijkstra (reusing paved avenues at 0.08x cost!)
+          const legs = planIntersectionStreet(state, side, created, terrain, nav);
+          if (legs && legs.length > 0) {
+            for (const leg of legs) {
+              if ((stock.stone ?? 0) < 25) break;
+              executeCommand(
+                state,
+                { type: 'placeRoad', side, x0: leg.x0, z0: leg.z0, x1: leg.x1, z1: leg.z1 },
+                terrain,
+                nav,
+                forest,
+                onNavDirty,
+              );
+            }
+          }
         }
         placedAgesBuilding = true;
         break;
       }
     }
+  }
+
+  // 1a. Link any outlying farm/gatherer without a track to the nearest paved street (free 1.2x trodden trail)
+  for (const b of sideBuildings) {
+    if (!isOutlyingTrackBuilding(b.type)) continue;
+    if (buildDirtTrackForBuilding(state, side, b, terrain, nav, onNavDirty)) break;
   }
 
   // 1b. Great Buildings, Era 2+ Iron expansion & later-age workshops once Ages are open

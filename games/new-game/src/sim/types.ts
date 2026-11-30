@@ -620,6 +620,8 @@ export interface RoadSegmentRecord {
   readonly widthM: number;
   /** True when the road was staked out without stone in stock; auto-paved once stone arrives. */
   planned?: boolean;
+  /** True for a free trodden dirt track connecting an outlying building to the nearest paved road (1.2x speed). */
+  readonly track?: boolean;
   readonly side?: SideId;
   readonly stoneNeeded?: number;
 }

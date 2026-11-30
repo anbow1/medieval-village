@@ -895,7 +895,7 @@ export function buildSimWorldRenderer(opts: {
   const stampedBuildingIds = new Set<number>();
   const stampedStripCounts = new Map<number, number>();
   const hiddenTreeIds = new Set<number>();
-  const stampedRoadIndices = new Set<number>();
+  const stampedRoadKeys = new Set<string>();
   const windmillAngles = new Map<number, number>();
   let lastWindmillSimTimeS = -1;
   let lastRevision = -1;
@@ -1102,14 +1102,19 @@ export function buildSimWorldRenderer(opts: {
     lastConstructingHash = constructingHash;
     lastGhostHash = ghostHash;
 
-    // 1. Stamp newly paved roads (skipping planned roads until stone arrives!), buildings & farm strips into GroundWorksMap!
+    // 1. Stamp newly paved roads & free dirt tracks (skipping planned roads until stone arrives!), buildings & farm strips into GroundWorksMap!
     let gwDirty = false;
     for (let i = 0; i < state.roads.length; i++) {
-      if (stampedRoadIndices.has(i)) continue;
       const rd = state.roads[i]!;
       if (rd.planned) continue;
-      groundWorks.stampRoadPolyline([[rd.x0, rd.z0], [rd.x1, rd.z1]], rd.widthM * 0.42, 1.2);
-      stampedRoadIndices.add(i);
+      const rKey = `${rd.x0.toFixed(1)},${rd.z0.toFixed(1)},${rd.x1.toFixed(1)},${rd.z1.toFixed(1)},${rd.track ? 't' : 'r'}`;
+      if (stampedRoadKeys.has(rKey)) continue;
+      if (rd.track) {
+        groundWorks.stampTrackPolyline([[rd.x0, rd.z0], [rd.x1, rd.z1]], Math.max(0.95, rd.widthM * 0.4), 0.7);
+      } else {
+        groundWorks.stampRoadPolyline([[rd.x0, rd.z0], [rd.x1, rd.z1]], rd.widthM * 0.42, 1.2);
+      }
+      stampedRoadKeys.add(rKey);
       gwDirty = true;
     }
     for (const b of state.buildings) {

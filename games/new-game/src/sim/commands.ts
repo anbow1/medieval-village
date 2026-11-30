@@ -33,6 +33,7 @@ import {
 } from './combat.ts';
 import { computeBuildingStripTransform, distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
+import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, pruneDisconnectedTracks } from './streetNet.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
 import type {
@@ -384,6 +385,10 @@ export function executeCommand(
       }
       distributeQueuedEquipmentOrders(state, cmd.side);
       onNavDirty();
+      pruneDisconnectedTracks(state, _nav, onNavDirty);
+      if (isOutlyingTrackBuilding(cmd.buildingType)) {
+        buildDirtTrackForBuilding(state, cmd.side, b, terrain, _nav, onNavDirty);
+      }
       state.visualRevision++;
       return { ok: true, reason: 'ok', createdId: b.id };
     }
@@ -532,6 +537,7 @@ export function executeCommand(
       if ((sideState.stock.stone ?? 0) >= stoneCost) {
         sideState.stock.stone -= stoneCost;
         state.roads.push({ x0: cmd.x0, z0: cmd.z0, x1: cmd.x1, z1: cmd.z1, widthM: 4.0, side: cmd.side });
+        _nav.stampRoad(cmd.x0, cmd.z0, cmd.x1, cmd.z1, 4.0);
         onNavDirty();
         state.visualRevision++;
         return { ok: true, reason: 'ok' };

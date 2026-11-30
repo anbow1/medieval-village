@@ -68,7 +68,7 @@ export class DynamicClearings {
           }
         }
 
-        // 2. Paved roads
+        // 2. Paved roads & dirt tracks
         if (!clear) {
           for (const rd of state.roads) {
             if (rd.planned) continue;
@@ -78,7 +78,8 @@ export class DynamicClearings {
             const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((x - rd.x0) * vx + (z - rd.z0) * vz) / lenSq)) : 0;
             const px = rd.x0 + vx * t;
             const pz = rd.z0 + vz * t;
-            if (Math.hypot(x - px, z - pz) < 2.6 + sc.reachM) {
+            const roadHalf = rd.track ? 1.65 : 2.6;
+            if (Math.hypot(x - px, z - pz) < roadHalf + sc.reachM) {
               clear = true;
               break;
             }

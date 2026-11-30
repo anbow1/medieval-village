@@ -113,6 +113,39 @@ export class GroundWorksMap {
     }
   }
 
+  /** Stamps a free trodden-earth country track along a polyline (R dirt channel only — no cobble stone). */
+  stampTrackPolyline(points: readonly (readonly [number, number])[], halfWidthM = 1.05, shoulderM = 0.75): void {
+    const step = this.spanM / (this.resolution - 1);
+    const totalR = halfWidthM + shoulderM;
+
+    for (let s = 0; s < points.length - 1; s++) {
+      const [x0, z0] = points[s]!;
+      const [x1, z1] = points[s + 1]!;
+      const minX = Math.max(0, Math.floor(this.worldToIndex(Math.min(x0, x1) - totalR)));
+      const maxX = Math.min(this.resolution - 1, Math.ceil(this.worldToIndex(Math.max(x0, x1) + totalR)));
+      const minZ = Math.max(0, Math.floor(this.worldToIndex(Math.min(z0, z1) - totalR)));
+      const maxZ = Math.min(this.resolution - 1, Math.ceil(this.worldToIndex(Math.max(z0, z1) + totalR)));
+
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const lenSq = Math.max(1e-6, dx * dx + dz * dz);
+
+      for (let iz = minZ; iz <= maxZ; iz++) {
+        const wz = -this.halfSpanM + iz * step;
+        for (let ix = minX; ix <= maxX; ix++) {
+          const wx = -this.halfSpanM + ix * step;
+          const proj = Math.max(0, Math.min(1, ((wx - x0) * dx + (wz - z0) * dz) / lenSq));
+          const px = x0 + proj * dx;
+          const pz = z0 + proj * dz;
+          const dist = Math.hypot(wx - px, wz - pz);
+          if (dist >= totalR) continue;
+          const t = Math.max(0, Math.min(1, (totalR - dist) / (shoulderM + halfWidthM * 0.6)));
+          this.setMaxChannel(ix, iz, 0, t * t * (3 - 2 * t) * 0.82);
+        }
+      }
+    }
+  }
+
   /** Stamps a rotated rectangular ploughed farm strip (B channel) with subtle surrounding dirt verge. */
   stampFarmStrip(cx: number, cz: number, lengthM: number, widthM: number, yawRad: number): void {
     const bound = Math.hypot(lengthM * 0.5, widthM * 0.5) + 1.2;

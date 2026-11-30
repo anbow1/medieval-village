@@ -985,13 +985,16 @@ export function stepEconomy(
         const storeBonus = getStorehouseBonuses(state, c.side);
         let carrierPace = TRANSPORT_LEVELS[tLevel - 1]!.pace * storeBonus.speedMul;
         const transferReqS = ECONOMY.carrierTransferS / storeBonus.speedMul;
-        // Cart & wagon road spacing: slow slightly if trailing another carrier closer than barrowGapM/wagonGapM
+        // Cart & wagon road spacing: slow slightly if trailing a SAME-DIRECTION carrier closer than barrowGapM/wagonGapM
+        // (Marchland errands.ts: oncoming carts passing in the opposite direction never brake each other!)
         if (tLevel >= 2) {
           const minGap = tLevel >= 3 ? CART_SPACING.wagonGapM : CART_SPACING.barrowGapM;
           const fx = Math.sin(c.yawRad);
           const fz = Math.cos(c.yawRad);
           for (const other of state.citizens) {
             if (other.id === c.id || other.side !== c.side || other.role !== 'carrier' || !other.carryJob) continue;
+            const align = Math.sin(other.yawRad) * fx + Math.cos(other.yawRad) * fz;
+            if (align <= 0.3) continue;
             const dx = other.x - c.x;
             const dz = other.z - c.z;
             const ahead = dx * fx + dz * fz;

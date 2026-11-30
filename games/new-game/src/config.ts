@@ -473,6 +473,7 @@ export const ECONOMY = {
   /** Carrier & worker locomotion (m/s). */
   citizenWalkSpeedMs: 2.0,
   roadSpeedMultiplier: 1.4,
+  trackSpeedMultiplier: 1.2,
   forestSpeedMultiplier: 0.7,
   /** Carrier capacity & load/unload duration (s). */
   carrierCapacity: 8,
