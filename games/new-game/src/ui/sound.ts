@@ -380,15 +380,94 @@ export class SoundEngine {
     return this.buffers.get(kind);
   }
 
+  private reverb: ConvolverNode | null = null;
+
+  private getReverb(): ConvolverNode | null {
+    if (this.reverb) return this.reverb;
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain || typeof ctx.createConvolver !== 'function') return null;
+    const len = Math.floor(ctx.sampleRate * 1.6);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    const rand = makeBufferRng(7717);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = ir.getChannelData(ch);
+      for (let i = 0; i < len; i++) {
+        d[i] = rand() * Math.pow(1 - i / len, 2.8) * 0.28;
+      }
+    }
+    const conv = ctx.createConvolver();
+    conv.buffer = ir;
+    conv.connect(this.masterGain);
+    this.reverb = conv;
+    return conv;
+  }
+
+  /** Detuned dual-sawtooth medieval brass horn with lip-pitch slide, opening lowpass & hall reverb (Marchland sound.ts). */
+  private playBrass(at: number, durS: number, hz: number, level: number, panner?: AudioNode): void {
+    const ctx = this.ctx;
+    const dest = panner ?? this.masterGain;
+    if (!ctx || !dest) return;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, at);
+    g.gain.linearRampToValueAtTime(level, at + 0.06);
+    g.gain.setValueAtTime(level * 0.9, at + durS * 0.65);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + durS);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(hz * 1.6, at);
+    filter.frequency.linearRampToValueAtTime(hz * 4.8, at + 0.09);
+    filter.frequency.exponentialRampToValueAtTime(hz * 2.1, at + durS);
+    filter.Q.value = 1.6;
+
+    const vib = ctx.createOscillator();
+    const vibGain = ctx.createGain();
+    vib.frequency.value = 5.2;
+    vibGain.gain.setValueAtTime(0, at);
+    vibGain.gain.linearRampToValueAtTime(hz * 0.009, at + 0.22);
+    vib.connect(vibGain);
+
+    for (const cents of [-6, 7]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(hz * 0.97, at);
+      osc.frequency.linearRampToValueAtTime(hz, at + 0.045);
+      osc.detune.value = cents;
+      vibGain.connect(osc.frequency);
+      osc.connect(filter);
+      osc.start(at);
+      osc.stop(at + durS + 0.04);
+    }
+    vib.start(at);
+    vib.stop(at + durS + 0.04);
+
+    filter.connect(g);
+    g.connect(dest);
+    const rev = this.getReverb();
+    if (rev) g.connect(rev);
+  }
+
   /** Plays a non-positional UI cue immediately (works even during Active Pause). */
   playUi(kind: 'uiClick' | 'uiError' | 'horn' | 'fanfare'): void {
     if (!this.ctx || !this.masterGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (kind === 'horn') {
+      // Classic two-note medieval horn call (fourth up) with hall reverb
+      this.playBrass(now, 0.72, 233, 0.16);
+      this.playBrass(now + 0.44, 0.95, 311, 0.16);
+      return;
+    }
+    if (kind === 'fanfare') {
+      [262, 330, 392].forEach((hz, i) => this.playBrass(now + i * 0.18, 0.30, hz, 0.14));
+      this.playBrass(now + 0.54, 1.1, 523, 0.16);
+      return;
+    }
     const buf = this.pickBuffer(kind);
     if (!buf) return;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
-    g.gain.value = kind === 'horn' ? 0.36 : kind === 'fanfare' ? 0.46 : 0.42;
+    g.gain.value = 0.42;
     src.connect(g);
     g.connect(this.masterGain);
     src.start();
@@ -424,9 +503,6 @@ export class SoundEngine {
     const maxAudibleM = kind === 'cannonFire' || kind === 'mortarFire' || kind === 'horn' ? 320 : 185;
     if (dist > maxAudibleM) return;
 
-    const buf = this.pickBuffer(kind);
-    if (!buf) return;
-
     // Physical speed-of-sound propagation delay (dist / 343 s)
     const delayS = Math.min(1.0, dist / SPEED_OF_SOUND_MS);
     const startAt = now + delayS;
@@ -440,6 +516,23 @@ export class SoundEngine {
     const invHoriz = 1 / Math.max(1, Math.hypot(dx, dz));
     const panVal = Math.max(-0.85, Math.min(0.85, (dx * camRightX + dz * camRightZ) * invHoriz));
 
+    let outDest: AudioNode = this.masterGain;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(panVal, now);
+      panner.connect(this.masterGain);
+      outDest = panner;
+    }
+
+    if (kind === 'horn') {
+      this.playBrass(startAt, 0.72, 233, finalGain * 0.24, outDest);
+      this.playBrass(startAt + 0.44, 0.95, 311, finalGain * 0.24, outDest);
+      return;
+    }
+
+    const buf = this.pickBuffer(kind);
+    if (!buf) return;
+
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     // Slight organic pitch variation (0.94..1.06)
@@ -449,16 +542,23 @@ export class SoundEngine {
     // Initialize to 0 before delayed start so there is NEVER a click/pop!
     gain.gain.setValueAtTime(0, now);
     gain.gain.setValueAtTime(finalGain, startAt);
+    src.connect(gain);
+    gain.connect(outDest);
 
-    if (typeof this.ctx.createStereoPanner === 'function') {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.setValueAtTime(panVal, now);
-      src.connect(gain);
-      gain.connect(panner);
-      panner.connect(this.masterGain);
-    } else {
-      src.connect(gain);
-      gain.connect(this.masterGain);
+    // Hybrid gunpowder punch: layer recorded stone-crack MP3 pitched for musket/cannon/mortar (Marchland sound.ts)
+    if (kind === 'cannonFire' || kind === 'mortarFire' || kind === 'gunshot') {
+      const stonePool = this.clipPools.get('hammer');
+      if (stonePool && stonePool.length > 0 && this.activeVoices < 17) {
+        const crackSrc = this.ctx.createBufferSource();
+        crackSrc.buffer = stonePool[Math.floor(Math.random() * stonePool.length)]!;
+        crackSrc.playbackRate.value = kind === 'gunshot' ? 1.6 : kind === 'mortarFire' ? 0.38 : 0.5;
+        const crackGain = this.ctx.createGain();
+        crackGain.gain.setValueAtTime(0, now);
+        crackGain.gain.setValueAtTime(finalGain * (kind === 'gunshot' ? 0.45 : 0.72), startAt);
+        crackSrc.connect(crackGain);
+        crackGain.connect(outDest);
+        crackSrc.start(startAt);
+      }
     }
 
     this.activeVoices++;

@@ -76,7 +76,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => caches.open(SHELL_CACHE).then((cache) => cache.match(event.request))),
+        .catch(() => caches.open(SHELL_CACHE).then((cache) => cache.match(event.request, { ignoreSearch: true, ignoreVary: true }))),
     );
     return;
   }
@@ -89,7 +89,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches
         .open(ASSET_CACHE)
-        .then((cache) => cache.match(event.request))
+        .then((cache) => cache.match(event.request, { ignoreSearch: true, ignoreVary: true }))
         .then((cached) => cached || fetch(event.request)),
     );
     return;
@@ -98,7 +98,7 @@ self.addEventListener('fetch', (event) => {
   // 4. Other same-origin static files (manifest, icons): cache-first with network fallback.
   event.respondWith(
     caches.open(SHELL_CACHE).then((cache) =>
-      cache.match(event.request).then((cached) => {
+      cache.match(event.request, { ignoreSearch: true, ignoreVary: true }).then((cached) => {
         if (cached) return cached;
         return fetch(event.request).then((response) => {
           if (response.ok && response.type === 'basic') {

@@ -36,6 +36,7 @@ export interface RtsInputCallbacks {
   readonly onPlayUiSound: (kind: 'uiClick' | 'uiError' | 'horn') => void;
   readonly onSelectionChanged: () => void;
   readonly onPlacementHover: (reason: PlacementRejectionReason | null, screenX: number, screenY: number) => void;
+  readonly onWorldHover?: (text: string | null, screenX: number, screenY: number) => void;
 }
 
 export class RtsInputController {
@@ -74,6 +75,8 @@ export class RtsInputController {
   private gridSnap = false;
   private hoverWorld: { x: number; z: number } | null = null;
   private lastHoverReason: PlacementRejectionReason | null = null;
+  private lastTouchMs = 0;
+  private lastHoverEvalMs = 0;
 
   private lastGroupTapKey = -1;
   private lastGroupTapMs = 0;
@@ -334,17 +337,17 @@ export class RtsInputController {
 
     const terrain = this.cb.getSim().terrain;
     let prevT = 0;
-    const maxT = 650;
+    const maxT = 1600;
     const stepT = 6.0;
-    for (let t = stepT; t <= maxT; t += stepT) {
+    for (let t = stepT; t <= maxT; t += t < 200 ? stepT : 24.0) {
       const x = origin.x + direction.x * t;
       const y = origin.y + direction.y * t;
       const z = origin.z + direction.z * t;
       if (y <= terrain.heightAt(x, z)) {
-        // Binary refine intersection to < 0.05 m precision!
+        // Binary refine intersection to < 0.01 m precision (12 steps, Marchland picking.ts)
         let lo = prevT;
         let hi = t;
-        for (let k = 0; k < 7; k++) {
+        for (let k = 0; k < 12; k++) {
           const mid = (lo + hi) * 0.5;
           const mx = origin.x + direction.x * mid;
           const my = origin.y + direction.y * mid;
@@ -372,17 +375,28 @@ export class RtsInputController {
     };
   }
 
+  /** Zoom-adaptive individual-soldier picking (Marchland game.ts:regimentAt): tests live soldiers after bounding-circle reject. */
   private pickNearestRegiment(wx: number, wz: number, sideFilter?: 0 | 'enemy', radiusM = 7.5): RegimentEntity | null {
     const sim = this.cb.getSim();
+    const camDist = Math.hypot(this.camera.position.x - wx, this.camera.position.y, this.camera.position.z - wz);
+    const soldierCatchR = Math.max(1.8, Math.min(radiusM, camDist * 0.025));
     let best: RegimentEntity | null = null;
-    let bestD = radiusM;
+    let bestD = soldierCatchR;
     for (const r of sim.state.regiments) {
       if (sideFilter === 0 && r.side !== 0) continue;
       if (sideFilter === 'enemy' && r.side === 0) continue;
       if (r.garrisonedInBuildingId !== null || countAliveSoldiers(r) === 0) continue;
-      const d = Math.hypot(r.x - wx, r.z - wz);
-      if (d < bestD) {
-        bestD = d;
+      // Fast coarse reject before checking individual soldiers
+      const centerD = Math.hypot(r.x - wx, r.z - wz);
+      if (centerD > 16 + soldierCatchR) continue;
+      let minSolD = centerD;
+      for (const s of r.soldiers) {
+        if (!s.alive) continue;
+        const sd = Math.hypot(s.x - wx, s.z - wz);
+        if (sd < minSolD) minSolD = sd;
+      }
+      if (minSolD < bestD) {
+        bestD = minSolD;
         best = r;
       }
     }
@@ -875,12 +889,14 @@ export class RtsInputController {
 
     const onMouseMove = (e: MouseEvent): void => {
       if (!this.cb.isPlaying()) return;
+      if (performance.now() - this.lastTouchMs < 600) return;
       if (this.placementTool) {
         this.updatePlacementPreview(e.clientX, e.clientY);
         return;
       }
 
       if (this.leftDown) {
+        this.cb.onWorldHover?.(null, e.clientX, e.clientY);
         const dx = e.clientX - this.leftStartX;
         const dy = e.clientY - this.leftStartY;
         if (Math.hypot(dx, dy) > 6) {
@@ -891,6 +907,44 @@ export class RtsInputController {
           this.marqueeEl.style.top = `${y}px`;
           this.marqueeEl.style.width = `${Math.abs(dx)}px`;
           this.marqueeEl.style.height = `${Math.abs(dy)}px`;
+        }
+      } else if (!this.rightDown && this.cb.onWorldHover) {
+        const now = performance.now();
+        if (now - this.lastHoverEvalMs >= 100) {
+          this.lastHoverEvalMs = now;
+          const pt = this.screenToGround(e.clientX, e.clientY);
+          if (!pt) {
+            this.cb.onWorldHover(null, e.clientX, e.clientY);
+          } else {
+            const sim = this.cb.getSim();
+            let desc: string | null = null;
+            const reg = this.pickNearestRegiment(pt.x, pt.z, undefined, 7.5);
+            if (reg) {
+              const alive = countAliveSoldiers(reg);
+              const owner = reg.side === 0 ? 'Gracz' : reg.side === 1 ? 'Wróg I' : 'Wróg II';
+              desc = `${reg.unitType} · ${alive}/${reg.soldiers.length} (${owner})${reg.routing ? ' · ucieczka' : ''}`;
+            } else {
+              const bId = this.pickNearestBuilding(pt.x, pt.z);
+              if (bId !== null) {
+                const b = sim.state.buildings.find((x) => x.id === bId);
+                if (b) {
+                  const owner = b.side === 0 ? 'Gracz' : b.side === 1 ? 'Wróg I' : 'Wróg II';
+                  desc = `${b.type} L${b.level} · ${Math.round(b.hp)}/${b.maxHp} HP (${owner})`;
+                }
+              } else {
+                const cp = sim.state.capturePoints.find((c) => Math.hypot(c.x - pt.x, c.z - pt.z) < 11);
+                if (cp) {
+                  const pct = Math.min(100, Math.round((cp.captureProgressS / 15) * 100));
+                  desc = `${cp.label} · ${pct}%`;
+                } else if (sim.terrain.waterDepthAt(pt.x, pt.z) > 0.05) {
+                  desc = 'Woda / bród';
+                } else if (sim.nav.isForestCellAt(pt.x, pt.z)) {
+                  desc = 'Las (−35% celności pocisków)';
+                }
+              }
+            }
+            this.cb.onWorldHover(desc, e.clientX, e.clientY);
+          }
         }
       }
 
@@ -1009,7 +1063,12 @@ export class RtsInputController {
               found.push(r.id);
             }
           }
-          this.selectRegiments(found, e.shiftKey);
+          if (e.ctrlKey || e.metaKey) {
+            for (const id of found) this.selectedRegimentIds.delete(id);
+            this.cb.onSelectionChanged();
+          } else {
+            this.selectRegiments(found, e.shiftKey);
+          }
           if (found.length > 0) this.cb.onPlayUiSound('uiClick');
         } else {
           // Single-click pick (friendly regiment first, then building!)
@@ -1017,6 +1076,16 @@ export class RtsInputController {
           if (!pt) return;
           const reg = this.pickNearestRegiment(pt.x, pt.z, 0, 7.5);
           if (reg) {
+            if (e.ctrlKey || e.metaKey) {
+              if (this.selectedRegimentIds.has(reg.id)) {
+                this.selectedRegimentIds.delete(reg.id);
+                this.cb.onSelectionChanged();
+              } else {
+                this.selectRegiments([reg.id], true);
+              }
+              this.cb.onPlayUiSound('uiClick');
+              return;
+            }
             const now = performance.now();
             if (this.lastLeftClickRegId === reg.id && now - this.lastLeftClickMs < 380) {
               // Double-click selects all friendly regiments of same unitType!
@@ -1116,11 +1185,17 @@ export class RtsInputController {
       }
 
       if (this.selectedRegimentIds.size > 0 && !this.placementTool) {
+        this.lastTouchMs = performance.now();
+        this.cb.onWorldHover?.(null, 0, 0);
         this.touchLongPressTimer = window.setTimeout(() => {
           this.touchLongPressTimer = null;
+          navigator.vibrate?.(15);
           const pt = this.screenToGround(this.touchStartX, this.touchStartY);
           if (pt) this.issueContextOrderAt(pt.x, pt.z, false, false);
-        }, 380);
+        }, 350);
+      } else {
+        this.lastTouchMs = performance.now();
+        this.cb.onWorldHover?.(null, 0, 0);
       }
     };
 

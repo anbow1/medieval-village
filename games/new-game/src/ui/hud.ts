@@ -1,6 +1,7 @@
 // Stage 6 Complete Bilingual Medieval RTS HUD, Minimap, Menus, Campaign & End-Screen Charts.
 // All DOM lives cleanly inside #loading, #ui, #hud, and #stats (title-safe & mobile-landscape responsive).
 
+import { Vector3, type PerspectiveCamera } from 'three/webgpu';
 import {
   ALL_GOODS,
   ALL_UNIT_TYPES,
@@ -45,6 +46,7 @@ import type {
   StanceKind,
 } from '../sim/types.ts';
 import { listSaveSlots, loadCampaignProgress } from './campaignStore.ts';
+import { goodSvgIcon } from './icons.ts';
 import { offlineManager, type OfflineStatus } from './offlineCache.ts';
 import { qualityLabel, STRINGS, type Strings } from './strings.ts';
 
@@ -111,29 +113,29 @@ const MARKET_GOODS: readonly GoodId[] = ALL_GOODS.filter((g) => g !== 'gold');
 const RANK_CHOICES: readonly number[] = [1, 2, 3, 4, 6];
 
 const GOOD_ICONS: Record<GoodId, string> = {
-  gold: '🪙',
-  timber: '🪵',
-  planks: '🪚',
-  stone: '🪨',
-  grain: '🌾',
-  flour: '🥡',
-  bread: '🍞',
-  fish: '🐟',
-  meat: '🥩',
-  sausages: '🌭',
-  grapes: '🍇',
-  wine: '🍷',
-  ale: '🍺',
-  hides: '🦌',
-  leatherArmour: '🦺',
-  ironOre: '⛏',
-  iron: '🔩',
-  weapons: '⚔',
-  mail: '🛡',
-  bows: '🏹',
-  horses: '🐎',
-  muskets: '🔫',
-  powder: '🧨',
+  gold: goodSvgIcon('gold'),
+  timber: goodSvgIcon('timber'),
+  planks: goodSvgIcon('planks'),
+  stone: goodSvgIcon('stone'),
+  grain: goodSvgIcon('grain'),
+  flour: goodSvgIcon('flour'),
+  bread: goodSvgIcon('bread'),
+  fish: goodSvgIcon('fish'),
+  meat: goodSvgIcon('meat'),
+  sausages: goodSvgIcon('sausages'),
+  grapes: goodSvgIcon('grapes'),
+  wine: goodSvgIcon('wine'),
+  ale: goodSvgIcon('ale'),
+  hides: goodSvgIcon('hides'),
+  leatherArmour: goodSvgIcon('leatherArmour'),
+  ironOre: goodSvgIcon('ironOre'),
+  iron: goodSvgIcon('iron'),
+  weapons: goodSvgIcon('weapons'),
+  mail: goodSvgIcon('mail'),
+  bows: goodSvgIcon('bows'),
+  horses: goodSvgIcon('horses'),
+  muskets: goodSvgIcon('muskets'),
+  powder: goodSvgIcon('powder'),
 };
 
 const UNIT_ICONS: Record<UnitTypeId, string> = {
@@ -245,6 +247,11 @@ export class GameHud {
   private readonly minimapCtx: CanvasRenderingContext2D;
   private readonly minimapJumpBarEl: HTMLDivElement;
   private readonly hoverTipEl: HTMLDivElement;
+  private readonly regCardsLayerEl: HTMLDivElement;
+  private readonly regCardPool: HTMLDivElement[] = [];
+  private readonly regCardKeys: string[] = [];
+  private readonly regCardIds: number[] = [];
+  private readonly projVec = new Vector3();
   private readonly statsEl: HTMLPreElement;
 
   private minimapBase: ImageData | null = null;
@@ -427,7 +434,10 @@ export class GameHud {
     this.hoverTipEl = document.createElement('div');
     this.hoverTipEl.className = 'rts-hover-tip hidden';
 
-    this.hudEl.append(topBar, midRow, botRow, this.hoverTipEl);
+    this.regCardsLayerEl = document.createElement('div');
+    this.regCardsLayerEl.className = 'reg-cards-layer';
+
+    this.hudEl.append(this.regCardsLayerEl, topBar, midRow, botRow, this.hoverTipEl);
     parent.appendChild(this.hudEl);
 
     // 4. F3 Performance Stats (#stats)
@@ -581,7 +591,12 @@ export class GameHud {
     this.minimapMapId = state.mapId;
   }
 
-  private renderMinimap(state: SimWorldState, camX: number, camZ: number): void {
+  private renderMinimap(
+    state: SimWorldState,
+    camX: number,
+    camZ: number,
+    viewCorners?: readonly (readonly [number, number])[] | null,
+  ): void {
     const ctx = this.minimapCtx;
     const w = this.minimapCanvas.width;
     const h = this.minimapCanvas.height;
@@ -742,12 +757,24 @@ export class GameHud {
       ctx.fill();
     }
 
-    // Camera reticle box
-    const cx = toPx(camX);
-    const cy = toPy(camZ);
+    // Camera view frustum trapezoid (4 ground corners from rtsCamera.getViewGroundCorners)
     ctx.strokeStyle = '#f5e6c4';
     ctx.lineWidth = 1.3;
-    ctx.strokeRect(cx - 11, cy - 8, 22, 16);
+    if (viewCorners && viewCorners.length === 4) {
+      ctx.fillStyle = 'rgba(245, 230, 196, 0.12)';
+      ctx.beginPath();
+      ctx.moveTo(toPx(viewCorners[0]![0]), toPy(viewCorners[0]![1]));
+      for (let i = 1; i < 4; i++) {
+        ctx.lineTo(toPx(viewCorners[i]![0]), toPy(viewCorners[i]![1]));
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      const cx = toPx(camX);
+      const cy = toPy(camZ);
+      ctx.strokeRect(cx - 11, cy - 8, 22, 16);
+    }
   }
 
   setLoadingStage(label: string, fraction?: number): void {
@@ -884,14 +911,18 @@ export class GameHud {
     for (const uId of orderUnits) {
       const def = UNIT_DEFS[uId];
       const eqParts: string[] = [];
+      const eqPlain: string[] = [];
       for (const g of allOrderGoods) {
         const amt = def.cost[g] ?? 0;
-        if (amt > 0) eqParts.push(`${GOOD_ICONS[g]}${amt}`);
+        if (amt > 0) {
+          eqParts.push(`${GOOD_ICONS[g]}${amt}`);
+          eqPlain.push(`${s.goods[g]} ${amt}`);
+        }
       }
       const btn = document.createElement('button');
       btn.className = 'insp-equip-btn';
       btn.setAttribute('data-order-equip', uId);
-      btn.title = `${s.units[uId]} (${eqParts.join(' ')})`;
+      btn.title = `${s.units[uId]} (${eqPlain.join(', ')})`;
       btn.innerHTML =
         `<span class="eq-icon">${UNIT_ICONS[uId]}</span>` +
         `<span class="eq-name">${s.units[uId]}</span>` +
@@ -959,6 +990,146 @@ export class GameHud {
     this.hoverTipEl.textContent = ok
       ? `${this.str.placementReasons.ok} · ${this.str.rotateHint}`
       : this.str.placementReasons[reason];
+  }
+
+  /** Rich world hover tooltip (regiments, buildings, capture points, terrain) when no placement tool is active. */
+  setWorldHover(text: string | null, screenX: number, screenY: number): void {
+    if (this.activeTool) return;
+    if (!text) {
+      this.hoverTipEl.classList.add('hidden');
+      return;
+    }
+    this.hoverTipEl.classList.remove('hidden');
+    this.hoverTipEl.className = 'rts-hover-tip info';
+    this.hoverTipEl.textContent = text;
+    const tipW = Math.min(280, Math.max(140, text.length * 6.5));
+    this.hoverTipEl.style.left = `${Math.max(8, Math.min(window.innerWidth - tipW - 10, screenX + 14))}px`;
+    this.hoverTipEl.style.top = `${Math.max(48, Math.min(window.innerHeight - 40, screenY - 28))}px`;
+  }
+
+  /**
+   * Projects up to 48 live regiments to screen coordinates above their banners with faction-distinct
+   * silhouettes (square blue / swallowtail red / pennant gold), alive count, morale bar, trouble badges,
+   * click-to-select, right-click-to-attack, and an inline Halt button on moving player regiments.
+   */
+  updateRegimentCards(
+    state: SimWorldState,
+    terrain: TerrainField,
+    camera: PerspectiveCamera,
+    selectedRegimentIds: ReadonlySet<number>,
+    onAttackEnemy: (reg: RegimentEntity) => void,
+  ): void {
+    const MAX_CARDS = 48;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let used = 0;
+
+    for (let i = 0; i < state.regiments.length && used < MAX_CARDS; i++) {
+      const r = state.regiments[i]!;
+      if (r.garrisonedInBuildingId !== null) continue;
+      const alive = countAliveSoldiers(r);
+      if (alive <= 0) continue;
+
+      const def = UNIT_DEFS[r.unitType];
+      const gy = terrain.heightAt(r.x, r.z);
+      const liftY = def.unitClass === 'cavalry' ? 5.2 : def.unitClass === 'siege' ? 4.4 : 4.2;
+      this.projVec.set(r.x, gy + liftY, r.z);
+      this.projVec.project(camera);
+
+      // Clip behind camera or outside viewport with a small margin
+      if (this.projVec.z < -1 || this.projVec.z > 1) continue;
+      const sx = (this.projVec.x * 0.5 + 0.5) * w;
+      const sy = (-this.projVec.y * 0.5 + 0.5) * h;
+      if (sx < -48 || sx > w + 48 || sy < 44 || sy > h - 20) continue;
+
+      const camDist = camera.position.distanceTo(this.projVec.set(r.x, gy + liftY, r.z));
+      if (camDist > 420) continue;
+
+      const idx = used++;
+      let el = this.regCardPool[idx];
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'reg-float-card';
+        const cardIdx = idx;
+        el.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const rid = this.regCardIds[cardIdx];
+          if (rid === undefined) return;
+          const reg = this.latestState?.regiments.find((x) => x.id === rid);
+          if (!reg) return;
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('.halt-btn')) {
+            this.cb.onExecute({
+              type: 'issueOrder',
+              side: 0,
+              regimentIds: [rid],
+              order: { kind: 'halt', x: reg.x, z: reg.z, facingYawRad: reg.yawRad },
+            });
+            return;
+          }
+          if (reg.side === 0) {
+            this.cb.onSelectRegiment(rid, e.shiftKey || this.multiSelectMode, false);
+          } else if (this.latestSelectedRegs.size > 0) {
+            onAttackEnemy(reg);
+          }
+        });
+        el.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const rid = this.regCardIds[cardIdx];
+          if (rid === undefined) return;
+          const reg = this.latestState?.regiments.find((x) => x.id === rid);
+          if (reg && reg.side !== 0 && this.latestSelectedRegs.size > 0) {
+            onAttackEnemy(reg);
+          }
+        });
+        this.regCardsLayerEl.appendChild(el);
+        this.regCardPool[idx] = el;
+        this.regCardKeys[idx] = '';
+      }
+
+      this.regCardIds[idx] = r.id;
+      const selected = selectedRegimentIds.has(r.id);
+      const isMoving =
+        r.side === 0 &&
+        !r.routing &&
+        r.order !== null &&
+        r.order.kind !== 'halt' &&
+        Math.hypot(r.order.x - r.x, r.order.z - r.z) > 4;
+      const moralePct = Math.max(0, Math.min(100, Math.round(r.morale)));
+      const sideState = state.sides[r.side];
+      const badge = r.routing
+        ? '⚑'
+        : sideState?.armyStarving
+          ? '✕'
+          : sideState?.unpaidPenaltyActive
+            ? '¤'
+            : '';
+      const cutCls = r.side === 0 ? 'cut-square' : r.side === 1 ? 'cut-swallowtail' : 'cut-pennant';
+      const stateKey = `${r.id}:${r.side}:${r.unitType}:${alive}/${r.soldiers.length}:${Math.round(moralePct / 4)}:${selected ? 1 : 0}:${badge}:${isMoving ? 1 : 0}`;
+
+      if (this.regCardKeys[idx] !== stateKey) {
+        this.regCardKeys[idx] = stateKey;
+        el.className = `reg-float-card ${cutCls}${selected ? ' selected' : ''}${r.routing ? ' routing' : ''}`;
+        const mColor = moralePct > 55 ? '#6ad47b' : moralePct > 28 ? '#e6b84c' : '#e05a4d';
+        el.innerHTML =
+          `<span class="rfc-top"><span class="rfc-ic">${UNIT_ICONS[r.unitType]}</span>` +
+          `<span class="rfc-cnt">${alive}</span>` +
+          (badge ? `<span class="rfc-badge">${badge}</span>` : '') +
+          (selected && isMoving ? `<button class="halt-btn" title="Halt">■</button>` : '') +
+          `</span>` +
+          `<span class="rfc-bar"><span class="rfc-fill" style="width:${moralePct}%;background:${mColor}"></span></span>`;
+      }
+
+      el.style.display = 'flex';
+      el.style.transform = `translate3d(${Math.round(sx)}px,${Math.round(sy)}px,0) translate(-50%,-100%)`;
+      el.style.opacity = camDist > 340 ? String(Math.max(0.25, 1 - (camDist - 340) / 90)) : '1';
+    }
+
+    for (let i = used; i < this.regCardPool.length; i++) {
+      const el = this.regCardPool[i];
+      if (el && el.style.display !== 'none') el.style.display = 'none';
+    }
   }
 
   setLighting(preset: LightingPresetId): void {
@@ -1413,6 +1584,7 @@ export class GameHud {
     selectedRegimentIds: ReadonlySet<number>,
     selectedBuildingId: number | null,
     controlGroups: ReadonlyMap<number, number[]>,
+    viewCorners?: readonly (readonly [number, number])[] | null,
   ): void {
     this.latestState = state;
     this.latestSelectedRegs = selectedRegimentIds;
@@ -1427,7 +1599,7 @@ export class GameHud {
     if (now - this.lastHudRefreshMs < 140) return;
     this.lastHudRefreshMs = now;
 
-    this.renderMinimap(state, camX, camZ);
+    this.renderMinimap(state, camX, camZ, viewCorners);
 
     const s = this.str;
     const p0 = state.sides[0];
@@ -2385,7 +2557,7 @@ export class GameHud {
         const existingHead = this.inspectorEl.querySelector('.insp-head');
         if (existingHead) existingHead.innerHTML = headHtml;
         const existingProd = this.inspectorEl.querySelector('.insp-prod-info');
-        if (existingProd) existingProd.textContent = prodInfoText;
+        if (existingProd) existingProd.innerHTML = prodInfoText;
         const existingNote = this.inspectorEl.querySelector('.insp-upgrade-note');
         if (existingNote && upgradeNoteText) {
           existingNote.textContent = upgradeNoteText;
@@ -2403,7 +2575,7 @@ export class GameHud {
 
       const prodInfo = document.createElement('div');
       prodInfo.className = 'insp-prod-info';
-      prodInfo.textContent = prodInfoText;
+      prodInfo.innerHTML = prodInfoText;
       this.inspectorEl.appendChild(prodInfo);
 
       if (b.side === 0) {
@@ -2564,7 +2736,7 @@ export class GameHud {
             const lbl = document.createElement('span');
             lbl.className = 'mk-good';
             lbl.title = `${s.goods[g]} (${Math.floor(state.sides[0].stock[g] ?? 0)})`;
-            lbl.textContent = `${GOOD_ICONS[g]} ${s.goods[g]}`;
+            lbl.innerHTML = `${GOOD_ICONS[g]} ${s.goods[g]}`;
             const bBtn = document.createElement('button');
             bBtn.className = 'insp-btn mk-btn';
             bBtn.setAttribute('data-market-buy', g);

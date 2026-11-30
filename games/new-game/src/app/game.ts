@@ -206,6 +206,7 @@ export class Game {
         this.ui.refreshInspector();
       },
       onPlacementHover: (reason, sx, sy) => this.ui.setPlacementHover(reason, sx, sy),
+      onWorldHover: (text, sx, sy) => this.ui.setWorldHover(text, sx, sy),
     });
     // FPS/marchland controls: when troops are selected, right-drag rotates target formation instead of orbiting camera!
     this.camCtrl.canRightDragRotate = () =>
@@ -1038,6 +1039,24 @@ export class Game {
         this.inputCtrl.selectedRegimentIds,
         this.inputCtrl.selectedBuildingId,
         this.inputCtrl.controlGroups,
+        this.camCtrl.getViewGroundCorners(),
+      );
+      this.ui.updateRegimentCards(
+        this.sim.state,
+        this.world.terrain,
+        this.stage.camera,
+        this.inputCtrl.selectedRegimentIds,
+        (enemyReg) => {
+          const ids = [...this.inputCtrl.selectedRegimentIds];
+          if (ids.length === 0) return;
+          this.executeSimCommand({
+            type: 'issueOrder',
+            side: 0,
+            regimentIds: ids,
+            order: { kind: 'attack', x: enemyReg.x, z: enemyReg.z, targetRegimentId: enemyReg.id },
+          });
+          this.sound.playUi('uiClick');
+        },
       );
     }
 
