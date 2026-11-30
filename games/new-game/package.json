@@ -7,6 +7,11 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "docs": "node --experimental-strip-types tools/write-docs.ts",
+    "measure:serve": "node ../../tools/measure/serve.mjs dist 4173",
+    "measure:load": "node ../../tools/measure/load.mjs --game generic",
+    "measure:shots": "node ../../tools/measure/shots.mjs --game generic",
+    "measure:passes": "node ../../tools/measure/passes.mjs --game generic",
     "build": "tsc --noEmit && vite build --base ./",
     "preview": "vite preview"
   },

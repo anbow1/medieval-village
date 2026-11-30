@@ -21,6 +21,8 @@ const STAGES = {
   tanks: '({ renderer: window.__game.pipeline.renderer, scene: window.__game.pipeline.scene })',
   contrail: 'window.__contrail.stage',
   ridgeline: 'window.__ridgeline.stage',
+  // Marchland & new-game generic contract (window.__debug exposes renderer+scene directly or via game.view.stage).
+  generic: '(window.__debug.renderer ? window.__debug : window.__debug.game.view.stage)',
 };
 const stageExpr = STAGES[gameName];
 if (!stageExpr) throw new Error(`no renderer hook for '${gameName}': add it to STAGES`);
