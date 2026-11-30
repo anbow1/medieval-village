@@ -1478,11 +1478,13 @@ export function buildSimWorldRenderer(opts: {
       syncDynamicChimneys(chimneyEmitters);
     }
 
-    // 4. All active walls (crumbling vertically with damage) + fallen masonry rubble heaps on breached segments!
+    // 4. All active walls (smoothed along neighbor principal axis + crumbling vertically with damage) + masonry rubble heaps!
     if (dynWallMeshes.length > 0) {
       let wCount = 0;
       let rCount = 0;
-      for (const w of state.walls) {
+      const walls = state.walls;
+      for (let wi = 0; wi < walls.length; wi++) {
+        const w = walls[wi]!;
         const y = terrain.heightAt(w.x, w.z);
         if (w.destroyed || w.hp <= 0) {
           if (rCount < 220) {
@@ -1495,11 +1497,49 @@ export function buildSimWorldRenderer(opts: {
           continue;
         }
         if (wCount >= 520) continue;
+        // Smooth diagonal wall staircases using 2x2 covariance principal axis of neighboring wall segments within 6.2 m (Marchland wallView.ts)
+        let cnt = 0;
+        let mx = 0;
+        let mz = 0;
+        let sxx = 0;
+        let szz = 0;
+        let sxz = 0;
+        for (let nj = 0; nj < walls.length; nj++) {
+          const nb = walls[nj]!;
+          const dx = nb.x - w.x;
+          const dz = nb.z - w.z;
+          if (dx * dx + dz * dz > 6.2 * 6.2) continue;
+          // Only average neighbors belonging to the same wall run (within ±35° of this segment's yaw)
+          let dYaw = nb.yawRad - w.yawRad;
+          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          if (Math.abs(dYaw) > 0.62 && Math.abs(Math.abs(dYaw) - Math.PI) > 0.62) continue;
+          cnt++;
+          mx += dx;
+          mz += dz;
+          sxx += dx * dx;
+          szz += dz * dz;
+          sxz += dx * dz;
+        }
+        let smoothYaw = w.yawRad;
+        let stretchX = 1.06;
+        if (cnt >= 3) {
+          mx /= cnt;
+          mz /= cnt;
+          const cxx = sxx / cnt - mx * mx;
+          const czz = szz / cnt - mz * mz;
+          const cxz = sxz / cnt - mx * mz;
+          if (Math.abs(cxx - czz) + Math.abs(cxz) > 0.05) {
+            const axisAngle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+            smoothYaw = -axisAngle;
+            stretchX = Math.min(1.24, 1.06 / Math.max(0.75, Math.max(Math.abs(Math.cos(axisAngle)), Math.abs(Math.sin(axisAngle)))));
+          }
+        }
         const hpShare = Math.max(0.15, Math.min(1, w.hp / Math.max(1, w.maxHp)));
         const crumbleY = 0.52 + 0.48 * hpShare;
         TEMP_POS.set(w.x, y, w.z);
-        TEMP_QUAT.setFromAxisAngle(UP, w.yawRad);
-        TEMP_SCALE.set(1.06, crumbleY, 1);
+        TEMP_QUAT.setFromAxisAngle(UP, smoothYaw);
+        TEMP_SCALE.set(stretchX, crumbleY, 1);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         for (const m of dynWallMeshes) m.setMatrixAt(wCount, TEMP_MAT);
         wCount++;

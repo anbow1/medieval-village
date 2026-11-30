@@ -1271,9 +1271,47 @@ export function stepCombat(
         } else if (Math.hypot(tb.x - reg.x, tb.z - reg.z) <= 8.5) {
           if (tb.type === 'watchtower' && isWatchtowerGarrisonUnit(reg.unitType)) {
             const towerCap = ECONOMY.watchtowerGarrisonByLevel[Math.max(0, Math.min(4, tb.level - 1))]!;
+            // Auto-swap garrison (Marchland 3ec35db): if a different shooter type holds the tower, march them out first!
+            if (tb.garrisonCount > 0 && tb.garrisonType !== null && tb.garrisonType !== reg.unitType) {
+              const oldType = tb.garrisonType;
+              const oldCount = tb.garrisonCount;
+              const oldDef = UNIT_DEFS[oldType];
+              const exitX = tb.x + Math.sin(tb.yawRad) * (BUILDING_DEFS.watchtower.radiusM + 2.4);
+              const exitZ = tb.z + Math.cos(tb.yawRad) * (BUILDING_DEFS.watchtower.radiusM + 2.4);
+              // Return to nearest surviving regiment of oldType with dead slots, or spawn a fresh detachment outside
+              let remainingOut = oldCount;
+              const nearbyMate = state.regiments.find(
+                (r) => r.side === reg.side && r.unitType === oldType && r.garrisonedInBuildingId === null && countAliveSoldiers(r) > 0 && Math.hypot(r.x - tb.x, r.z - tb.z) < 42,
+              );
+              if (nearbyMate) {
+                for (const s of nearbyMate.soldiers) {
+                  if (!s.alive && remainingOut > 0) {
+                    s.alive = true;
+                    s.hp = oldDef.hp;
+                    s.maxHp = oldDef.hp;
+                    s.deadS = 0;
+                    s.x = exitX;
+                    s.z = exitZ;
+                    remainingOut--;
+                  }
+                }
+              }
+              if (remainingOut > 0) {
+                const spawned = spawnRegiment(state, reg.side, oldType, exitX, exitZ, tb.yawRad);
+                for (let si = remainingOut; si < spawned.soldiers.length; si++) {
+                  spawned.soldiers[si]!.alive = false;
+                  spawned.soldiers[si]!.deadS = 999;
+                }
+              }
+              tb.garrisonCount = 0;
+              tb.garrisonType = null;
+              tb.garrisonRegimentIds = [];
+              state.visualRevision++;
+            }
+
             let room = towerCap - tb.garrisonCount;
             if (room > 0 && (tb.garrisonType === null || tb.garrisonType === reg.unitType)) {
-              // FPS/marchland stepGarrisoning: transfer up to `room` (max 4) soldiers into the tower; the rest stay outside!
+              // FPS/marchland stepGarrisoning: transfer up to `room` soldiers into the tower; the rest stay outside!
               // Take from the rear ranks first so slot 0 (Captain) remains with the remaining soldiers outside if any stay.
               let entered = 0;
               for (let si = reg.soldiers.length - 1; si >= 0 && room > 0; si--) {

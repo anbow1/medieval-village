@@ -206,6 +206,7 @@ export function upgradeSnapshot(state: SimWorldState): SimWorldState {
   }
 
   for (const r of state.regiments) {
+    if ((r.unitType as string) === 'landsknechts') r.unitType = 'halberdiers';
     r.orderQueue ??= [];
     r.path ??= [];
     r.trail ??= [];

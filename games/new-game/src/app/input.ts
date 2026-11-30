@@ -955,9 +955,16 @@ export class RtsInputController {
           if (cur) {
             const dx = cur.x - this.rightStartWorld.x;
             const dz = cur.z - this.rightStartWorld.z;
-            const yawRad = Math.hypot(dx, dz) > 0.5 ? Math.atan2(dx, dz) : this.poseYawRad;
+            // Marchland dragFacing: drag vector defines the formation front line; units face left of drag through full 360° without 180° flips!
+            let yawRad = this.poseYawRad;
+            if (Math.hypot(dx, dz) > 0.5) {
+              yawRad = Math.atan2(dx, dz) + Math.PI * 0.5;
+              if (yawRad > Math.PI) yawRad -= Math.PI * 2;
+            }
             this.poseYawRad = yawRad;
-            this.formationGhost = buildPoseGhost(this.rightStartWorld.x, this.rightStartWorld.z, yawRad);
+            const midX = (this.rightStartWorld.x + cur.x) * 0.5;
+            const midZ = (this.rightStartWorld.z + cur.z) * 0.5;
+            this.formationGhost = buildPoseGhost(midX, midZ, yawRad);
           }
         }
       }
@@ -1110,7 +1117,7 @@ export class RtsInputController {
         const dragDist = Math.hypot(e.clientX - this.rightStartX, e.clientY - this.rightStartY);
 
         if (this.rightFormationDrag && dragDist > 10 && this.rightStartWorld && this.formationGhost) {
-          const targets = this.computePoseTargets(this.rightStartWorld.x, this.rightStartWorld.z, this.poseYawRad);
+          const targets = this.computePoseTargets(this.formationGhost.x, this.formationGhost.z, this.poseYawRad);
           for (const t of targets) {
             const uDef = UNIT_DEFS[t.regiment.unitType];
             const canRun = uDef.runSpeedMs > uDef.walkSpeedMs + 0.05;

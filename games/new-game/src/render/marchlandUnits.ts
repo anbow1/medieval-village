@@ -1692,28 +1692,42 @@ function buildPropMesh(
   const col = new Float32Array(n * 3);
   const cleanNormals = sanitizeNormals(model.normals);
 
-  // Tip handcart UPWARD (+0.34 rad around wheel axle at z=+0.59, y=+0.18) so handles rise cleanly into
-  // the carrier's outstretched hands (y≈0.82..0.92 m, z≈0.29..0.47 m), support legs lift ~0.32 m off the ground,
-  // and the front wheel rests flush on y=0.00 m ahead of the carrier (z≈1.68 m).
-  const cosA = tipBarrow ? Math.cos(0.34) : 1;
-  const sinA = tipBarrow ? Math.sin(0.34) : 0;
+  // Exact Marchland pushedBarrow geometry: Newton-Raphson tip around wheel axle (y=0.18, z=0.59) so handles
+  // sit squarely in the carrier's palms (gripY=0.85 m, gripZ=0.40 m) while the front wheel stays flush on y=0!
+  let barrowCos = 1;
+  let barrowSin = 0;
+  let barrowAxleZ = 0.59 * scale;
+  const barrowAxleY = 0.18 * scale;
+  if (tipBarrow) {
+    const hy = (0.365 - 0.18) * scale;
+    const hz = (-0.75 - 0.59) * scale;
+    const rise = 0.85 - barrowAxleY;
+    let a = 0.34;
+    for (let iter = 0; iter < 16; iter++) {
+      const f = hy * Math.cos(a) - hz * Math.sin(a);
+      const df = -hy * Math.sin(a) - hz * Math.cos(a);
+      if (Math.abs(df) > 1e-5) a += (rise - f) / df;
+    }
+    barrowCos = Math.cos(a);
+    barrowSin = Math.sin(a);
+    barrowAxleZ = 0.40 - (hy * barrowSin + hz * barrowCos);
+  }
 
   for (let k = 0; k < n; k++) {
     const v = model.triangles[k]!;
     const rawX = model.positions[v * 3]!;
-    const px = tipBarrow ? (rawX - 0.015) * (scale * 0.85) : rawX * scale;
+    const px = tipBarrow ? rawX * scale : rawX * scale;
     let py = model.positions[v * 3 + 1]! * scale;
     let pz = model.positions[v * 3 + 2]! * scale;
     let ny = cleanNormals[v * 3 + 1]!;
     let nz = cleanNormals[v * 3 + 2]!;
     if (tipBarrow) {
-      const wheelY = 0.18 * scale;
-      const ry = py - wheelY;
+      const ry = py - barrowAxleY;
       const rz = pz - 0.59 * scale;
-      py = wheelY + ry * cosA - rz * sinA - 0.022;
-      pz = 1.68 + ry * sinA + rz * cosA;
-      const tny = ny * cosA - nz * sinA;
-      const tnz = ny * sinA + nz * cosA;
+      py = barrowAxleY + ry * barrowCos - rz * barrowSin;
+      pz = barrowAxleZ + ry * barrowSin + rz * barrowCos;
+      const tny = ny * barrowCos - nz * barrowSin;
+      const tnz = ny * barrowSin + nz * barrowCos;
       ny = tny;
       nz = tnz;
     }
@@ -1890,8 +1904,8 @@ export async function buildMarchlandUnits(
     ['archers', 'archer.json', false],
     ['crossbowmen', 'crossbowman.json', false],
     ['swordsmen', 'swordsman.json', false],
-    // Halberdiers (Lancknechci): full plate + two-handed polearm (historically no shield!)
-    ['halberdiers', 'halberdier.json', false],
+    // Landsknechts (Lancknechci): half-plate, 3.6 m pike & large forearm shield (can form Pike Wall & Shield Wall!)
+    ['halberdiers', 'landsknecht.json', false],
     // Ages (Era 2–3) firearm infantry
     ['musketeers', 'musketeer.json', false],
     ['lineInfantry', 'lineman.json', false],

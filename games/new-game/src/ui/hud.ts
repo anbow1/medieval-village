@@ -1287,20 +1287,29 @@ export class GameHud {
       }
       this.drawerBodyEl.appendChild(brRow);
 
-      // Count built + under-construction player buildings of each type for upper-right badges
-      const bldCounts = new Map<string, number>();
+      // Count built vs under-construction player buildings of each type for upper-right badges (Marchland 3ec35db: "2 +1")
+      const builtCounts = new Map<string, number>();
+      const constructingCounts = new Map<string, number>();
       if (this.latestState) {
         for (const b of this.latestState.buildings) {
           if (b.side === 0 && b.hp > 0) {
-            bldCounts.set(b.type, (bldCounts.get(b.type) ?? 0) + 1);
+            if (b.buildProgress >= 1) builtCounts.set(b.type, (builtCounts.get(b.type) ?? 0) + 1);
+            else constructingCounts.set(b.type, (constructingCounts.get(b.type) ?? 0) + 1);
           }
         }
         let gateCnt = 0;
         for (const g of this.latestState.gates) {
           if (g.side === 0 && !g.destroyed && g.hp > 0) gateCnt++;
         }
-        bldCounts.set('gate', gateCnt);
+        builtCounts.set('gate', gateCnt);
       }
+      const formatCountBadge = (key: string): { text: string; total: number } => {
+        const done = builtCounts.get(key) ?? 0;
+        const wip = constructingCounts.get(key) ?? 0;
+        const total = done + wip;
+        const text = wip > 0 ? (done > 0 ? `${done}+${wip}` : `+${wip}`) : String(done);
+        return { text, total };
+      };
 
       // Quick Road / Wall / Gate strip
       const infraRow = document.createElement('div');
@@ -1315,10 +1324,11 @@ export class GameHud {
         const isSel = this.activeTool?.kind === it.tool?.kind;
         btn.className = `rts-item-btn rts-item-sm ${isSel ? 'active' : ''}`;
         if (it.tool) btn.setAttribute('data-tool', it.tool.kind);
-        const cntHtml =
-          it.countKey !== undefined
-            ? `<span class="rts-bld-count ${(bldCounts.get(it.countKey) ?? 0) === 0 ? 'zero' : ''}" data-count-for="${it.countKey}">${bldCounts.get(it.countKey) ?? 0}</span>`
-            : '';
+        let cntHtml = '';
+        if (it.countKey !== undefined) {
+          const badge = formatCountBadge(it.countKey);
+          cntHtml = `<span class="rts-bld-count ${badge.total === 0 ? 'zero' : ''}" data-count-for="${it.countKey}">${badge.text}</span>`;
+        }
         btn.innerHTML = `${cntHtml}<span>${it.label}</span><small>${it.cost}</small>`;
         btn.addEventListener('click', () => this.cb.onSelectTool(isSel ? null : it.tool));
         infraRow.appendChild(btn);
@@ -1345,9 +1355,9 @@ export class GameHud {
       );
       for (const bId of blds) {
         const def = BUILDING_DEFS[bId];
-        const cnt = bldCounts.get(bId) ?? 0;
+        const badge = formatCountBadge(bId);
         const lockedKeep = (def.keepLevel ?? 1) > keepLvl;
-        const alreadyUnique = Boolean(def.unique) && cnt >= 1;
+        const alreadyUnique = Boolean(def.unique) && badge.total >= 1;
         const canAffordGold = !stock || stock.gold >= (def.cost.gold ?? 0);
         const isSel = this.activeTool?.kind === 'building' && this.activeTool.buildingType === bId;
         const btn = document.createElement('button');
@@ -1355,7 +1365,7 @@ export class GameHud {
         btn.setAttribute('data-build', bId);
         const reqSuffix = lockedKeep ? ` [K${def.keepLevel}]` : def.unique ? ' ★' : '';
         btn.innerHTML =
-          `<span class="rts-bld-count ${cnt === 0 ? 'zero' : ''}" data-count-for="${bId}">${cnt}</span>` +
+          `<span class="rts-bld-count ${badge.total === 0 ? 'zero' : ''}" data-count-for="${bId}">${badge.text}</span>` +
           `<span>${s.buildings[bId]}${reqSuffix}</span><small>${formatCostShort(def.cost)}</small>`;
         btn.title = `${s.buildings[bId]} (${formatCostShort(def.cost)})${lockedKeep ? ` — ${s.upgradeNeedsKeep(def.keepLevel!)}` : ''}`;
         btn.addEventListener('click', () => {

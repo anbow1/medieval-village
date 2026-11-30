@@ -10,10 +10,12 @@
   triangles, colours from its textures. The sword and the heater shield in the side's colour are the game's own.
   The strike, guard, idle, walk, run, flinch and two deaths are motion from **Mixamo** (Adobe), retargeted and
   baked into bone matrices; the raw animation files are not part of this repository.
-- `halberdier.json` — the halberdiers, from **"knight for game project (old)"** by **Thomas.Osterhammel**
-  (https://sketchfab.com/3d-models/knight-for-game-project-old), licensed **CC BY 4.0**, thinned to about 3 400
-  triangles, with the game's own halberd (`rigged.py --arms halberd`), striking with Mixamo's "Upward Thrust",
-  "Great Sword Attack" and "Great Sword Slash" by turns.
+- `landsknecht.json` — the landsknechts (heavy pikemen; until 30.11.2026 they were halberdiers), from **"knight for
+  game project (old)"** by **Thomas.Osterhammel** (https://sketchfab.com/3d-models/knight-for-game-project-old),
+  licensed **CC BY 4.0**, thinned to about 3 400 triangles (`rigged.py --arms pike --two-hand-clips stab`), the pike
+  held in both hands and a large shield on the left forearm (`--shield large`), then given the pikemen's **"Pike"** by
+  **Simon** and the **"Old Shield"** by **Oleksandr Pelypenko**, its face a little in the side's colour
+  (`tools/weapons.py polearm --pick middle`, `shield --team 0.6`; see `props/CREDITS.md`). Motion from Mixamo, as the pikemen's ("Bayonet Stab", "Rifle Walk" and the sword-and-shield set).
 - `militia.json` — the militia (the levy), made by `tools/blender/rigged.py --arms spear --shield small
   --two-hand-clips stab --team Image_3` from **"Virtual model wool tunic Svend"** by **ChamberSu1996**
   (Sketchfab), licensed **CC BY 4.0**: on Unreal's skeleton, read as Mixamo's; a 2.4 m spear held in both hands, a
@@ -35,7 +37,8 @@
   gallop:0:16,graze:595:746 --saddle Spine2_04 --centre --height 1.95` from **"Horse"** by **MAXDESIGN-3D**
   (https://sketchfab.com/3d-models/horse-6d0f9c1ce82f41048a282b6c47a50684), licensed **CC BY 4.0**: thinned
   to about 3 000 triangles, colours from its textures, 40 bones; its own animation (one take) cut into
-  standing, walking, galloping and grazing loops, plus a 24-frame diagonal 2-beat `trot` clip synthesized directly on its 40-bone rig. Its fall (`fall`) is the fall of a second **"Horse"** by
+  standing, walking, galloping and grazing loops, and a 24-frame two-beat diagonal `trot` synthesized on its own
+  40-bone rig (in anbow1/mediveal-village, taken from there). Its fall (`fall`) is the fall of a second **"Horse"** by
   **MAXDESIGN-3D** (https://sketchfab.com/3d-models/horse-d9af6902210645d995e37ba4319957b6), licensed **CC BY 4.0**,
   retargeted onto it by `tools/blender/horsefall.py`; that horse's mesh is not used. The rider (`rider.json`) and his kit ride on its back bone; the
   saddle cloth or caparison is cut from the horse's own skin and moves on its bones.
@@ -64,7 +67,8 @@
 - `cuirassier_rider.json` — the cuirassiers' rider, made by `autorig.py` and `rigged.py --seated` from **"Private
   soldier of the Glukhovsky cuirassier reg"** by **1812panorama**
   (https://sketchfab.com/3d-models/private-soldier-of-the-glukhovsky-cuirassier-reg-b7f6029b2baa4c47b63bdcf6f0cd3747),
-  licensed **CC BY 4.0**: thinned to about 3 700 triangles, colours from its texture.
+  licensed **CC BY 4.0**: welded and thinned to about 4 200 triangles (`rigged.py --weld 0.0005`: thinned unwelded,
+  the scan fell apart into flakes of the cuirass), colours from its texture.
 - `dragoon_rider.json` — the dragoons' rider, made by `autorig.py` and `rigged.py --seated` from **"1700th-ish century
   Soldier"** by **Christoffer Eriksson** (https://sketchfab.com/3d-models/1700th-ish-century-soldier-bfeb4a6d570b446a8ac710890b541371),
   licensed **CC BY 4.0**: thinned to about 3 200 triangles, its darkest cloth in the side's colour.
@@ -72,8 +76,12 @@
   **"Artillery crew 1815 - rigged for UE4/5"** by **Andy woodhead**
   (https://sketchfab.com/3d-models/artillery-crew-1815-rigged-for-ue45-98747e8ba0e547eaba65136919734bf2), licensed
   **CC BY 4.0**: thinned to about 1 600 triangles, the jacket in the side's colour. Motion from Mixamo (a standing
-  idle, Walking, Picking Up, Putting Down), as the townsmen who serve the older guns.
+  idle — the infantry's, on the same author's skeleton, since the townsmen's bent his elbows out — Walking, Picking
+  Up, Putting Down).
 - `knight_rider.json` — the knights (heavy cavalry), made by `rigged.py --seated` from **"Hospitaler Talking"** by
   **putns** (https://sketchfab.com/3d-models/hospitaler-talking-a640ec0a01c1480d8d9531e1c26e4777), licensed
   **CC BY 4.0**: thinned to about 3 200 triangles, the surcoat in the side's colour (over the order's cross: the
   game's sides are invented); his flag left out.
+
+- The musketeers', line infantry's and riflemen's standing idle is Mixamo's **Rifle Idle** (the musket held at the
+  port), sent by the owner.

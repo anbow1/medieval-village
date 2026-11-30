@@ -412,12 +412,30 @@ describe('Stage 6 combat system & 10x10 unit balance matrix', () => {
     expect(t2.garrisonType).toBeNull();
     expect(countAliveSoldiers(xbows)).toBe(8);
 
+    // Auto-swap: sending archers to tower 1 (already holding 4 crossbowmen) ejects the crossbowmen and garrisons 4 archers!
+    const archers = spawnRegiment(sim.state, 0, 'archers', t1.x - 3, t1.z, 0);
+    expect(
+      sim.execute({
+        type: 'issueOrder',
+        side: 0,
+        regimentIds: [archers.id],
+        order: { kind: 'garrison', x: t1.x, z: t1.z, targetBuildingId: t1.id },
+      }).ok,
+    ).toBe(true);
+    sim.step(0.2);
+    expect(t1.garrisonCount).toBe(4);
+    expect(t1.garrisonType).toBe('archers');
+    expect(countAliveSoldiers(archers)).toBe(8);
+    // The 4 ejected crossbowmen either rejoined xbows (total 12) or formed a detachment near t1
+    const totalXbowsAlive = sim.state.regiments
+      .filter((r) => r.side === 0 && r.unitType === 'crossbowmen')
+      .reduce((acc, r) => acc + countAliveSoldiers(r), 0);
+    expect(totalXbowsAlive).toBe(12);
+
     const un1 = sim.execute({ type: 'ungarrisonWatchtower', side: 0, buildingId: t1.id });
     expect(un1.ok).toBe(true);
     expect(t1.garrisonCount).toBe(0);
-    const spawned = sim.state.regiments.find((r) => r.id === un1.createdId)!;
-    expect(spawned).toBeDefined();
-    expect(countAliveSoldiers(spawned)).toBe(4);
+    expect(countAliveSoldiers(archers)).toBe(12);
   });
 
   it('toggles Marsz (walk) and Bieg/Galop (run) mid-stride for both infantry and cavalry via setRunMode', () => {

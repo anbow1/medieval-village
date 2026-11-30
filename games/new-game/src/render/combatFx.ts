@@ -962,22 +962,36 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       }
     }
 
-    // Heraldic faction standard flying atop each standing Keep (tracks L1..L5 tower/dome crest & high-altitude wind!)
+    // Heraldic faction standard flying atop each standing Keep, Fortress Donzon, and finished Watchtower!
     for (const b of state.buildings) {
-      if (b.type !== 'keep' || b.hp <= 0 || b.buildProgress < 1 || b.isFortressDonzon) continue;
+      if (b.hp <= 0 || b.buildProgress < 1) continue;
+      if (b.type !== 'keep' && b.type !== 'watchtower') continue;
       const bSide = b.side;
       const bIdx = bannerCounts[bSide];
       if (bIdx >= 64) continue;
       const pool = bannerPools[bSide];
       const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
-      const km = KEEP_LEVEL_METRICS[kl];
-      const c = Math.cos(b.yawRad);
-      const s = Math.sin(b.yawRad);
-      const wx = b.x + km.bannerX * c + km.bannerZ * s;
-      const wz = b.z - km.bannerX * s + km.bannerZ * c;
-      const wy = heightAt(b.x, b.z) + km.bannerY;
+      let wx = b.x;
+      let wz = b.z;
+      let wy = heightAt(b.x, b.z);
+      let scale = 0.92;
+      if (b.type === 'keep' && !b.isFortressDonzon) {
+        const km = KEEP_LEVEL_METRICS[kl];
+        const c = Math.cos(b.yawRad);
+        const s = Math.sin(b.yawRad);
+        wx = b.x + km.bannerX * c + km.bannerZ * s;
+        wz = b.z - km.bannerX * s + km.bannerZ * c;
+        wy += km.bannerY;
+        scale = 0.92 + kl * 0.1;
+      } else if (b.type === 'keep' && b.isFortressDonzon) {
+        wy += 12.2;
+        scale = 1.25;
+      } else {
+        // Watchtower rooftop faction banner (grows taller with tower level L1..L5)
+        wy += 8.6 + (kl - 1) * 0.85;
+        scale = 0.78 + (kl - 1) * 0.05;
+      }
       const flagYaw = Math.atan2(-windZ, windX) + Math.sin(animClockS * 1.9 + b.id * 2.1) * 0.09;
-      const scale = 0.92 + kl * 0.1;
       TEMP_POS.set(wx, wy, wz);
       TEMP_QUAT.setFromAxisAngle(UP, flagYaw);
       TEMP_SCALE.set(scale, scale, scale);
@@ -1211,7 +1225,34 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     if (placementGhost && placementGhost.active && (placementGhost.mode === 'building' || placementGhost.mode === 'gate')) {
       const rad = placementGhost.buildingType ? BUILDING_DEFS[placementGhost.buildingType].radiusM : 3.4;
       const col = placementGhost.valid ? COL_VALID : COL_INVALID;
-      pushEntranceDirectionArrow(placementGhost.x, placementGhost.z, placementGhost.yawRad, rad, col);
+      const doorCol = placementGhost.valid ? COL_GOLD : COL_INVALID;
+      pushEntranceDirectionArrow(placementGhost.x, placementGhost.z, placementGhost.yawRad, rad, doorCol);
+
+      // Rotated building footprint square outline (Marchland 3ec35db — crisp bounds + yellow front door marker)
+      const fx = Math.sin(placementGhost.yawRad);
+      const fz = Math.cos(placementGhost.yawRad);
+      const rx = fz;
+      const rz = -fx;
+      const half = Math.max(1.8, rad * 0.92);
+      const barLenScale = (half * 2.0) / 0.28;
+      const edgeDefs: Array<[number, number, number, boolean]> = [
+        [0, half, placementGhost.yawRad + Math.PI * 0.5, true],   // front (door side — yellow)
+        [0, -half, placementGhost.yawRad + Math.PI * 0.5, false], // rear
+        [half, 0, placementGhost.yawRad, false],                  // right
+        [-half, 0, placementGhost.yawRad, false],                 // left
+      ];
+      for (const [sideOff, fwdOff, edgeYaw, isDoorEdge] of edgeDefs) {
+        if (crateCount >= 140) break;
+        const ex = placementGhost.x + rx * sideOff + fx * fwdOff;
+        const ez = placementGhost.z + rz * sideOff + fz * fwdOff;
+        TEMP_POS.set(ex, heightAt(ex, ez) + 0.22, ez);
+        TEMP_QUAT.setFromAxisAngle(UP, edgeYaw);
+        TEMP_SCALE.set(isDoorEdge ? 1.55 : 1.0, 0.65, barLenScale);
+        TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+        crateMesh.setMatrixAt(crateCount, TEMP_MAT);
+        crateMesh.setColorAt(crateCount, isDoorEdge ? doorCol : col);
+        crateCount++;
+      }
 
       // For Farm & Vineyard: preview the 12 rear cultivated field strips in Level 1 (green), Level 2 (amber), Level 3 (pale gold) (docs/MANUAL.md §4.1)!
       if (placementGhost.buildingType === 'farm' || placementGhost.buildingType === 'vineyard') {
