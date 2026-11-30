@@ -328,11 +328,11 @@ export interface KeepLevelMetric {
 }
 
 export const KEEP_LEVEL_METRICS: Record<1 | 2 | 3 | 4 | 5, KeepLevelMetric> = {
-  1: { bannerX: -3.5, bannerY: 10.1, bannerZ: -2.6, chimneyX: 2.1, chimneyY: 7.9, chimneyZ: -1.3, plinthRadiusMul: 0.78, roofClearanceM: 12.5 },
-  2: { bannerX: 0.0, bannerY: 12.8, bannerZ: -2.5, chimneyX: 2.8, chimneyY: 9.4, chimneyZ: -1.6, plinthRadiusMul: 0.88, roofClearanceM: 15.0 },
-  3: { bannerX: 0.0, bannerY: 15.6, bannerZ: -1.2, chimneyX: 3.3, chimneyY: 11.1, chimneyZ: -2.1, plinthRadiusMul: 0.98, roofClearanceM: 17.5 },
-  4: { bannerX: 0.0, bannerY: 17.5, bannerZ: -0.6, chimneyX: -3.9, chimneyY: 12.2, chimneyZ: -3.2, plinthRadiusMul: 1.05, roofClearanceM: 19.6 },
-  5: { bannerX: 0.0, bannerY: 19.8, bannerZ: -0.4, chimneyX: -5.3, chimneyY: 12.5, chimneyZ: -3.6, plinthRadiusMul: 1.12, roofClearanceM: 22.0 },
+  1: { bannerX: 0.0, bannerY: 9.45, bannerZ: -0.37, chimneyX: -3.2, chimneyY: 5.2, chimneyZ: -2.3, plinthRadiusMul: 0.88, roofClearanceM: 12.0 },
+  2: { bannerX: 0.76, bannerY: 14.35, bannerZ: -1.14, chimneyX: -3.8, chimneyY: 5.4, chimneyZ: -3.5, plinthRadiusMul: 0.92, roofClearanceM: 16.5 },
+  3: { bannerX: 4.11, bannerY: 14.45, bannerZ: -0.69, chimneyX: -1.8, chimneyY: 9.8, chimneyZ: -1.2, plinthRadiusMul: 0.98, roofClearanceM: 17.5 },
+  4: { bannerX: 4.11, bannerY: 14.45, bannerZ: -0.69, chimneyX: -1.8, chimneyY: 9.8, chimneyZ: -1.2, plinthRadiusMul: 1.08, roofClearanceM: 17.5 },
+  5: { bannerX: 4.11, bannerY: 14.45, bannerZ: -0.69, chimneyX: -1.8, chimneyY: 9.8, chimneyZ: -1.2, plinthRadiusMul: 1.18, roofClearanceM: 17.5 },
 };
 
 interface PartBox {
@@ -2307,90 +2307,93 @@ export async function loadMarchlandBuildingLevels(
     // Fall back gracefully to base wall_segment_lod0.glb
   }
 
-  // Load Marchland Blender Keep progression (`keepkit_1`, `keepkit_2`, `keepkit_4`, `keepkit_5`: 91-185 KB each) across all presets!
-  const keepKitSpecs: readonly (readonly [MarchlandBuildingLevelKey, string, number])[] = [
-    ['keep_1', 'keepkit_1.glb', 0.88],
-    ['keep_2', 'keepkit_2.glb', 0.90],
-    ['keep_4', 'keepkit_4.glb', 0.90],
-    ['keep_5', 'keepkit_5.glb', 0.90],
-  ];
-  await Promise.all(
-    keepKitSpecs.map(async ([key, file, scale]) => {
-      try {
-        const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/${file}`), 12000);
-        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
-        if (geo) {
-          geo.computeBoundingBox();
-          const bb = geo.boundingBox!;
+  // Load Marchland Blender Keep progression across ALL presets:
+  //   - L1: keepkit_1.glb (timber gród on mound behind palisade)
+  //   - L2: keepkit_2.glb (stone tower keep inside rubble ring wall)
+  //   - L3: keep_1.glb (Buckstone Castle — inner stone castle)
+  //   - L4: keep_1.glb + keepkit_4.glb (inner castle wrapped in front by Early Modern gun towers & curtain wall)
+  //   - L5: keep_1.glb + keepkit_5.glb (inner castle ringed by 4-tower wall & 19th-century corner bastions)
+  const KEEP_CASTLE_SCALE = 0.58;
+  const loadNativeKeepGeo = async (file: string, scale: number): Promise<BufferGeometry | null> => {
+    try {
+      const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/${file}`), 15000);
+      const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+      gltf.scene.traverse((o) => {
+        if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+      });
+      if (!geo) return null;
+      geo.scale(scale, scale, scale);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+      return geo;
+    } catch {
+      return null;
+    }
+  };
+
+  const [k1Geo, k2Geo, k3Geo, outer4Geo, outer5Geo] = await Promise.all([
+    loadNativeKeepGeo('keepkit_1.glb', 0.74),
+    loadNativeKeepGeo('keepkit_2.glb', 0.76),
+    loadNativeKeepGeo('keep_1.glb', KEEP_CASTLE_SCALE),
+    loadNativeKeepGeo('keepkit_4.glb', KEEP_CASTLE_SCALE),
+    loadNativeKeepGeo('keepkit_5.glb', KEEP_CASTLE_SCALE),
+  ]);
+
+  if (k1Geo) result.set('keep_1', k1Geo);
+  if (k2Geo) result.set('keep_2', k2Geo);
+  if (k3Geo) result.set('keep_3', k3Geo);
+
+  // Merge inner castle (keep_3 = keep_1.glb or procedural fallback) with outer L4/L5 fortifications so Keep L4 & L5 always have their central castle!
+  const innerCastle = k3Geo ?? result.get('keep_3') ?? null;
+  if (outer4Geo && innerCastle) {
+    const merged4 = mergeGeometries([innerCastle.clone(), outer4Geo], false);
+    outer4Geo.dispose();
+    if (merged4) {
+      merged4.computeBoundingBox();
+      merged4.computeBoundingSphere();
+      result.set('keep_4', merged4);
+    }
+  } else if (outer4Geo) {
+    result.set('keep_4', outer4Geo);
+  }
+  if (outer5Geo && innerCastle) {
+    const merged5 = mergeGeometries([innerCastle.clone(), outer5Geo], false);
+    outer5Geo.dispose();
+    if (merged5) {
+      merged5.computeBoundingBox();
+      merged5.computeBoundingSphere();
+      result.set('keep_5', merged5);
+    }
+  } else if (outer5Geo) {
+    result.set('keep_5', outer5Geo);
+  }
+
+  // On `high` quality, also load Medieval Castle Donżon (`fortress_1.glb`) for Mission 5–6!
+  if (quality === 'high') {
+    try {
+      const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);
+      const fortGeo = convertMarchlandGlbToBuildingGeometry(fortGltf.scene, 'all');
+      if (fortGeo) {
+        const donjon = cutOutGeometryXZ(fortGeo, { minX: -19, maxX: 18, minZ: -46, maxZ: -8 });
+        fortGeo.dispose();
+        if (donjon) {
+          donjon.computeBoundingBox();
+          const bb = donjon.boundingBox!;
           const cx = (bb.min.x + bb.max.x) * 0.5;
           const cz = (bb.min.z + bb.max.z) * 0.5;
-          geo.translate(-cx, -bb.min.y, -cz);
-          geo.scale(scale, scale, scale);
-          geo.computeBoundingBox();
-          geo.computeBoundingSphere();
-          result.set(key, geo);
+          donjon.translate(-cx, -bb.min.y, -cz);
+          donjon.scale(0.52, 0.52, 0.52);
+          donjon.computeBoundingBox();
+          donjon.computeBoundingSphere();
+          result.set(FORTRESS_DONZON_KEY, donjon);
         }
-        gltf.scene.traverse((o) => {
-          if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-        });
-      } catch {
-        // Keep procedural keep fallback
       }
-    }),
-  );
-
-  // On `high` quality, also load Buckstone Castle (`keep_1.glb`) for Keep L3 and Medieval Castle Donżon (`fortress_1.glb`) for Mission 5–6!
-  if (quality === 'high') {
-    await Promise.all([
-      (async () => {
-        try {
-          const keepGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/keep_1.glb'), 15000);
-          const keepGeo = convertMarchlandGlbToBuildingGeometry(keepGltf.scene, 'all');
-          if (keepGeo) {
-            keepGeo.computeBoundingBox();
-            const bb = keepGeo.boundingBox!;
-            const cx = (bb.min.x + bb.max.x) * 0.5;
-            const cz = (bb.min.z + bb.max.z) * 0.5;
-            keepGeo.translate(-cx, -bb.min.y, -cz);
-            keepGeo.scale(0.58, 0.58, 0.58);
-            keepGeo.computeBoundingBox();
-            keepGeo.computeBoundingSphere();
-            result.set('keep_3', keepGeo);
-          }
-          keepGltf.scene.traverse((o) => {
-            if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-          });
-        } catch {
-          // Keep procedural keep_3 fallback
-        }
-      })(),
-      (async () => {
-        try {
-          const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);
-          const fortGeo = convertMarchlandGlbToBuildingGeometry(fortGltf.scene, 'all');
-          if (fortGeo) {
-            const donjon = cutOutGeometryXZ(fortGeo, { minX: -19, maxX: 18, minZ: -46, maxZ: -8 });
-            fortGeo.dispose();
-            if (donjon) {
-              donjon.computeBoundingBox();
-              const bb = donjon.boundingBox!;
-              const cx = (bb.min.x + bb.max.x) * 0.5;
-              const cz = (bb.min.z + bb.max.z) * 0.5;
-              donjon.translate(-cx, -bb.min.y, -cz);
-              donjon.scale(0.52, 0.52, 0.52);
-              donjon.computeBoundingBox();
-              donjon.computeBoundingSphere();
-              result.set(FORTRESS_DONZON_KEY, donjon);
-            }
-          }
-          fortGltf.scene.traverse((o) => {
-            if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-          });
-        } catch {
-          // Keep base fortress_donzon_lod0.glb fallback
-        }
-      })(),
-    ]);
+      fortGltf.scene.traverse((o) => {
+        if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+      });
+    } catch {
+      // Keep base fortress_donzon_lod0.glb fallback
+    }
   }
 
   return result;
