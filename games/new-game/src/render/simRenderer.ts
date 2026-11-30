@@ -643,27 +643,83 @@ export function buildSimWorldRenderer(opts: {
   const dynSaplingMeshes = createPreWarmedPool(scene, 'DynSaplings', saplingParts, 160, false);
   allMeshes.push(...dynSaplingMeshes);
 
-  // 3. Open 4-corner oak timber scaffolding frame around active construction & upgrade sites
+  // 2b. Instanced fallen masonry rubble heap for breached/destroyed wall segments (Marchland wallView.ts)
+  const rubbleParts: BufferGeometry[] = [];
+  const rubbleBlocks: readonly (readonly [number, number, number, number, number, number, number])[] = [
+    [0.0, 0.28, 0.0, 2.2, 0.56, 1.5, 0.12],
+    [-0.95, 0.22, 0.32, 1.3, 0.44, 1.1, -0.35],
+    [0.92, 0.24, -0.28, 1.35, 0.48, 1.05, 0.42],
+    [-0.35, 0.48, -0.18, 0.95, 0.36, 0.82, 0.72],
+    [0.45, 0.44, 0.24, 0.88, 0.34, 0.76, -0.58],
+    [0.08, 0.62, 0.04, 0.65, 0.26, 0.58, 0.25],
+  ];
+  for (const [rx, ry, rz, sx, sy, sz, rotY] of rubbleBlocks) {
+    const rb = new BoxGeometry(sx, sy, sz);
+    rb.rotateY(rotY);
+    rb.translate(rx, ry, rz);
+    rubbleParts.push(rb);
+  }
+  const wallRubbleGeo = mergeGeometries(rubbleParts, false) ?? new BoxGeometry(2.2, 0.5, 1.4);
+  for (const rb of rubbleParts) rb.dispose();
+  disposableGeos.push(wallRubbleGeo);
+  const wallRubbleMat = new MeshStandardNodeMaterial({
+    color: 0x7a756c,
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+  wallRubbleMat.name = 'MarchlandWallRubbleMat';
+  const dynWallRubbleMesh = new InstancedMesh(wallRubbleGeo, wallRubbleMat, 220);
+  dynWallRubbleMesh.name = 'DynWallRubble';
+  dynWallRubbleMesh.castShadow = false;
+  dynWallRubbleMesh.receiveShadow = true;
+  dynWallRubbleMesh.frustumCulled = false;
+  markStaticInstances(dynWallRubbleMesh);
+  dynWallRubbleMesh.setMatrixAt(0, ZERO_MAT);
+  dynWallRubbleMesh.count = 1;
+  dynWallRubbleMesh.instanceMatrix.needsUpdate = true;
+  scene.add(dynWallRubbleMesh);
+  allMeshes.push(dynWallRubbleMesh);
+
+  // 3. Multi-storey wooden plank scaffolding with walkways, safety rails & front ladder (Marchland townView.ts)
   const beamGeos: BufferGeometry[] = [];
   const addBeam = (w: number, h: number, d: number, x: number, y: number, z: number) => {
     const b = new BoxGeometry(w, h, d);
     b.translate(x, y, z);
     beamGeos.push(b);
   };
-  const postW = 0.045;
-  addBeam(postW, 1.0, postW, -0.5, 0.5, -0.5);
-  addBeam(postW, 1.0, postW, 0.5, 0.5, -0.5);
-  addBeam(postW, 1.0, postW, -0.5, 0.5, 0.5);
-  addBeam(postW, 1.0, postW, 0.5, 0.5, 0.5);
-  addBeam(1.04, postW * 0.7, postW * 0.7, 0, 0.65, -0.5);
-  addBeam(1.04, postW * 0.7, postW * 0.7, 0, 0.65, 0.5);
-  addBeam(postW * 0.7, postW * 0.7, 1.04, -0.5, 0.65, 0);
-  addBeam(postW * 0.7, postW * 0.7, 1.04, 0.5, 0.65, 0);
+  const postW = 0.042;
+  // 8 vertical timber poles around perimeter
+  for (const px of [-0.52, 0, 0.52]) {
+    for (const pz of [-0.52, 0.52]) {
+      addBeam(postW, 1.0, postW, px, 0.5, pz);
+    }
+  }
+  addBeam(postW, 1.0, postW, -0.52, 0.5, 0);
+  addBeam(postW, 1.0, postW, 0.52, 0.5, 0);
+  // Two storey plank walkways + hand rails
+  for (const deckY of [0.42, 0.78]) {
+    addBeam(1.08, 0.025, 0.14, 0, deckY, 0.52);
+    addBeam(1.08, 0.025, 0.14, 0, deckY, -0.52);
+    addBeam(0.14, 0.025, 1.08, -0.52, deckY, 0);
+    addBeam(0.14, 0.025, 1.08, 0.52, deckY, 0);
+    // Safety rails above each deck
+    const railY = deckY + 0.14;
+    addBeam(1.08, postW * 0.55, postW * 0.55, 0, railY, 0.56);
+    addBeam(1.08, postW * 0.55, postW * 0.55, 0, railY, -0.56);
+    addBeam(postW * 0.55, postW * 0.55, 1.08, -0.56, railY, 0);
+    addBeam(postW * 0.55, postW * 0.55, 1.08, 0.56, railY, 0);
+  }
+  // Front wooden ladder leaning on +Z side
+  addBeam(0.024, 0.92, 0.024, 0.14, 0.46, 0.61);
+  addBeam(0.024, 0.92, 0.024, 0.28, 0.46, 0.61);
+  for (let rung = 1; rung <= 6; rung++) {
+    addBeam(0.15, 0.018, 0.018, 0.21, rung * 0.135, 0.61);
+  }
   const scafGeo = mergeGeometries(beamGeos, false) ?? new BoxGeometry(1, 1, 1);
   for (const bg of beamGeos) bg.dispose();
   disposableGeos.push(scafGeo);
   const scafMat = new MeshStandardNodeMaterial({
-    color: 0x7c5a35,
+    color: 0x86633d,
     roughness: 0.92,
     metalness: 0.0,
   });
@@ -1116,26 +1172,33 @@ export function buildSimWorldRenderer(opts: {
     for (const b of state.buildings) {
       if (b.hp <= 0) continue;
 
-      const y = terrain.heightAt(b.x, b.z);
-
-      // Rubble-stone plinth under any building sitting on sloped ground so corners never float!
-      if (plinthCount < 160 && b.type !== 'fisher') {
-        const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
-        const keepPlinthMul = keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0;
-        const halfSpan = Math.max(2.6, BUILDING_DEFS[b.type].radiusM * 0.86 * keepPlinthMul);
+      // 9-point rotated footprint ground sampling (Marchland townView.ts groundUnder):
+      // seat building at uphill max height so walls never bury into slopes, with stone plinth down to min height!
+      const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
+      const keepPlinthMul = keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0;
+      const halfSpan = Math.max(2.6, BUILDING_DEFS[b.type].radiusM * 0.86 * keepPlinthMul);
+      const centerY = terrain.heightAt(b.x, b.z);
+      let minCornerH = centerY;
+      let maxCornerH = centerY;
+      if (b.type !== 'fisher') {
         const cb = Math.cos(b.yawRad);
         const sb = Math.sin(b.yawRad);
-        let minCornerH = y;
-        for (const sx of [-halfSpan, halfSpan]) {
-          for (const sz of [-halfSpan, halfSpan]) {
+        for (const sx of [-halfSpan, 0, halfSpan]) {
+          for (const sz of [-halfSpan, 0, halfSpan]) {
+            if (sx === 0 && sz === 0) continue;
             const wx = b.x + sx * cb + sz * sb;
             const wz = b.z - sx * sb + sz * cb;
             const ch = terrain.heightAt(wx, wz);
             if (ch < minCornerH) minCornerH = ch;
+            if (ch > maxCornerH) maxCornerH = ch;
           }
         }
+      }
+      // Clamp lift slightly so steep edges never look perched, while preventing uphill wall burial
+      const y = b.type === 'fisher' ? centerY : Math.min(centerY + 0.85, maxCornerH);
+      if (plinthCount < 160 && b.type !== 'fisher') {
         const drop = y - minCornerH;
-        if (drop > 0.10) {
+        if (drop > 0.08) {
           const span = halfSpan * 2.05;
           TEMP_POS.set(b.x, y + 0.08, b.z);
           TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
@@ -1415,20 +1478,34 @@ export function buildSimWorldRenderer(opts: {
       syncDynamicChimneys(chimneyEmitters);
     }
 
-    // 4. All active walls (player/AI built + Campaign fortress walls; slightly overlapped 1.06x along local X so zero cracks!)
+    // 4. All active walls (crumbling vertically with damage) + fallen masonry rubble heaps on breached segments!
     if (dynWallMeshes.length > 0) {
       let wCount = 0;
+      let rCount = 0;
       for (const w of state.walls) {
-        if (w.destroyed || w.hp <= 0 || wCount >= 520) continue;
         const y = terrain.heightAt(w.x, w.z);
+        if (w.destroyed || w.hp <= 0) {
+          if (rCount < 220) {
+            TEMP_POS.set(w.x, y - 0.04, w.z);
+            TEMP_QUAT.setFromAxisAngle(UP, w.yawRad);
+            TEMP_SCALE.set(1.05, 1.0, 1.05);
+            TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+            dynWallRubbleMesh.setMatrixAt(rCount++, TEMP_MAT);
+          }
+          continue;
+        }
+        if (wCount >= 520) continue;
+        const hpShare = Math.max(0.15, Math.min(1, w.hp / Math.max(1, w.maxHp)));
+        const crumbleY = 0.52 + 0.48 * hpShare;
         TEMP_POS.set(w.x, y, w.z);
         TEMP_QUAT.setFromAxisAngle(UP, w.yawRad);
-        TEMP_SCALE.set(1.06, 1, 1);
+        TEMP_SCALE.set(1.06, crumbleY, 1);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         for (const m of dynWallMeshes) m.setMatrixAt(wCount, TEMP_MAT);
         wCount++;
       }
       commitPool(dynWallMeshes, wCount);
+      commitPool([dynWallRubbleMesh], rCount);
     }
 
     // 5. Felled Trees -> Stumps & Saplings (hide mature tree in world batch + render stump/sapling!)
@@ -1473,6 +1550,7 @@ export function buildSimWorldRenderer(opts: {
       for (const sm of siteSlots) scene.remove(sm);
       for (const g of disposableGeos) g.dispose();
       scafMat.dispose();
+      wallRubbleMat.dispose();
       vinePostMat.dispose();
       vineLeafMat.dispose();
       vineGrapeMat.dispose();

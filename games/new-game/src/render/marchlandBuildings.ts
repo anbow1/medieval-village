@@ -2307,6 +2307,38 @@ export async function loadMarchlandBuildingLevels(
     // Fall back gracefully to base wall_segment_lod0.glb
   }
 
+  // Load Marchland Blender Keep progression (`keepkit_1`, `keepkit_2`, `keepkit_4`, `keepkit_5`: 91-185 KB each) across all presets!
+  const keepKitSpecs: readonly (readonly [MarchlandBuildingLevelKey, string, number])[] = [
+    ['keep_1', 'keepkit_1.glb', 0.88],
+    ['keep_2', 'keepkit_2.glb', 0.90],
+    ['keep_4', 'keepkit_4.glb', 0.90],
+    ['keep_5', 'keepkit_5.glb', 0.90],
+  ];
+  await Promise.all(
+    keepKitSpecs.map(async ([key, file, scale]) => {
+      try {
+        const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/${file}`), 12000);
+        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+        if (geo) {
+          geo.computeBoundingBox();
+          const bb = geo.boundingBox!;
+          const cx = (bb.min.x + bb.max.x) * 0.5;
+          const cz = (bb.min.z + bb.max.z) * 0.5;
+          geo.translate(-cx, -bb.min.y, -cz);
+          geo.scale(scale, scale, scale);
+          geo.computeBoundingBox();
+          geo.computeBoundingSphere();
+          result.set(key, geo);
+        }
+        gltf.scene.traverse((o) => {
+          if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+        });
+      } catch {
+        // Keep procedural keep fallback
+      }
+    }),
+  );
+
   // On `high` quality, also load Buckstone Castle (`keep_1.glb`) for Keep L3 and Medieval Castle Donżon (`fortress_1.glb`) for Mission 5–6!
   if (quality === 'high') {
     await Promise.all([

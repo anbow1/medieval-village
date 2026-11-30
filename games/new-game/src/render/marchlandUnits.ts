@@ -137,6 +137,7 @@ interface FolkPool {
   readonly boneTex: DataTexture;
   readonly material: MeshStandardNodeMaterial;
   readonly clips: FolkClips;
+  readonly ownsResources?: boolean;
   count: number;
 }
 
@@ -302,6 +303,37 @@ function createBoneTexture(model: RiggedModel): DataTexture {
   tex.minFilter = NearestFilter;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** Packs multiple same-rig models (e.g. 7 townsfolk bodies) into ONE shared GPU bone DataTexture (1 shader family!). */
+function createSharedBoneTexture(models: readonly RiggedModel[]): { tex: DataTexture; bases: number[] } {
+  const nb = models[0]!.bones.length;
+  const bases: number[] = [];
+  let totalFrames = 0;
+  for (const m of models) {
+    bases.push(totalFrames);
+    totalFrames += Math.floor(m.frames.length / (nb * 12));
+  }
+  const data = new Float32Array(nb * 3 * totalFrames * 4);
+  for (let mi = 0; mi < models.length; mi++) {
+    const m = models[mi]!;
+    const base = bases[mi]!;
+    const frames = Math.floor(m.frames.length / (nb * 12));
+    for (let f = 0; f < frames; f++) {
+      for (let b = 0; b < nb; b++) {
+        for (let r = 0; r < 3; r++) {
+          const src = (f * nb + b) * 12 + r * 4;
+          const dst = ((base + f) * nb * 3 + b * 3 + r) * 4;
+          for (let c = 0; c < 4; c++) data[dst + c] = m.frames[src + c] ?? 0;
+        }
+      }
+    }
+  }
+  const tex = new DataTexture(data, nb * 3, totalFrames, RGBAFormat, FloatType);
+  tex.magFilter = NearestFilter;
+  tex.minFilter = NearestFilter;
+  tex.needsUpdate = true;
+  return { tex, bases };
 }
 
 function sanitizeNormals(normals: number[]): number[] {
@@ -976,6 +1008,57 @@ function findReachFrame(model: RiggedModel, clip: Clip): number {
   return best;
 }
 
+interface KitWeaponSet {
+  readonly lance?: PropModel | null;
+  readonly spear?: PropModel | null;
+  readonly sabre?: PropModel | null;
+  readonly kite?: PropModel | null;
+}
+
+/** Appends a canon Marchland weapon/shield JSON into a rider RawVertBuf, oriented upright or shield-forward. */
+function pushWeaponProp(
+  buf: RawVertBuf,
+  prop: PropModel,
+  lengthM: number,
+  isShield: boolean,
+  maxThickM: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  part: readonly [number, number, number, number],
+  teamFlag = 0,
+): void {
+  const s = lengthM / Math.max(1e-4, prop.size[2] ?? 1);
+  const across = Math.min(s, maxThickM / Math.max(1e-4, prop.size[0] ?? 1, prop.size[1] ?? 1));
+  const cleanN = sanitizeNormals(prop.normals);
+  for (let k = 0; k < prop.triangles.length; k++) {
+    const v = prop.triangles[k]!;
+    const px = prop.positions[v * 3]! * across;
+    const py = prop.positions[v * 3 + 1]! * across;
+    const pz = prop.positions[v * 3 + 2]! * s;
+    const nx = cleanN[v * 3]!;
+    const ny = cleanN[v * 3 + 1]!;
+    const nz = cleanN[v * 3 + 2]!;
+    // Shield faces forward (point down), weapons stand upright (point up)
+    const tx = isShield ? -px : px;
+    const ty = -pz;
+    const tz = isShield ? -py : py;
+    const tnx = isShield ? -nx : nx;
+    const tny = -nz;
+    const tnz = isShield ? -ny : ny;
+    buf.positions.push(cx + tx, cy + ty, cz + tz);
+    buf.normals.push(tnx, tny, tnz);
+    buf.colours.push(prop.colours[v * 3] ?? 0.72, prop.colours[v * 3 + 1] ?? 0.74, prop.colours[v * 3 + 2] ?? 0.78);
+    const pSurf = (prop as PropModel & { surface?: number[] }).surface;
+    buf.surface.push(
+      pSurf?.[v * 3] ?? (isShield ? 0.12 : 0.85),
+      pSurf?.[v * 3 + 1] ?? (isShield ? 0.72 : 0.35),
+      teamFlag > 0 ? teamFlag : (pSurf?.[v * 3 + 2] ?? 0),
+    );
+    buf.part.push(part[0], part[1], part[2], part[3]);
+  }
+}
+
 function buildMountedPool(
   scene: Scene,
   name: string,
@@ -984,6 +1067,7 @@ function buildMountedPool(
   rider: BodyModel,
   modern = false,
   cuirassierKit = false,
+  weapons?: KitWeaponSet,
 ): SkinnedUnitPool | null {
   const named = (nm: string): Clip | null => horse.clips.find((c) => c.name === nm) ?? null;
   const idle = named('idle');
@@ -998,29 +1082,31 @@ function buildMountedPool(
   const shY = rider.pivots.shoulderY + dy;
   const shZ = rider.pivots.shoulderZ + dz;
 
-  // Build rider + fitted surcoat + lance/pike + side sword + heraldic heater shield (medieval only; modern riders carry era kit!)
+  // Build rider + fitted surcoat + real Marchland lance/spear/sabre/kite shield (falling back to procedural if absent)
   const extras: RawVertBuf = { positions: [], normals: [], colours: [], surface: [], part: [] };
   const shieldPart: readonly [number, number, number, number] = [shY, shZ, -0.15, 0];
   const weaponPart: readonly [number, number, number, number] = [shY - 0.5, shZ - 0.1, 0.12, 1];
 
   if (!modern) {
-    // Shield angled naturally along the rider's front-left shoulder/flank
-    pushHeaterShield(
-      extras,
-      -0.34,
-      sy - 0.04,
-      sz - 0.14,
-      heavy ? 0.44 : 0.36,
-      heavy ? 0.60 : 0.50,
-      shieldPart,
-      -0.62,
-    );
+    if (weapons?.kite) {
+      pushWeaponProp(extras, weapons.kite, heavy ? 0.78 : 0.68, true, Infinity, -0.36, sy + 0.18, sz - 0.18, shieldPart, 0.75);
+    } else {
+      pushHeaterShield(extras, -0.34, sy - 0.04, sz - 0.14, heavy ? 0.44 : 0.36, heavy ? 0.60 : 0.50, shieldPart, -0.62);
+    }
 
-    // Primary polearm: Heavy Knight = 3.35 m sculpted war lance with steel vamplate & swallowtail pennon; Light Cav = 2.55 m spear
+    const poleProp = heavy ? weapons?.lance : weapons?.spear;
     const poleLen = heavy ? 3.35 : 2.55;
-    pushWarLance(extras, 0.33, shY - 0.42, sz - 0.14, poleLen, heavy, weaponPart);
+    if (poleProp) {
+      pushWeaponProp(extras, poleProp, poleLen, false, heavy ? 0.22 : 0.07, 0.33, shY - 0.42 + poleLen * 0.2, sz - 0.14, weaponPart);
+    } else {
+      pushWarLance(extras, 0.33, shY - 0.42, sz - 0.14, poleLen, heavy, weaponPart);
+    }
   } else if (cuirassierKit) {
-    pushCuirassierKit(extras, dy, dz, weaponPart);
+    if (weapons?.sabre) {
+      pushWeaponProp(extras, weapons.sabre, 1.02, false, Infinity, 0.33, shY - 0.12, sz - 0.16, weaponPart);
+    } else {
+      pushCuirassierKit(extras, dy, dz, weaponPart);
+    }
   }
 
   // Side arming sword / saber in leather scabbard at left hip
@@ -1518,10 +1604,21 @@ function buildEnginePool(scene: Scene, name: string, model: PropModel): EnginePo
   return { mesh, place, anim, side, material, size: model.size };
 }
 
-function buildFolkPool(scene: Scene, name: string, model: RiggedModel): FolkPool | null {
-  const find = (nm: string): Clip | null => model.clips.find((c) => c.name === nm) ?? null;
-  const idle = find('idle');
-  const walk = find('walk');
+function buildFolkPool(
+  scene: Scene,
+  name: string,
+  model: RiggedModel,
+  shared?: { boneTex: DataTexture; material: MeshStandardNodeMaterial; frameBase: number },
+): FolkPool | null {
+  const findRaw = (nm: string): Clip | null => model.clips.find((c) => c.name === nm) ?? null;
+  const shiftClip = (c: Clip): Clip => (shared && shared.frameBase > 0 ? { ...c, start: c.start + shared.frameBase } : c);
+  const find = (nm: string): Clip | null => {
+    const c = findRaw(nm);
+    return c ? shiftClip(c) : null;
+  };
+  const firstClip = model.clips[0] ? shiftClip(model.clips[0]) : null;
+  const idle = find('idle') ?? firstClip;
+  const walk = find('walk') ?? idle;
   if (!idle || !walk) return null;
   const clips: FolkClips = {
     boxwalk: find('boxwalk') ?? walk,
@@ -1563,8 +1660,8 @@ function buildFolkPool(scene: Scene, name: string, model: RiggedModel): FolkPool
   g.setAttribute('aSide', side);
   g.setAttribute('aFrame', frame);
 
-  const boneTex = createBoneTexture(model);
-  const material = createSkinnedMaterial(boneTex, false);
+  const boneTex = shared ? shared.boneTex : createBoneTexture(model);
+  const material = shared ? shared.material : createSkinnedMaterial(boneTex, false);
   const mesh = new InstancedMesh(g, material, FOLK_CAP);
   mesh.name = name;
   for (let i = 0; i < FOLK_CAP; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
@@ -1575,7 +1672,7 @@ function buildFolkPool(scene: Scene, name: string, model: RiggedModel): FolkPool
   mesh.frustumCulled = false;
   scene.add(mesh);
 
-  return { mesh, place, side, frame, boneTex, material, clips, count: 0 };
+  return { mesh, place, side, frame, boneTex, material, clips, ownsResources: !shared, count: 0 };
 }
 
 function buildPropMesh(
@@ -1813,36 +1910,44 @@ export async function buildMarchlandUnits(
   // Mounted units + draft horse share warhorse.json & medieval/era riders (including Hospitaller knight_rider.json!)
   // Cuirassiers use the watertight seated `rider.json` body with polished steel cuirass & sculpted brass-crested plumed helm
   // instead of the over-decimated photogrammetry `cuirassier_rider.json` (which had missing triangles).
-  const [riderM, knightRiderM, warhorseM, dragoonM, hussarM] = await Promise.all([
+  const [riderM, knightRiderM, cuirassierRiderM, warhorseM, dragoonM, hussarM, lanceW, spearW, sabreW, kiteW] = await Promise.all([
     fetchJson<BodyModel>(`${base}/soldiers/rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/knight_rider.json`).finally(stepDone),
+    fetchJson<BodyModel>(`${base}/soldiers/cuirassier_rider.json`),
     fetchJson<RiggedModel>(`${base}/soldiers/warhorse.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/dragoon_rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/hussar_rider.json`).finally(stepDone),
+    fetchJson<PropModel>(`${base}/props/weapons/lance.json`),
+    fetchJson<PropModel>(`${base}/props/weapons/spear.json`),
+    fetchJson<PropModel>(`${base}/props/weapons/sabre.json`),
+    fetchJson<PropModel>(`${base}/props/weapons/kite.json`),
   ]);
+  const kitWeapons: KitWeaponSet = { lance: lanceW, spear: spearW, sabre: sabreW, kite: kiteW };
   if (riderM && warhorseM) {
-    const lc = buildMountedPool(scene, 'ML_Unit_lightCav', false, warhorseM, riderM);
+    const lc = buildMountedPool(scene, 'ML_Unit_lightCav', false, warhorseM, riderM, false, false, kitWeapons);
     if (lc) unitPools.set('lightCav', lc);
     const heavyRider = knightRiderM ?? riderM;
-    const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, heavyRider, Boolean(knightRiderM));
+    const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, heavyRider, Boolean(knightRiderM), false, kitWeapons);
     if (hc) unitPools.set('heavyCav', hc);
-    const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, riderM, true, true);
+    const cuirassierRider = cuirassierRiderM ?? riderM;
+    const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, cuirassierRider, true, !cuirassierRiderM, kitWeapons);
     if (cr) unitPools.set('cuirassiers', cr);
   }
   if (warhorseM) {
     if (dragoonM) {
-      const dr = buildMountedPool(scene, 'ML_Unit_dragoons', false, warhorseM, dragoonM, true);
+      const dr = buildMountedPool(scene, 'ML_Unit_dragoons', false, warhorseM, dragoonM, true, false, kitWeapons);
       if (dr) unitPools.set('dragoons', dr);
     }
     if (hussarM) {
-      const hr = buildMountedPool(scene, 'ML_Unit_hussars', false, warhorseM, hussarM, true);
+      const hr = buildMountedPool(scene, 'ML_Unit_hussars', false, warhorseM, hussarM, true, false, kitWeapons);
       if (hr) unitPools.set('hussars', hr);
     }
     draftHorsePool = buildDraftHorsePool(scene, warhorseM);
   }
 
-  // Small prop JSONs (all 6 artillery models: cannon, mortar, falconet, culverin, horsegun, fieldgun + limber/carts/wagons/pigs/goods + artilleryman crew)
-  const [cannonM, falconetM, culverinM, horsegunM, fieldgunM, mortarM, limberM, handcartM, wagonM, pigM, goodsModels, artillerymanM] = await Promise.all([
+  // Small prop JSONs (Era 1 museum bronze cannon + 5 era guns + limber/carts/wagons/pigs/goods + artilleryman + animated blacksmith!)
+  const [bronzeCannonM, fallbackCannonM, falconetM, culverinM, horsegunM, fieldgunM, mortarM, limberM, handcartM, wagonM, pigM, goodsModels, artillerymanM, smithM] = await Promise.all([
+    fetchJson<PropModel>(`${base}/props/bronzecannon.json`),
     fetchJson<PropModel>(`${base}/props/cannon.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/falconet.json`).finally(stepDone),
     fetchJson<PropModel>(`${base}/props/culverin.json`).finally(stepDone),
@@ -1855,7 +1960,9 @@ export async function buildMarchlandUnits(
     fetchJson<PropModel>(`${base}/props/pig.json`).finally(stepDone),
     Promise.all(GOOD_PROP_KINDS.map((kind) => fetchJson<PropModel>(`${base}/props/goods/${kind}.json`))).finally(stepDone),
     fetchJson<RiggedModel>(`${base}/soldiers/artilleryman.json`).finally(stepDone),
+    fetchJson<RiggedModel>(`${base}/people/smith.json`),
   ]);
+  const cannonM = bronzeCannonM ?? fallbackCannonM;
   if (cannonM) engines.set('cannon', buildEnginePool(scene, 'ML_Engine_cannon', cannonM));
   if (falconetM) engines.set('falconet', buildEnginePool(scene, 'ML_Engine_falconet', falconetM));
   if (culverinM) engines.set('culverin', buildEnginePool(scene, 'ML_Engine_culverin', culverinM));
@@ -1863,6 +1970,7 @@ export async function buildMarchlandUnits(
   if (fieldgunM) engines.set('fieldgun', buildEnginePool(scene, 'ML_Engine_fieldgun', fieldgunM));
   if (mortarM) engines.set('mortar', buildEnginePool(scene, 'ML_Engine_mortar', mortarM));
   if (artillerymanM) artilleryCrewPool = buildFolkPool(scene, 'ML_ArtilleryCrew', artillerymanM);
+  const smithPool: FolkPool | null = smithM ? buildFolkPool(scene, 'ML_WorkshopSmiths', smithM) : null;
   if (limberM) limberMesh = buildPropMesh(scene, 'ML_ArtilleryLimbers', limberM, 0, 0, 0, 1.0, false, 64);
   if (handcartM) handcartMesh = buildPropMesh(scene, 'ML_Handcarts', handcartM, 0, 0, 0, 1.15, true);
   if (wagonM) wagonMesh = buildPropMesh(scene, 'ML_Wagons', wagonM, 1.0, 0, -0.3, 1.0, false);
@@ -1873,15 +1981,33 @@ export async function buildMarchlandUnits(
     if (gm) goodMeshes.set(kind, buildPropMesh(scene, `ML_Good_${kind}`, gm, 0, 0, 0, 1.0, false, GOODS_CAP));
   }
 
-  // Townsfolk models (2 MB each): load 2 at a time so peak JS heap stays tiny on 3 GB iPads
-  const builtFolks: (FolkPool | null)[] = new Array(folkFiles.length).fill(null);
+  // Townsfolk models: load 2 at a time, then pack all matching-rig bodies into ONE shared boneTexture + 1 shared material (1 shader family!)
+  const rawFolkModels: (RiggedModel | null)[] = new Array(folkFiles.length).fill(null);
   await runLimited(folkFiles, 2, async (file, idx) => {
-    const fm = await fetchJson<RiggedModel>(`${base}/people/${file}`);
-    if (fm) builtFolks[idx] = buildFolkPool(scene, `ML_Folk_${idx}`, fm);
+    rawFolkModels[idx] = await fetchJson<RiggedModel>(`${base}/people/${file}`);
     stepDone();
   });
-  for (const fp of builtFolks) {
-    if (fp) folkPools.push(fp);
+  const validFolks = rawFolkModels.filter((m): m is RiggedModel => m !== null && m.bones.length > 0);
+  let sharedFolkBoneTex: DataTexture | null = null;
+  let sharedFolkMaterial: MeshStandardNodeMaterial | null = null;
+  const sameBoneCount = validFolks.length > 1 && validFolks.every((m) => m.bones.length === validFolks[0]!.bones.length);
+  if (sameBoneCount) {
+    const packed = createSharedBoneTexture(validFolks);
+    sharedFolkBoneTex = packed.tex;
+    sharedFolkMaterial = createSkinnedMaterial(sharedFolkBoneTex, false);
+    for (let idx = 0; idx < validFolks.length; idx++) {
+      const fp = buildFolkPool(scene, `ML_Folk_${idx}`, validFolks[idx]!, {
+        boneTex: sharedFolkBoneTex,
+        material: sharedFolkMaterial,
+        frameBase: packed.bases[idx]!,
+      });
+      if (fp) folkPools.push(fp);
+    }
+  } else {
+    for (let idx = 0; idx < validFolks.length; idx++) {
+      const fp = buildFolkPool(scene, `ML_Folk_${idx}`, validFolks[idx]!);
+      if (fp) folkPools.push(fp);
+    }
   }
 
   if (!unitPools.has('swordsmen') || folkPools.length === 0) {
@@ -2647,7 +2773,38 @@ export async function buildMarchlandUnits(
       }
     }
 
-    const allFolkPools = artilleryCrewPool ? [...folkPools, artilleryCrewPool] : folkPools;
+    // Animated blacksmiths working outside active smelters, smithies, and armourers (Marchland workersView.ts)
+    if (smithPool) {
+      smithPool.count = 0;
+      const staffedBlds = new Set<number>();
+      for (const c of state.citizens) {
+        if (c.role === 'worker' && c.assignedBuildingId !== null) staffedBlds.add(c.assignedBuildingId);
+      }
+      const pArr = smithPool.place.array as Float32Array;
+      const sArr = smithPool.side.array as Float32Array;
+      const fArr = smithPool.frame.array as Float32Array;
+      const clip = smithPool.clips.idle;
+      for (const b of state.buildings) {
+        if (smithPool.count >= FOLK_CAP) break;
+        if (b.hp <= 0 || b.buildProgress < 1 || !staffedBlds.has(b.id)) continue;
+        if (b.type !== 'smelter' && b.type !== 'smithy' && b.type !== 'armourer') continue;
+        const c = Math.cos(b.yawRad);
+        const s = Math.sin(b.yawRad);
+        const wx = b.x + 4.4 * s;
+        const wz = b.z + 4.4 * c;
+        const idx = smithPool.count++;
+        pArr[idx * 4] = wx;
+        pArr[idx * 4 + 1] = heightAt(wx, wz);
+        pArr[idx * 4 + 2] = wz;
+        pArr[idx * 4 + 3] = b.yawRad;
+        sArr[idx] = b.side;
+        fArr[idx] = clip.start + (Math.floor(simClockS * clip.fps + b.id * 37) % Math.max(1, clip.frames));
+      }
+    }
+
+    const allFolkPools: FolkPool[] = [...folkPools];
+    if (artilleryCrewPool) allFolkPools.push(artilleryCrewPool);
+    if (smithPool) allFolkPools.push(smithPool);
     for (const fp of allFolkPools) {
       if (fp.count === 0) {
         fp.place.setXYZW(0, 0, -500, 0, 0);
@@ -2811,14 +2968,24 @@ export async function buildMarchlandUnits(
     for (const fp of folkPools) {
       scene.remove(fp.mesh);
       fp.mesh.geometry.dispose();
-      fp.material.dispose();
-      fp.boneTex.dispose();
+      if (fp.ownsResources !== false) {
+        fp.material.dispose();
+        fp.boneTex.dispose();
+      }
     }
+    sharedFolkMaterial?.dispose();
+    sharedFolkBoneTex?.dispose();
     if (artilleryCrewPool) {
       scene.remove(artilleryCrewPool.mesh);
       artilleryCrewPool.mesh.geometry.dispose();
       artilleryCrewPool.material.dispose();
       artilleryCrewPool.boneTex.dispose();
+    }
+    if (smithPool) {
+      scene.remove(smithPool.mesh);
+      smithPool.mesh.geometry.dispose();
+      smithPool.material.dispose();
+      smithPool.boneTex.dispose();
     }
     if (handcartMesh) {
       scene.remove(handcartMesh);

@@ -93,7 +93,9 @@ import {
   type PlacementGhostPreview,
 } from './combatFx.ts';
 import { chunkedInstances } from './chunks.ts';
+import { DynamicClearings } from './clearings.ts';
 import { ContactShadowBatch } from './contactShadows.ts';
+import { buildLeafyBushGeometry, createLeafCardMaterial } from './foliage.ts';
 import { buildGrassField, type GrassFieldHandles } from './grassField.ts';
 import { markStaticInstances } from './instancing.ts';
 import { buildLakeWater, type LakeWaterHandles } from './lakeWater.ts';
@@ -963,50 +965,12 @@ function buildForestUndergrowthBushes(
   quality: QualityPreset,
   disposableMats: Material[],
   disposableGeos: BufferGeometry[],
-): InstancedMesh | null {
-  if (quality === 'minimal' || layout.trees.length === 0) return null;
+): { meshes: InstancedMesh[]; texture: Texture | null } {
+  if (quality === 'minimal' || layout.trees.length === 0) return { meshes: [], texture: null };
 
-  // Build a multi-lobe organic leafy bush cluster from 3 overlapping perturbed dodecahedra
-  const lobes: BufferGeometry[] = [];
-  const specs: readonly (readonly [number, number, number, number, number, number])[] = [
-    [0.0, 0.42, 0.0, 0.72, 0.56, 0.68],
-    [0.45, 0.28, 0.24, 0.48, 0.38, 0.46],
-    [-0.42, 0.24, -0.28, 0.44, 0.34, 0.44],
-  ];
-  for (const [ox, oy, oz, sx, sy, sz] of specs) {
-    const raw = new DodecahedronGeometry(1.0, 0);
-    const g = raw.index ? raw.toNonIndexed() : raw;
-    const p = g.getAttribute('position');
-    const col = new Float32Array(p.count * 3);
-    for (let i = 0; i < p.count; i++) {
-      const px = p.getX(i);
-      const py = p.getY(i);
-      const pz = p.getZ(i);
-      const lump = 0.86 + 0.24 * Math.sin(px * 4.1 + pz * 3.7 + ox * 5.0);
-      const nx = px * sx * lump + ox;
-      const ny = Math.max(-0.08, py * sy * lump + oy);
-      const nz = pz * sz * lump + oz;
-      p.setXYZ(i, nx, ny, nz);
-      const hShade = 0.52 + 0.48 * Math.max(0, Math.min(1, ny / 0.95));
-      col[i * 3] = 0.23 * hShade;
-      col[i * 3 + 1] = 0.35 * hShade;
-      col[i * 3 + 2] = 0.14 * hShade;
-    }
-    g.setAttribute('color', new Float32BufferAttribute(col, 3));
-    g.computeVertexNormals();
-    lobes.push(g);
-  }
-  const bushGeo = mergeGeometries(lobes, false);
-  for (const l of lobes) l.dispose();
-  if (!bushGeo) return null;
+  const bushGeo = buildLeafyBushGeometry(quality === 'high' ? 18 : 12, 0.85, 0.94, 41);
   disposableGeos.push(bushGeo);
-
-  const bushMat = new MeshStandardNodeMaterial({
-    vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.0,
-  });
-  bushMat.name = 'MarchlandUndergrowthBushMat';
+  const { material: bushMat, texture: bushTex } = createLeafCardMaterial();
   disposableMats.push(bushMat);
 
   const maxBushes = quality === 'high' ? 360 : 180;
@@ -1027,7 +991,6 @@ function buildForestUndergrowthBushes(
     const bz = tr.z + Math.sin(a) * dist;
     if (Math.abs(bx) > terrain.halfSizeM - 10 || Math.abs(bz) > terrain.halfSizeM - 10) continue;
     if (terrain.waterDepthAt(bx, bz) > 0.02 || terrain.isImpassable(bx, bz)) continue;
-    // Keep bushes clear of buildings & yards
     let blocked = false;
     for (const b of layout.buildings) {
       if (Math.hypot(bx - b.x, bz - b.z) < Math.max(b.yardRx, b.yardRz) + 3.0) {
@@ -1037,30 +1000,19 @@ function buildForestUndergrowthBushes(
     }
     if (blocked) continue;
     const by = terrain.heightAt(bx, bz);
-    const sc = 0.65 + rand() * 0.72;
-    TEMP_POS.set(bx, by - 0.06, bz);
+    const sc = 0.72 + rand() * 0.74;
+    TEMP_POS.set(bx, by - 0.05, bz);
     TEMP_QUAT.setFromAxisAngle(UP_AXIS, rand() * Math.PI * 2);
-    TEMP_SCALE.set(sc, sc * (0.78 + rand() * 0.38), sc);
+    TEMP_SCALE.set(sc, sc * (0.82 + rand() * 0.36), sc);
     matrices.push(new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE));
-    const tone = 0.80 + rand() * 0.36;
-    tints.push(new Color(tone, tone * 1.04, tone * 0.90));
+    const tone = 0.82 + rand() * 0.34;
+    tints.push(new Color(tone, tone * 1.05, tone * 0.88));
   }
 
-  if (matrices.length === 0) return null;
-  const mesh = new InstancedMesh(bushGeo, bushMat, matrices.length);
-  mesh.name = 'MarchlandUndergrowthBushes';
-  mesh.castShadow = false;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  markStaticInstances(mesh);
-  for (let i = 0; i < matrices.length; i++) {
-    mesh.setMatrixAt(i, matrices[i]!);
-    mesh.setColorAt(i, tints[i]!);
-  }
-  mesh.instanceMatrix.needsUpdate = true;
-  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  scene.add(mesh);
-  return mesh;
+  if (matrices.length === 0) return { meshes: [], texture: bushTex };
+  const meshes = chunkedInstances(bushGeo, bushMat, { matrices, colours: tints }, 'MarchlandUndergrowthBushes', false, true);
+  for (const m of meshes) scene.add(m);
+  return { meshes, texture: bushTex };
 }
 
 interface AmbientBirdsHandles {
@@ -1254,7 +1206,9 @@ export async function buildStage5World(
   const disposableGeos: BufferGeometry[] = [];
 
   const horizonHandles = buildDistantHorizon(scene, disposableMats, disposableGeos);
-  const bushMesh = buildForestUndergrowthBushes(scene, terrain, layout, quality, disposableMats, disposableGeos);
+  const bushHandles = buildForestUndergrowthBushes(scene, terrain, layout, quality, disposableMats, disposableGeos);
+  const clearings = new DynamicClearings();
+  for (const bm of bushHandles.meshes) clearings.add(bm, 1.1);
   const ambientBirds = buildAmbientBirds(scene, terrain, layout, skyUniforms, disposableMats, disposableGeos);
 
   const grass = buildGrassField(
@@ -1863,7 +1817,11 @@ export async function buildStage5World(
     }
   };
 
+  const fernsBefore = staticInstancedMeshes.length;
   addStaticBatch('PolyHavenFerns', fernGltf.scene, layout.ferns, false);
+  for (let fi = fernsBefore; fi < staticInstancedMeshes.length; fi++) {
+    clearings.add(staticInstancedMeshes[fi]!, 0.85);
+  }
   const propSources: Record<string, Object3D> = {
     barrel: barrelGltf.scene,
     crate: crateGltf.scene,
@@ -2142,6 +2100,7 @@ export async function buildStage5World(
     simDrivenUnits = true;
     const hAt = (x: number, z: number): number => terrain.heightAt(x, z);
     simRenderer.sync(state, placementGhost);
+    clearings.sync(state);
     if (marchlandUnits) {
       unitInstancer.setVisible(false);
       marchlandUnits.syncFromSim(state, hAt, state.timeS);
@@ -2206,7 +2165,8 @@ export async function buildStage5World(
       scene.remove(waterHandles.mesh);
       waterHandles.dispose();
       for (const hm of horizonHandles.meshes) scene.remove(hm);
-      if (bushMesh) scene.remove(bushMesh);
+      for (const bm of bushHandles.meshes) scene.remove(bm);
+      bushHandles.texture?.dispose();
       scene.remove(ambientBirds.mesh);
       for (const gm of grass.meshes) scene.remove(gm);
       grass.dispose();
