@@ -46,6 +46,14 @@ export class NavGrid {
   private readonly baseFlags: Uint8Array;
   /** Live flags combining static terrain + dynamic roads, forests, buildings, walls, and gates. */
   readonly flags: Uint8Array;
+  /** 2-cell Chebyshev clearance to nearest water/wall/blocked cell (0=blocked, 1=adjacent, 2=2 cells, 3=open). */
+  readonly clearance: Uint8Array;
+  /** Incremented whenever dynamic nav flags rebuild (used by crossing queue & route caches). */
+  version = 0;
+  /** True if the map contains any deep water cells (allows O(1) skip of ford detection on dry maps). */
+  hasWater = false;
+  /** Per-tick global A* expansion budget preventing frame spikes when many agents replan simultaneously. */
+  private tickBudget = 36_000;
 
   // Reusable scratch buffers for zero-allocation A* searches
   private readonly gScore: Float32Array;
@@ -62,6 +70,7 @@ export class NavGrid {
     const total = this.n * this.n;
     this.baseFlags = new Uint8Array(total);
     this.flags = new Uint8Array(total);
+    this.clearance = new Uint8Array(total);
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
     this.stamp = new Uint32Array(total);
@@ -71,6 +80,58 @@ export class NavGrid {
 
     this.bakeBaseTerrain(terrain);
     this.flags.set(this.baseFlags);
+    this.recomputeClearance();
+  }
+
+  /** Resets the per-tick global A* expansion budget (called once at the start of SimEngine.step). */
+  resetTickBudget(budget = 36_000): void {
+    this.tickBudget = budget;
+  }
+
+  /** Fast 2-ring clearance distance pass (0 = blocked, 1 = 1 cell from hazard, 2 = 2 cells, 3 = open). */
+  private recomputeClearance(): void {
+    const n = this.n;
+    const flags = this.flags;
+    const clr = this.clearance;
+    clr.fill(3);
+    // Mark blocked cells = 0 and their 8-neighbors = 1
+    for (let gz = 0; gz < n; gz++) {
+      const row = gz * n;
+      for (let gx = 0; gx < n; gx++) {
+        const idx = row + gx;
+        if ((flags[idx]! & CELL_BLOCKED) === 0) continue;
+        clr[idx] = 0;
+        const z0 = gz > 0 ? gz - 1 : 0;
+        const z1 = gz + 1 < n ? gz + 1 : n - 1;
+        const x0 = gx > 0 ? gx - 1 : 0;
+        const x1 = gx + 1 < n ? gx + 1 : n - 1;
+        for (let nz = z0; nz <= z1; nz++) {
+          const nrow = nz * n;
+          for (let nx = x0; nx <= x1; nx++) {
+            const nIdx = nrow + nx;
+            if (clr[nIdx]! > 1) clr[nIdx] = 1;
+          }
+        }
+      }
+    }
+    // Second ring: 8-neighbors of clearance === 1 become 2
+    for (let gz = 0; gz < n; gz++) {
+      const row = gz * n;
+      for (let gx = 0; gx < n; gx++) {
+        if (clr[row + gx] !== 1) continue;
+        const z0 = gz > 0 ? gz - 1 : 0;
+        const z1 = gz + 1 < n ? gz + 1 : n - 1;
+        const x0 = gx > 0 ? gx - 1 : 0;
+        const x1 = gx + 1 < n ? gx + 1 : n - 1;
+        for (let nz = z0; nz <= z1; nz++) {
+          const nrow = nz * n;
+          for (let nx = x0; nx <= x1; nx++) {
+            const nIdx = nrow + nx;
+            if (clr[nIdx]! > 2) clr[nIdx] = 2;
+          }
+        }
+      }
+    }
   }
 
   private bakeBaseTerrain(terrain: TerrainField): void {
@@ -84,6 +145,7 @@ export class NavGrid {
         // Deep water (> 0.25 m) is impassable; shallow gravel fords (<= 0.25 m) are walkable!
         if (depth > 0.25) {
           f |= CELL_WATER | CELL_BLOCKED;
+          this.hasWater = true;
         } else if (terrain.isImpassable(x, z)) {
           f |= CELL_BLOCKED;
         }
@@ -165,6 +227,9 @@ export class NavGrid {
         }
       }
     }
+
+    this.recomputeClearance();
+    this.version++;
   }
 
   stampRoad(x0: number, z0: number, x1: number, z1: number, widthM = 4.0): void {
@@ -432,8 +497,9 @@ export class NavGrid {
     let bestIdx = startIdx;
     let bestH = heuristic(sx, sz);
     let expanded = 0;
+    const effectiveLimit = Math.min(maxExpansions, Math.max(1200, this.tickBudget));
 
-    while (heapSize > 0 && expanded < maxExpansions) {
+    while (heapSize > 0 && expanded < effectiveLimit) {
       const cur = pop();
       if (closed[cur] === gen) continue;
       closed[cur] = gen;
@@ -470,15 +536,10 @@ export class NavGrid {
         if ((nf & CELL_ROAD) !== 0) cellCost = 1.0 / ECONOMY.roadSpeedMultiplier;
         else if ((nf & CELL_FOREST) !== 0) cellCost = 1.0 / ECONOMY.forestSpeedMultiplier;
 
-        // Slight center-weighting penalty when immediately adjacent to water or wall (keeps crossings centered!)
-        if (
-          !this.isWalkableCell(nx + 1, nz, side) ||
-          !this.isWalkableCell(nx - 1, nz, side) ||
-          !this.isWalkableCell(nx, nz + 1, side) ||
-          !this.isWalkableCell(nx, nz - 1, side)
-        ) {
-          cellCost += 0.25;
-        }
+        // 2-cell SHORE / wall clearance weighting (O(1) precomputed lookup keeps wide columns centered through 6 m fords & gates!)
+        const clr = this.clearance[nIdx]!;
+        if (clr <= 1) cellCost += 0.35;
+        else if (clr === 2) cellCost += 0.12;
 
         const tentativeG = curG + stepLen * cellCost;
         if (stamp[nIdx] !== gen || tentativeG < gScore[nIdx]!) {
@@ -489,6 +550,8 @@ export class NavGrid {
         }
       }
     }
+
+    this.tickBudget = Math.max(0, this.tickBudget - expanded);
 
     // Reconstruct path & thin collinear redundant points while preserving every turn & crossing
     const rawCells: [number, number][] = [];

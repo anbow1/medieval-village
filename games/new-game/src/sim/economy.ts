@@ -475,7 +475,7 @@ function moveCitizenToward(
   return Math.hypot(tx - c.x, tz - c.z) <= arrivalRadiusM;
 }
 
-/** Finds nearest building (producer yard or depot) holding at least 1 unit of `good`. */
+/** Finds optimal building (producer yard or depot) holding >= 1 unit of `good`, minimizing total carrier trip `dist(carrier->src) + dist(src->dest)`. */
 function findSourceForGood(
   state: SimWorldState,
   side: SideId,
@@ -484,30 +484,37 @@ function findSourceForGood(
   destZ: number,
   allowDepots = true,
   excludeBuildingId = -1,
+  carrierX?: number,
+  carrierZ?: number,
 ): { building: BuildingEntity; fromDepot: boolean; available: number } | null {
   const sideState = state.sides[side];
   let best: { building: BuildingEntity; fromDepot: boolean; available: number } | null = null;
   let bestDist = Infinity;
+  const tripDist = (sx: number, sz: number): number =>
+    (carrierX !== undefined && carrierZ !== undefined ? Math.hypot(sx - carrierX, sz - carrierZ) : 0) +
+    Math.hypot(sx - destX, sz - destZ);
 
   // Check producer yards first
   for (const b of state.buildings) {
     if (b.side !== side || b.hp <= 0 || b.id === excludeBuildingId) continue;
     const avail = Math.floor(b.yard[good] ?? 0);
     if (avail <= 0) continue;
-    const d = Math.hypot(b.x - destX, b.z - destZ);
+    const d = tripDist(b.x, b.z);
     if (d < bestDist) {
       bestDist = d;
       best = { building: b, fromDepot: false, available: avail };
     }
   }
 
-  // Check Keep + Storehouses (shared town stock)
+  // Check Keep + Storehouses (shared town stock) — evaluate all depots for shortest total trip
   if (allowDepots && Math.floor(sideState.stock[good] ?? 0) > 0) {
-    const depot = findNearestDepot(state, side, destX, destZ);
-    if (depot && depot.id !== excludeBuildingId) {
-      const d = Math.hypot(depot.x - destX, depot.z - destZ);
+    for (const b of state.buildings) {
+      if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.id === excludeBuildingId) continue;
+      if (b.type !== 'keep' && b.type !== 'storehouse') continue;
+      const d = tripDist(b.x, b.z);
       if (d < bestDist) {
-        best = { building: depot, fromDepot: true, available: Math.floor(sideState.stock[good] ?? 0) };
+        bestDist = d;
+        best = { building: b, fromDepot: true, available: Math.floor(sideState.stock[good] ?? 0) };
       }
     }
   }
@@ -521,7 +528,7 @@ function findSourceForGood(
  *   2. Timber / planks / stone to construction / upgrade site
  *   3. Food to house below 5 rations (+ wine to house below 3 casks)
  *   4. Yard output to Keep/Storehouse when town stock is low (< 8)
- *   5. Raw material to active workshop with input < 8 (empty first; skip full yard >= 24)
+ *   5. Raw material to active workshop with input < 8 (cascading upstream demand for pending military orders!)
  *   6. Remaining yard output (>= 4 units) to nearest Keep/Storehouse
  */
 function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
@@ -543,7 +550,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
 
   const tryPickFood = (house: BuildingEntity, needRations: number): boolean => {
     for (const fg of FOOD_GOODS) {
-      const src = findSourceForGood(state, side, fg, house.x, house.z, true, house.id);
+      const src = findSourceForGood(state, side, fg, house.x, house.z, true, house.id, c.x, c.z);
       if (!src) continue;
       const perUnit = FOOD_RATIONS_PER_UNIT[fg] ?? 1;
       const wantUnits = Math.max(1, Math.min(carryCap, Math.ceil(needRations / perUnit), src.available));
@@ -584,7 +591,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     for (const matGood of ['timber', 'planks', 'stone', 'iron'] as const) {
       const needed = (s.buildCostNeeded[matGood] ?? 0) - (s.buildCostDelivered[matGood] ?? 0) - getReserved(s.id, matGood);
       if (needed <= 0) continue;
-      const src = findSourceForGood(state, side, matGood, s.x, s.z, true, s.id);
+      const src = findSourceForGood(state, side, matGood, s.x, s.z, true, s.id, c.x, c.z);
       if (!src) continue;
       const take = Math.min(carryCap, Math.ceil(needed), src.available);
       if (take <= 0) continue;
@@ -622,7 +629,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
   for (const h of wineHouses) {
     const need = ECONOMY.houseWineTargetCasks - h.houseWineCasks - getReserved(h.id, 'wine');
     if (need < 1) continue;
-    const src = findSourceForGood(state, side, 'wine', h.x, h.z, true, h.id);
+    const src = findSourceForGood(state, side, 'wine', h.x, h.z, true, h.id, c.x, c.z);
     if (!src) break;
     const take = Math.min(carryCap, Math.ceil(need), src.available);
     if (src.fromDepot) sideState.stock.wine = Math.max(0, sideState.stock.wine - take);
@@ -645,6 +652,22 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     return p > 0 ? CARRIER_PRIORITY.high : p < 0 ? CARRIER_PRIORITY.low : 0;
   };
 
+  // Cascading upstream demand (Marchland economy.ts `wantedForOrders`):
+  // pending military orders on Smithy/Armourer/Tannery/Fletcher/Gunsmith/PowderMill pull raw inputs upstream!
+  const wantedForOrders = new Set<GoodId>();
+  for (const b of buildings) {
+    if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.paused) continue;
+    if (!isEquipmentWorkshop(b.type) || (b.pendingOrders ?? 0) <= 0) continue;
+    const recipe = BUILDING_DEFS[b.type].recipe;
+    if (!recipe) continue;
+    for (const ig of Object.keys(recipe.inputs) as GoodId[]) {
+      wantedForOrders.add(ig);
+      if (ig === 'iron') wantedForOrders.add('ironOre');
+      if (ig === 'planks') wantedForOrders.add('timber');
+      if (ig === 'flour') wantedForOrders.add('grain');
+    }
+  }
+
   // Tier 4: Yard output to nearest depot when Keep stock of that good is low (< 8) or marked high priority
   let bestTier4: { b: BuildingEntity; g: GoodId; amt: number; depot: BuildingEntity; score: number } | null = null;
   for (const b of buildings) {
@@ -652,7 +675,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     for (const g of Object.keys(b.yard) as GoodId[]) {
       const avail = Math.floor(b.yard[g] ?? 0);
       if (avail <= 0) continue;
-      const pri = goodPriScore(g);
+      const pri = goodPriScore(g) + (wantedForOrders.has(g) ? 100 : 0);
       if ((sideState.stock[g] ?? 0) >= 8 && pri <= 0) continue;
       const depot = findNearestDepot(state, side, b.x, b.z);
       if (!depot || depot.id === b.id) continue;
@@ -678,7 +701,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     return;
   }
 
-  // Tier 5: Raw materials to workshops (priority-weighted, empty input first; skip workshops with full yard >= 24!)
+  // Tier 5: Raw materials to workshops (priority-weighted + cascading upstream order demand; skip full yards!)
   const workshopNeeds: { b: BuildingEntity; g: GoodId; need: number; score: number }[] = [];
   for (const b of buildings) {
     if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.paused) continue;
@@ -686,6 +709,9 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     if (!recipe) continue;
     if (totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) continue;
     const inputCap = getWorkshopInputMax(b.level);
+    const orderedEquip = isEquipmentWorkshop(b.type) && (b.pendingOrders ?? 0) > 0;
+    const producesUpstream = Object.keys(recipe.outputs).some((og) => wantedForOrders.has(og as GoodId));
+    const orderBoost = orderedEquip ? 160 : producesUpstream ? 120 : 0;
     for (const g of Object.keys(recipe.inputs) as GoodId[]) {
       const have = (b.inputs[g] ?? 0) + getReserved(b.id, g);
       const need = inputCap - have;
@@ -693,13 +719,13 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
       const empty = (b.inputs[g] ?? 0) < (recipe.inputs[g] ?? 1);
       const dist = Math.hypot(b.x - c.x, b.z - c.z);
       const outBonus = Object.keys(recipe.outputs).reduce((mx, og) => Math.max(mx, goodPriScore(og as GoodId)), 0);
-      const score = Math.max(goodPriScore(g), outBonus) + (empty ? 320 : 0) - dist * 4;
+      const score = Math.max(goodPriScore(g), outBonus) + orderBoost + (empty ? 320 : 0) - dist * 4;
       workshopNeeds.push({ b, g, need, score });
     }
   }
   workshopNeeds.sort((a, b) => b.score - a.score);
   for (const req of workshopNeeds) {
-    const src = findSourceForGood(state, side, req.g, req.b.x, req.b.z, true, req.b.id);
+    const src = findSourceForGood(state, side, req.g, req.b.x, req.b.z, true, req.b.id, c.x, c.z);
     if (!src) continue;
     const take = Math.min(carryCap, Math.floor(req.need), src.available);
     if (take <= 0) continue;
@@ -1070,13 +1096,14 @@ export function stepEconomy(
         }
         if (c.workPhase === 'atShop') {
           const tree =
-            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius, true) ??
-            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius * 2, true);
+            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius, true, state.timeS) ??
+            forest.nearestMatureTree(state.trees, shop.x, shop.z, fellRadius * 2, true, state.timeS);
           if (!tree) {
             shop.status = 'idle';
             continue;
           }
           tree.reservedByCitizenId = c.id;
+          tree.reservedUntilS = state.timeS + 45;
           c.workTargetTreeId = tree.id;
           c.workTargetX = tree.x;
           c.workTargetZ = tree.z;
@@ -1270,10 +1297,23 @@ export function stepEconomy(
         const nx = d > 1e-4 ? dx / d : Math.cos((a.id + j) * 2.1);
         const nz = d > 1e-4 ? dz / d : Math.sin((a.id + j) * 2.1);
         const push = Math.min(0.12, (minGap - d) * 0.5);
-        a.x -= nx * push;
-        a.z -= nz * push;
-        b.x += nx * push;
-        b.z += nz * push;
+        // Head-on carrier/cart passing (Marchland people.ts): opposing carts sidestep laterally to their right instead of braking!
+        const headDot = Math.sin(a.yawRad) * Math.sin(b.yawRad) + Math.cos(a.yawRad) * Math.cos(b.yawRad);
+        if (a.carryJob && b.carryJob && headDot < -0.5) {
+          const raX = Math.cos(a.yawRad);
+          const raZ = -Math.sin(a.yawRad);
+          const rbX = Math.cos(b.yawRad);
+          const rbZ = -Math.sin(b.yawRad);
+          a.x += raX * push;
+          a.z += raZ * push;
+          b.x += rbX * push;
+          b.z += rbZ * push;
+        } else {
+          a.x -= nx * push;
+          a.z -= nz * push;
+          b.x += nx * push;
+          b.z += nz * push;
+        }
       }
     }
   }
@@ -1579,11 +1619,10 @@ export function stepEconomy(
         (b.side !== 0 ? aiProdMul : 1.0);
 
       // Farmer prioritizes: ready (harvest) -> sowing -> uncleared (clear/plant)
-      const active =
-        b.strips.find((s) => s.phase === 'ready') ??
-        b.strips.find((s) => s.phase === 'sowing') ??
-        b.strips.find((s) => s.phase === 'uncleared') ??
-        null;
+      let activeIdx = b.strips.findIndex((s) => s.phase === 'ready');
+      if (activeIdx < 0) activeIdx = b.strips.findIndex((s) => s.phase === 'sowing');
+      if (activeIdx < 0) activeIdx = b.strips.findIndex((s) => s.phase === 'uncleared');
+      const active = activeIdx >= 0 ? b.strips[activeIdx]! : null;
 
       if (!active) {
         b.status = 'working';
@@ -1595,14 +1634,19 @@ export function stepEconomy(
       if (active.phase === 'uncleared') {
         const req = isVine ? ECONOMY.vineyardPlantS : ECONOMY.farmClearS;
         if (active.timerS >= req) {
-          active.timerS = 0;
           active.phase = isVine ? 'growing' : 'sowing';
+          // Stagger initial growth across multi-strip vineyards for steady harvests & varied foliage!
+          const stagger = isVine && b.strips.length > 1 ? ((activeIdx % 4) / 4) * growS * 0.35 : 0;
+          active.timerS = stagger;
+          active.growth01 = isVine ? Math.min(0.35, stagger / Math.max(1, growS)) : 0;
         }
       } else if (active.phase === 'sowing') {
         if (active.timerS >= ECONOMY.farmSowS) {
-          active.timerS = 0;
+          // Stagger sowing completion slightly across strips so harvests arrive continuously & fields show green-to-gold!
+          const stagger = b.strips.length > 1 ? ((activeIdx % 4) / 4) * growS * 0.25 : 0;
+          active.timerS = stagger;
           active.phase = 'growing';
-          active.growth01 = 0;
+          active.growth01 = Math.min(0.25, stagger / Math.max(1, growS));
         }
       } else if (active.phase === 'ready') {
         const req = isVine ? ECONOMY.vineyardHarvestS : ECONOMY.farmHarvestS;

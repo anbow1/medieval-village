@@ -199,6 +199,8 @@ export interface TreeEntity {
   state: 'mature' | 'stump' | 'sapling';
   regrowTimerS: number;
   reservedByCitizenId: number | null;
+  /** World time (s) when the woodcutter claim lapses so fleeing/reassigned workers never leak trees. */
+  reservedUntilS?: number;
 }
 
 export interface SoldierEntity {
@@ -297,6 +299,20 @@ export interface RegimentEntity {
   isArmyCaptain?: boolean;
   /** Timestamp/timer for AI Shield Wall reaction to incoming missile fire. */
   aiShieldWallTimerS?: number;
+  /** Interleaved [x0, z0, ...] breadcrumb trail recorded every 2 m for snake-column marching around bends & fords. */
+  trail?: number[];
+  /** Remaining distance (m) to hold column formation so rear ranks clear narrow chokepoints before deploying. */
+  columnLeftM?: number;
+  /** Worst soldier distance (m) behind formation slot — throttles anchor when > 6.5 m for unit cohesion. */
+  lagM?: number;
+  /** Synchronized march speed cap (m/s) when marching as part of a saved mixed formation (0 = uncapped). */
+  paceCapMs?: number;
+  /** True while holding short of a ford/gate crossing occupied by another friendly regiment. */
+  waitingAtCrossing?: boolean;
+  /** Seconds waited in crossing queue (triggers anti-deadlock push-through after 30 s). */
+  crossingWaitS?: number;
+  /** World time (s) until which this regiment has push-through priority after waiting 30 s. */
+  crossingPushUntilS?: number;
 }
 
 export interface ProjectileEntity {
@@ -450,6 +466,13 @@ export interface SideState {
   /** Currently selected foe on 3-lord free-for-all maps (used by AI to avoid piling onto one target). */
   aiTargetSide?: SideId | null;
   aiAttacking?: boolean;
+  /** Structured 3-phase AI wave lifecycle (gather -> stage 115 m short -> assault). */
+  aiWaveMode?: 'gather' | 'stage' | 'assault';
+  aiWaveIds?: number[];
+  aiWaveStartMen?: number;
+  aiStageTimerS?: number;
+  /** True once AI has attempted building its defensive front wall & gate at Keep L2+. */
+  aiWalled?: boolean;
 }
 
 export interface TimelinePoint {

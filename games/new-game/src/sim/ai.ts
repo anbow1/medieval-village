@@ -12,6 +12,7 @@ import {
   BUILDING_DEFS,
   ECONOMY,
   GOOD_VALUE_GOLD,
+  isWatchtowerGarrisonUnit,
   UNIT_DEFS,
   type BuildingTypeId,
   type GoodId,
@@ -30,6 +31,39 @@ import type {
   SideId,
   SimWorldState,
 } from './types.ts';
+
+/** Non-critical surplus goods AI may sell at its Market when treasury runs below 120 gold. */
+const AI_SURPLUS_SELL_GOODS: readonly GoodId[] = [
+  'grain',
+  'flour',
+  'grapes',
+  'wine',
+  'ale',
+  'meat',
+  'fish',
+  'sausages',
+  'bread',
+  'hides',
+  'ironOre',
+];
+
+/** Lower score = higher priority target for `r` (ported from Marchland ai.ts `targetScore`). */
+function aiTargetScore(r: RegimentEntity, enemy: RegimentEntity): number {
+  let score = Math.hypot(enemy.x - r.x, enemy.z - r.z);
+  const rDef = UNIT_DEFS[r.unitType];
+  const eDef = UNIT_DEFS[enemy.unitType];
+  const isCav = rDef.unitClass === 'cavalry' && !r.dismounted;
+  if (isCav) {
+    if (eDef.ranged || eDef.unitClass === 'siege') score -= 40;
+    if (eDef.antiCavBonus > 0) score += 35;
+    if (enemy.routing) score -= 15;
+  } else {
+    if (rDef.antiCavBonus > 0 && eDef.unitClass === 'cavalry' && !enemy.dismounted) score -= 25;
+    // Foot does not chase routers while active enemies still stand
+    if (enemy.routing) score += 50;
+  }
+  return score;
+}
 
 export function getAiProductionMultiplier(difficulty: Difficulty): number {
   if (difficulty === 'easy') return 0.78;
@@ -388,6 +422,59 @@ export function stepAiForSide(
   const barracks = sideBuildings.find((b) => b.type === 'barracks' && b.buildProgress >= 1);
   const stock = sideState.stock;
 
+  // 0a. Surplus Market selling when treasury runs low (< 120 gold)
+  if (stock.gold < 120 && sideBuildings.some((b) => b.type === 'market' && b.buildProgress >= 1)) {
+    let bestSell: GoodId | null = null;
+    for (const g of AI_SURPLUS_SELL_GOODS) {
+      if ((stock[g] ?? 0) >= 32 && (bestSell === null || (stock[g] ?? 0) > (stock[bestSell] ?? 0))) {
+        bestSell = g;
+      }
+    }
+    if (bestSell) {
+      executeCommand(state, { type: 'marketTrade', side, good: bestSell, action: 'sell' }, terrain, nav, forest, onNavDirty);
+    }
+  }
+
+  // 0b. Defensive front wall & centered gate across enemy approach once Keep >= L2 & stone >= 42 (Marchland ai.ts)
+  if (!sideState.aiWalled && keep.level >= 2 && (stock.stone ?? 0) >= 42 && enemyKeep) {
+    sideState.aiWalled = true;
+    const toX = enemyKeep.x - keep.x;
+    const toZ = enemyKeep.z - keep.z;
+    const toD = Math.max(1, Math.hypot(toX, toZ));
+    const fx = toX / toD;
+    const fz = toZ / toD;
+    const rx = -fz;
+    const rz = fx;
+    const cx = keep.x + fx * 56;
+    const cz = keep.z + fz * 56;
+    const halfW = 18;
+    const wx0 = cx - rx * halfW;
+    const wz0 = cz - rz * halfW;
+    const wx1 = cx + rx * halfW;
+    const wz1 = cz + rz * halfW;
+    // Check wall corridor is dry & clear of existing buildings
+    let clear = true;
+    for (let k = 0; k <= 6; k++) {
+      const t = k / 6;
+      const sx = wx0 + (wx1 - wx0) * t;
+      const sz = wz0 + (wz1 - wz0) * t;
+      if (terrain.waterDepthAt(sx, sz) > 0.05 || terrain.isImpassable(sx, sz)) {
+        clear = false;
+        break;
+      }
+      if (state.buildings.some((b) => b.hp > 0 && Math.hypot(b.x - sx, b.z - sz) < BUILDING_DEFS[b.type].radiusM + 4)) {
+        clear = false;
+        break;
+      }
+    }
+    if (clear) {
+      // Leave a 7 m centered opening for the friendly Gate
+      executeCommand(state, { type: 'placeWall', side, x0: wx0, z0: wz0, x1: cx - rx * 3.5, z1: cz - rz * 3.5 }, terrain, nav, forest, onNavDirty);
+      executeCommand(state, { type: 'placeWall', side, x0: cx + rx * 3.5, z0: cz + rz * 3.5, x1: wx1, z1: wz1 }, terrain, nav, forest, onNavDirty);
+      executeCommand(state, { type: 'placeGate', side, x: cx, z: cz, yawRad: Math.atan2(fx, fz) }, terrain, nav, forest, onNavDirty);
+    }
+  }
+
   // 0. In Era 2+ with a Barracks, prioritize Gunsmith & Powder Mill before expanding medieval chains
   let placedAgesBuilding = false;
   if (constructingCount < 2 && keepEra >= 2 && barracks) {
@@ -597,7 +684,23 @@ export function stepAiForSide(
   const foundry = sideBuildings.find((b) => b.type === 'gunFoundry' && b.buildProgress >= 1);
   const foundryLvl = foundry ? foundry.level : 0;
 
-  if (pop.total >= ECONOMY.minFreeCarriers + 6) {
+  // Keep-upgrade gold-saving gate (Marchland ai.ts): once smithy stands & >= 2 regiments exist, hold recruiting to fund Keep L2/L4/L5 unless defending!
+  const nonMilitiaCount = state.regiments.filter(
+    (r) => r.side === side && countAliveSoldiers(r) > 0 && UNIT_DEFS[r.unitType].homeDefenceRadiusM === undefined,
+  ).length;
+  const homeUnderAttack = state.regiments.some(
+    (e) => e.side !== side && !e.routing && countAliveSoldiers(e) > 0 && Math.hypot(e.x - keep.x, e.z - keep.z) < 95,
+  );
+  const wantKeepSave =
+    !homeUnderAttack &&
+    keep.upgradingToLevel === null &&
+    nonMilitiaCount >= 2 &&
+    ((keep.level === 1 && state.timeS >= 240 && sideBuildings.some((b) => b.type === 'smithy')) ||
+      (agesOpen(state) && keep.level >= 3 && keep.level < 5));
+  const nextKeepDef = ECONOMY.keepLevels[keep.level as 1 | 2 | 3 | 4];
+  const savingForKeep = wantKeepSave && nextKeepDef !== undefined && stock.gold < (nextKeepDef.cost.gold ?? 0) + 30;
+
+  if (!savingForKeep && pop.total >= ECONOMY.minFreeCarriers + 6) {
     const unitChoice = pickCounterUnit(state, side, personality, barracksLvl, foundryLvl, enemySide);
     if (unitChoice) {
       executeCommand(state, { type: 'recruit', side, unitType: unitChoice }, terrain, nav, forest, onNavDirty);
@@ -633,12 +736,13 @@ export function stepAiForSide(
     }
   }
 
-  // 4. Tactical Field Orders (Defence against ANY foe, Capture Points, Flanking & Relief, Wave Assaults!)
+  // 4. Tactical Field Orders (Defence against ANY foe, Capture Points, Towers, Reinforce, 3-Phase Wave Assaults!)
   const ownRegs = state.regiments.filter(
     (r) => r.side === side && !r.routing && r.garrisonedInBuildingId === null && countAliveSoldiers(r) > 0,
   );
   if (ownRegs.length === 0) {
     sideState.aiAttacking = false;
+    sideState.aiWaveMode = 'gather';
     return;
   }
 
@@ -763,13 +867,23 @@ export function stepAiForSide(
     }
   }
 
-  // 4a. Defend Keep if ANY enemy enters < 95 m (keep braced Pike Wall / Square holding steady!)
-  const threatAtHome = allHostileRegs.find((e) => Math.hypot(e.x - keep.x, e.z - keep.z) < 95);
-  if (threatAtHome) {
+  // 4a. Defend Keep if ANY enemy enters < 95 m (per-class targetScore picks optimal defender matchup!)
+  const homeThreats = allHostileRegs.filter((e) => Math.hypot(e.x - keep.x, e.z - keep.z) < 95);
+  if (homeThreats.length > 0) {
     sideState.aiAttacking = false;
+    sideState.aiWaveMode = 'gather';
     for (const r of ownRegs) {
       if (r.stance === 'pikeWall' || r.formation === 'square') continue;
-      if (!r.order || r.order.targetRegimentId !== threatAtHome.id) {
+      let bestThreat = homeThreats[0]!;
+      let bestScore = Infinity;
+      for (const t of homeThreats) {
+        const sc = aiTargetScore(r, t);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestThreat = t;
+        }
+      }
+      if (!r.order || r.order.targetRegimentId !== bestThreat.id) {
         executeCommand(
           state,
           {
@@ -778,9 +892,9 @@ export function stepAiForSide(
             regimentIds: [r.id],
             order: {
               kind: UNIT_DEFS[r.unitType].unitClass === 'cavalry' ? 'charge' : 'attack',
-              x: threatAtHome.x,
-              z: threatAtHome.z,
-              targetRegimentId: threatAtHome.id,
+              x: bestThreat.x,
+              z: bestThreat.z,
+              targetRegimentId: bestThreat.id,
             },
           },
           terrain,
@@ -793,8 +907,67 @@ export function stepAiForSide(
     return;
   }
 
-  // 4b. Send 1 free non-militia unit to capture nearest unowned strategic point!
+  // 4a2. Watchtower auto-garrisoning (`manTowers`) & Home Barracks reinforcement (`reinforceHome`) in quiet times!
   const mobileRegs = ownRegs.filter((r) => UNIT_DEFS[r.unitType].homeDefenceRadiusM === undefined);
+  if (mobileRegs.length >= 3) {
+    const emptyTower = sideBuildings.find((b) => {
+      if (b.type !== 'watchtower' || b.buildProgress < 1) return false;
+      const cap = ECONOMY.watchtowerGarrisonByLevel[Math.max(0, Math.min(4, b.level - 1))]!;
+      return b.garrisonCount < cap;
+    });
+    if (emptyTower) {
+      const shooter = mobileRegs.find(
+        (r) =>
+          !r.order &&
+          isWatchtowerGarrisonUnit(r.unitType) &&
+          (emptyTower.garrisonType === null || emptyTower.garrisonType === r.unitType) &&
+          Math.hypot(r.x - keep.x, r.z - keep.z) < 95,
+      );
+      if (shooter) {
+        executeCommand(
+          state,
+          {
+            type: 'issueOrder',
+            side,
+            regimentIds: [shooter.id],
+            order: { kind: 'garrison', x: emptyTower.x, z: emptyTower.z, targetBuildingId: emptyTower.id },
+          },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
+    }
+  }
+  // Reinforce battered idle home regiments (>= 25% missing men) by marching them to Barracks/Keep
+  for (const r of ownRegs) {
+    if (r.order !== null || r.refittingTo !== null || r.outOfCombatS < 6) continue;
+    const def = UNIT_DEFS[r.unitType];
+    if (def.unitClass === 'siege') continue;
+    const alive = countAliveSoldiers(r);
+    if (alive >= r.maxMen * 0.75 && r.captainAlive) continue;
+    const depot = r.unitType === 'militia' ? keep : barracks;
+    if (!depot) continue;
+    if (Math.hypot(r.x - depot.x, r.z - depot.z) > 22 && Math.hypot(r.x - keep.x, r.z - keep.z) < 120) {
+      executeCommand(
+        state,
+        {
+          type: 'issueOrder',
+          side,
+          regimentIds: [r.id],
+          order: { kind: 'march', x: depot.x + Math.sin(depot.yawRad) * 14, z: depot.z + Math.cos(depot.yawRad) * 14 },
+        },
+        terrain,
+        nav,
+        forest,
+        onNavDirty,
+      );
+      break;
+    }
+  }
+
+  // 4b. Send 1 free non-militia unit to capture nearest unowned strategic point!
   const unownedCp = state.capturePoints
     .filter((cp) => cp.owner !== side)
     .sort((a, b) => Math.hypot(a.x - keep.x, a.z - keep.z) - Math.hypot(b.x - keep.x, b.z - keep.z))[0];
@@ -814,14 +987,101 @@ export function stepAiForSide(
     }
   }
 
-  // 4c. Escalating attack waves (Raider strikes early with 2+ regs; Builder/Knight muster 4+ regs)
+  // 4c. Structured 3-phase wave lifecycle: gather -> stage (115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)
   const waveThreshold = personality === 'raider' ? 2 : personality === 'knight' ? 3 : 4;
-  if (mobileRegs.length >= waveThreshold && enemyKeep) {
+  let waveMode = sideState.aiWaveMode ?? 'gather';
+
+  if (waveMode === 'gather') {
+    if (mobileRegs.length >= waveThreshold && enemyKeep) {
+      sideState.aiWaveMode = 'stage';
+      sideState.aiWaveIds = mobileRegs.map((r) => r.id);
+      sideState.aiWaveStartMen = mobileRegs.reduce((s, r) => s + countAliveSoldiers(r), 0);
+      sideState.aiStageTimerS = 0;
+      waveMode = 'stage';
+    } else {
+      sideState.aiAttacking = false;
+      return;
+    }
+  }
+
+  if (!enemyKeep) {
+    sideState.aiWaveMode = 'gather';
+    sideState.aiAttacking = false;
+    return;
+  }
+
+  const waveIdSet = new Set(sideState.aiWaveIds ?? []);
+  const waveRegs = mobileRegs.filter((r) => waveIdSet.has(r.id));
+  const waveAliveMen = waveRegs.reduce((s, r) => s + countAliveSoldiers(r), 0);
+
+  // Retreat home when wave suffers >= 70% casualties (or is wiped out)
+  if (waveRegs.length === 0 || waveAliveMen < (sideState.aiWaveStartMen ?? 1) * 0.3) {
+    for (const r of waveRegs) {
+      executeCommand(
+        state,
+        { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'fallbackKeep', x: keep.x, z: keep.z } },
+        terrain,
+        nav,
+        forest,
+        onNavDirty,
+      );
+    }
+    sideState.aiWaveMode = 'gather';
+    sideState.aiWaveIds = [];
+    sideState.aiAttacking = false;
+    return;
+  }
+
+  const reactDt = getAiReactionIntervalS(difficulty);
+  if (waveMode === 'stage') {
+    sideState.aiAttacking = true;
+    const dxK = keep.x - enemyKeep.x;
+    const dzK = keep.z - enemyKeep.z;
+    const distK = Math.max(1, Math.hypot(dxK, dzK));
+    const stageDist = Math.min(115, distK * 0.45);
+    const stageX = enemyKeep.x + (dxK / distK) * stageDist;
+    const stageZ = enemyKeep.z + (dzK / distK) * stageDist;
+    const rx = -dzK / distK;
+    const rz = dxK / distK;
+
+    let arrivedCount = 0;
+    for (let wi = 0; wi < waveRegs.length; wi++) {
+      const r = waveRegs[wi]!;
+      const offset = (wi - (waveRegs.length - 1) * 0.5) * 10;
+      const tx = stageX + rx * offset;
+      const tz = stageZ + rz * offset;
+      if (Math.hypot(r.x - stageX, r.z - stageZ) <= 40) {
+        arrivedCount++;
+      } else if (r.order === null) {
+        executeCommand(
+          state,
+          { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'march', x: tx, z: tz } },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
+    }
+
+    sideState.aiStageTimerS = (sideState.aiStageTimerS ?? 0) + reactDt;
+    const maxStageS = personality === 'raider' ? 6 : 14;
+    const enemyNearStage = foeRegs.some((e) => Math.hypot(e.x - stageX, e.z - stageZ) < 65);
+    if (arrivedCount >= Math.ceil(waveRegs.length * 0.7) || sideState.aiStageTimerS >= maxStageS || enemyNearStage) {
+      sideState.aiWaveMode = 'assault';
+      waveMode = 'assault';
+    } else {
+      return;
+    }
+  }
+
+  // Phase 3: Assault with per-class targetScore + flanking cavalry + morale relief!
+  if (waveMode === 'assault') {
     sideState.aiAttacking = true;
     const useFlankAndRelief = difficulty !== 'easy';
-    // Morale relief: pull back battered regiment (< 40% morale) if reserve available
+    // Morale relief: pull back battered regiment (< 40% morale)
     if (useFlankAndRelief) {
-      for (const r of mobileRegs) {
+      for (const r of waveRegs) {
         if (r.morale < r.maxMorale * 0.4 && r.outOfCombatS < 3) {
           executeCommand(
             state,
@@ -835,18 +1095,39 @@ export function stepAiForSide(
       }
     }
 
-    // Main assault target: nearest regiment of chosen foe, else chosen foe's Keep
-    const primaryEnemy: RegimentEntity | null =
-      foeRegs.slice().sort((a, b) => Math.hypot(a.x - keep.x, a.z - keep.z) - Math.hypot(b.x - keep.x, b.z - keep.z))[0] ??
-      null;
-    for (const r of mobileRegs) {
-      if (r.order !== null || r.stance === 'pikeWall' || r.formation === 'square') continue;
+    // Include newly recruited reinforcements that joined while assaulting
+    const assaultRegs = mobileRegs.length > waveRegs.length ? mobileRegs : waveRegs;
+    for (const r of assaultRegs) {
+      if (r.stance === 'pikeWall' || r.formation === 'square') continue;
+      // Keep attacking an already-valid standing target
+      if (r.order !== null) {
+        if (r.order.targetRegimentId !== undefined) {
+          const curTgt = state.regiments.find(
+            (e) => e.id === r.order?.targetRegimentId && !e.routing && countAliveSoldiers(e) > 0,
+          );
+          if (curTgt) continue;
+        } else if (r.order.kind !== 'march') {
+          continue;
+        }
+      }
+
       const def = UNIT_DEFS[r.unitType];
-      if (primaryEnemy) {
+      // Pick optimal enemy regiment using per-class aiTargetScore (cavalry hunts archers/siege & avoids pikes!)
+      let bestEnemy: RegimentEntity | null = null;
+      let bestScore = Infinity;
+      for (const e of foeRegs) {
+        const sc = aiTargetScore(r, e);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestEnemy = e;
+        }
+      }
+
+      if (bestEnemy) {
         // Flanking cavalry arcs around enemy line on Normal/Hard!
-        if (useFlankAndRelief && def.unitClass === 'cavalry' && Math.hypot(r.x - primaryEnemy.x, r.z - primaryEnemy.z) > 28) {
-          const flankX = primaryEnemy.x + Math.cos(primaryEnemy.yawRad) * 24;
-          const flankZ = primaryEnemy.z - Math.sin(primaryEnemy.yawRad) * 24;
+        if (useFlankAndRelief && def.unitClass === 'cavalry' && Math.hypot(r.x - bestEnemy.x, r.z - bestEnemy.z) > 28) {
+          const flankX = bestEnemy.x + Math.cos(bestEnemy.yawRad) * 24;
+          const flankZ = bestEnemy.z - Math.sin(bestEnemy.yawRad) * 24;
           executeCommand(
             state,
             { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'charge', x: flankX, z: flankZ } },
@@ -857,7 +1138,7 @@ export function stepAiForSide(
           );
           executeCommand(
             state,
-            { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'charge', x: primaryEnemy.x, z: primaryEnemy.z, targetRegimentId: primaryEnemy.id }, queue: true },
+            { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'charge', x: bestEnemy.x, z: bestEnemy.z, targetRegimentId: bestEnemy.id }, queue: true },
             terrain,
             nav,
             forest,
@@ -870,7 +1151,7 @@ export function stepAiForSide(
               type: 'issueOrder',
               side,
               regimentIds: [r.id],
-              order: { kind: def.unitClass === 'cavalry' ? 'charge' : 'attack', x: primaryEnemy.x, z: primaryEnemy.z, targetRegimentId: primaryEnemy.id },
+              order: { kind: def.unitClass === 'cavalry' ? 'charge' : 'attack', x: bestEnemy.x, z: bestEnemy.z, targetRegimentId: bestEnemy.id },
             },
             terrain,
             nav,
@@ -894,7 +1175,5 @@ export function stepAiForSide(
         );
       }
     }
-  } else {
-    sideState.aiAttacking = false;
   }
 }

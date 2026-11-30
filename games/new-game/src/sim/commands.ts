@@ -31,7 +31,7 @@ import {
   refreshRegimentStats,
   spawnRegiment,
 } from './combat.ts';
-import { distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
+import { computeBuildingStripTransform, distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -185,10 +185,11 @@ export function validateBuildingPlacement(
   buildingType: BuildingTypeId,
   x: number,
   z: number,
-  _yawRad: number,
+  yawRad: number,
   terrain: TerrainField,
   forest: ForestGrid,
   checkResources = true,
+  ignoreBuildingId = -1,
 ): PlacementRejectionReason {
   const def = BUILDING_DEFS[buildingType];
   if (!def.buildable) return 'blocked';
@@ -197,7 +198,7 @@ export function validateBuildingPlacement(
   const ownKeep = findKeep(state, side);
   const keepLvl = ownKeep ? ownKeep.level : 1;
   if (def.keepLevel !== undefined && keepLvl < def.keepLevel) return 'needsKeep';
-  if (def.unique && state.buildings.some((b) => b.side === side && b.hp > 0 && b.type === buildingType)) {
+  if (def.unique && state.buildings.some((b) => b.id !== ignoreBuildingId && b.side === side && b.hp > 0 && b.type === buildingType)) {
     return 'onlyOne';
   }
 
@@ -207,7 +208,7 @@ export function validateBuildingPlacement(
   // Max 64 buildings per side
   let sideCount = 0;
   for (const b of state.buildings) {
-    if (b.side === side && b.hp > 0 && b.type !== 'ruin') sideCount++;
+    if (b.id !== ignoreBuildingId && b.side === side && b.hp > 0 && b.type !== 'ruin') sideCount++;
   }
   if (sideCount >= ECONOMY.maxBuildingsPerSide) return 'maxBuildings';
 
@@ -231,8 +232,21 @@ export function validateBuildingPlacement(
   }
   if (maxH - minH > ECONOMY.maxGroundRiseM) return 'tooSteep';
 
+  // Farm / Vineyard strip footprint check: prevent hanging rear wheat/vine strips over water, cliffs, or map edge!
+  const isCropBld = buildingType === 'farm' || buildingType === 'vineyard';
+  if (isCropBld) {
+    const mockB = { type: buildingType, x, z, yawRad } as BuildingEntity;
+    for (let si = 0; si < 2; si++) {
+      const st = computeBuildingStripTransform(mockB, si);
+      if (Math.abs(st.cx) > margin || Math.abs(st.cz) > margin) return 'outOfBounds';
+      if (terrain.waterDepthAt(st.cx, st.cz) > 0.05) return 'water';
+      if (terrain.isImpassable(st.cx, st.cz)) return 'mountain';
+    }
+  }
+
   // Keep reach & enemy keep exclusion (supports 2 or 3 lords!)
   for (const b of state.buildings) {
+    if (b.id === ignoreBuildingId) continue;
     if (b.side !== side && b.type === 'keep' && b.hp > 0) {
       if (Math.hypot(x - b.x, z - b.z) < ECONOMY.enemyKeepMinDistM) {
         return 'tooCloseEnemyKeep';
@@ -245,7 +259,7 @@ export function validateBuildingPlacement(
     let inReach = Math.hypot(x - ownKeep.x, z - ownKeep.z) <= reachM;
     if (!inReach) {
       for (const b of state.buildings) {
-        if (b.side === side && b.hp > 0 && Math.hypot(x - b.x, z - b.z) <= ECONOMY.ownBuildingExtendM) {
+        if (b.id !== ignoreBuildingId && b.side === side && b.hp > 0 && Math.hypot(x - b.x, z - b.z) <= ECONOMY.ownBuildingExtendM) {
           inReach = true;
           break;
         }
@@ -254,11 +268,18 @@ export function validateBuildingPlacement(
     if (!inReach) return 'outOfReach';
   }
 
-  // Clearance >= 1.5 m from existing buildings
+  // Clearance >= 1.5 m from existing buildings & cultivated farm/vineyard strips
   for (const b of state.buildings) {
-    if (b.hp <= 0) continue;
+    if (b.hp <= 0 || b.id === ignoreBuildingId) continue;
     const minD = r + BUILDING_DEFS[b.type].radiusM + ECONOMY.minBuildingClearanceM;
     if (Math.hypot(x - b.x, z - b.z) < minD) return 'blocked';
+    if ((b.type === 'farm' || b.type === 'vineyard') && b.strips.length > 0) {
+      const stripCheckCount = Math.min(b.strips.length, 4);
+      for (let si = 0; si < stripCheckCount; si++) {
+        const st = computeBuildingStripTransform(b, si);
+        if (Math.hypot(x - st.cx, z - st.cz) < r + 1.8) return 'blocked';
+      }
+    }
   }
 
   // Terrain specialty constraints
@@ -462,6 +483,19 @@ export function executeCommand(
     case 'rotateBuilding': {
       const b = state.buildings.find((x) => x.id === cmd.buildingId && x.side === cmd.side && x.hp > 0);
       if (!b || b.buildProgress >= 1) return { ok: false, reason: 'cannotRotateCompleted' };
+      const rotCheck = validateBuildingPlacement(
+        state,
+        cmd.side,
+        b.type,
+        b.x,
+        b.z,
+        cmd.yawRad,
+        terrain,
+        forest,
+        false,
+        b.id,
+      );
+      if (rotCheck !== 'ok') return { ok: false, reason: rotCheck };
       b.yawRad = cmd.yawRad;
       state.visualRevision++;
       return { ok: true, reason: 'ok' };
@@ -841,6 +875,7 @@ export function executeCommand(
           reg.order = resolvedOrder;
           reg.orderQueue = [];
           reg.path = [];
+          reg.paceCapMs = 0;
           if (resolvedOrder.kind === 'run') {
             reg.runMode = true;
           } else if (resolvedOrder.kind === 'march') {
@@ -858,6 +893,35 @@ export function executeCommand(
           }
         }
         issued++;
+      }
+      // Synchronized saved-formation march speed: cap mixed-formation pace to the slowest regiment so cavalry doesn't outrun infantry!
+      if (
+        !cmd.queue &&
+        cmd.regimentIds.length > 1 &&
+        (cmd.order.kind === 'march' || cmd.order.kind === 'run') &&
+        sideState.savedFormations &&
+        sideState.savedFormations.length > 0
+      ) {
+        const idSet = new Set(cmd.regimentIds);
+        const matchesSaved = sideState.savedFormations.some(
+          (f) => f.slots.length >= 2 && f.slots.every((sl) => idSet.has(sl.regimentId)),
+        );
+        if (matchesSaved) {
+          let slowest = Infinity;
+          for (const rId of cmd.regimentIds) {
+            const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+            if (!reg) continue;
+            const d = UNIT_DEFS[reg.unitType];
+            const spd = cmd.order.kind === 'run' ? d.runSpeedMs : d.walkSpeedMs;
+            if (spd < slowest) slowest = spd;
+          }
+          if (Number.isFinite(slowest) && slowest > 0) {
+            for (const rId of cmd.regimentIds) {
+              const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+              if (reg) reg.paceCapMs = slowest;
+            }
+          }
+        }
       }
       return { ok: issued > 0, reason: issued > 0 ? 'ok' : 'noEligibleRegiments' };
     }

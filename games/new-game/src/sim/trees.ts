@@ -14,28 +14,36 @@ export class ForestGrid {
   private readonly halfSizeM: number;
   private readonly initialCount: Uint16Array;
   private readonly matureCount: Uint16Array;
+  /** 12 m spatial cell index of trees for O(1)-area woodcutter lookups (eliminates full-map linear scans). */
+  private readonly cellBuckets: TreeEntity[][];
 
   constructor(trees: readonly TreeEntity[], worldSizeM: number = WORLD.sizeM) {
     this.gridN = Math.ceil(worldSizeM / CELL_M);
     this.halfSizeM = worldSizeM * 0.5;
-    this.initialCount = new Uint16Array(this.gridN * this.gridN);
-    this.matureCount = new Uint16Array(this.gridN * this.gridN);
+    const totalCells = this.gridN * this.gridN;
+    this.initialCount = new Uint16Array(totalCells);
+    this.matureCount = new Uint16Array(totalCells);
+    this.cellBuckets = Array.from({ length: totalCells }, () => []);
     this.rebuild(trees);
   }
 
+  private cellCoord(v: number): number {
+    return Math.max(0, Math.min(this.gridN - 1, Math.floor((v + this.halfSizeM) / CELL_M)));
+  }
+
   private cellIndex(x: number, z: number): number {
-    const gx = Math.max(0, Math.min(this.gridN - 1, Math.floor((x + this.halfSizeM) / CELL_M)));
-    const gz = Math.max(0, Math.min(this.gridN - 1, Math.floor((z + this.halfSizeM) / CELL_M)));
-    return gz * this.gridN + gx;
+    return this.cellCoord(z) * this.gridN + this.cellCoord(x);
   }
 
   rebuild(trees: readonly TreeEntity[]): void {
     this.initialCount.fill(0);
     this.matureCount.fill(0);
+    for (let i = 0; i < this.cellBuckets.length; i++) this.cellBuckets[i]!.length = 0;
     for (const t of trees) {
       const idx = this.cellIndex(t.x, t.z);
       this.initialCount[idx]!++;
       if (t.state === 'mature') this.matureCount[idx]!++;
+      this.cellBuckets[idx]!.push(t);
     }
   }
 
@@ -61,25 +69,46 @@ export class ForestGrid {
     return cur > 0 && cur * 2 >= init;
   }
 
-  /** Distance (m) to nearest mature tree from `(x, z)` (Infinity if none within `maxDistM`). */
+  /**
+   * Nearest mature tree within `maxDistM` of `(x, z)`, querying only intersecting 12 m spatial cells.
+   * When `nowS` is provided and `ignoreReserved` is true, reservations whose `reservedUntilS` has lapsed are reusable!
+   */
   nearestMatureTree(
-    trees: readonly TreeEntity[],
+    _trees: readonly TreeEntity[],
     x: number,
     z: number,
     maxDistM: number,
     ignoreReserved = false,
+    nowS?: number,
   ): TreeEntity | null {
     let best: TreeEntity | null = null;
     let bestSq = maxDistM * maxDistM;
-    for (const t of trees) {
-      if (t.state !== 'mature') continue;
-      if (ignoreReserved && t.reservedByCitizenId !== null) continue;
-      const dx = t.x - x;
-      const dz = t.z - z;
-      const dSq = dx * dx + dz * dz;
-      if (dSq < bestSq) {
-        bestSq = dSq;
-        best = t;
+    const gx0 = this.cellCoord(x - maxDistM);
+    const gx1 = this.cellCoord(x + maxDistM);
+    const gz0 = this.cellCoord(z - maxDistM);
+    const gz1 = this.cellCoord(z + maxDistM);
+    const n = this.gridN;
+
+    for (let gz = gz0; gz <= gz1; gz++) {
+      const row = gz * n;
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const idx = row + gx;
+        if (this.matureCount[idx] === 0) continue;
+        const bucket = this.cellBuckets[idx]!;
+        for (let k = 0; k < bucket.length; k++) {
+          const t = bucket[k]!;
+          if (t.state !== 'mature') continue;
+          if (ignoreReserved && t.reservedByCitizenId !== null) {
+            if (nowS === undefined || t.reservedUntilS === undefined || nowS < t.reservedUntilS) continue;
+          }
+          const dx = t.x - x;
+          const dz = t.z - z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestSq) {
+            bestSq = dSq;
+            best = t;
+          }
+        }
       }
     }
     return best;
@@ -91,6 +120,7 @@ export class ForestGrid {
     tree.state = 'sapling';
     tree.regrowTimerS = ECONOMY.saplingRegrowS;
     tree.reservedByCitizenId = null;
+    tree.reservedUntilS = undefined;
     const idx = this.cellIndex(tree.x, tree.z);
     if (this.matureCount[idx]! > 0) this.matureCount[idx]!--;
     return true;

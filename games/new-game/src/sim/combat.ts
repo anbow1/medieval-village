@@ -468,6 +468,10 @@ function applyDamageToRegiment(
     if (attacker) {
       attacker.kills++;
       state.sides[attacker.side].totalKills++;
+      // Kill gold bounty & morale boost (ported from Marchland combat.ts `kill`)
+      const bounty = Math.max(2, Math.round(((def.cost.gold ?? 20) / Math.max(1, def.count)) * 0.25));
+      state.sides[attacker.side].stock.gold += bounty;
+      attacker.morale = Math.min(attacker.maxMorale, attacker.morale + 0.5);
     }
 
     // Captain survival roll when regiment loses soldiers (higher chance when below 50% strength)
@@ -510,6 +514,19 @@ function applyDamageToRegiment(
     defender.orderQueue = [];
     defender.path = [];
     pushAlert(state, defender.side, 'regimentRout', defender.x, defender.z, defender.unitType);
+    // Morale contagion within 35 m (Marchland combat.ts): friendly rout shocks allies (-6), cheers foes (+5)
+    for (const other of state.regiments) {
+      if (other === defender || other.routing || other.garrisonedInBuildingId !== null) continue;
+      if (countAliveSoldiers(other) === 0) continue;
+      const dx = other.x - defender.x;
+      const dz = other.z - defender.z;
+      if (dx * dx + dz * dz > 35 * 35) continue;
+      if (other.side === defender.side) {
+        other.morale = Math.max(0, other.morale - 6);
+      } else {
+        other.morale = Math.min(other.maxMorale, other.morale + 5);
+      }
+    }
   }
 
   return killed;
@@ -999,8 +1016,11 @@ export function stepCombat(
 
   const shatteredToDisband: RegimentEntity[] = [];
 
-  // Step every active regiment
-  for (const reg of state.regiments) {
+  // Step every active regiment in alternating order (tick % 2) so side 0 never has a persistent first-strike bias!
+  const regCount = state.regiments.length;
+  const reverseOrder = (state.tick & 1) === 1;
+  for (let ri = 0; ri < regCount; ri++) {
+    const reg = state.regiments[reverseOrder ? regCount - 1 - ri : ri]!;
     const aliveMen = countAliveSoldiers(reg);
     if (aliveMen <= 0) continue;
     if (reg.garrisonedInBuildingId !== null) continue;
@@ -1279,7 +1299,7 @@ export function stepCombat(
             continue;
           }
         } else {
-          moveRegimentAlongPath(reg, tb.x, tb.z, false, dtS, nav);
+          moveRegimentAlongPath(state, reg, tb.x, tb.z, false, dtS, nav);
         }
       } else if (ord.kind === 'attack' || ord.kind === 'charge') {
         const isRun = ord.kind === 'charge' || Boolean(reg.runMode) || def.unitClass === 'cavalry';
@@ -1305,7 +1325,7 @@ export function stepCombat(
               }
               reg.currentSpeedMs = 0;
             } else {
-              const blockedOrDone = moveRegimentAlongPath(reg, tgt.x, tgt.z, isRun, dtS, nav);
+              const blockedOrDone = moveRegimentAlongPath(state, reg, tgt.x, tgt.z, isRun, dtS, nav);
               if (blockedOrDone && d > engageDist) {
                 const bw =
                   state.walls.find((w) => w.side !== reg.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - reg.x, w.z - reg.z) <= 5.5) ??
@@ -1331,7 +1351,7 @@ export function stepCombat(
               reg.currentSpeedMs = 0;
               siegeTargetBuilding = tb;
             } else {
-              const blockedOrDone = moveRegimentAlongPath(reg, tb.x, tb.z, isRun, dtS, nav);
+              const blockedOrDone = moveRegimentAlongPath(state, reg, tb.x, tb.z, isRun, dtS, nav);
               if (blockedOrDone && d > BUILDING_DEFS[tb.type].radiusM + 4.5) {
                 const bw =
                   state.walls.find((w) => w.side !== reg.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - reg.x, w.z - reg.z) <= 5.5) ??
@@ -1360,7 +1380,7 @@ export function stepCombat(
               reg.currentSpeedMs = 0;
               siegeTargetWall = tw;
             } else {
-              moveRegimentAlongPath(reg, tw.x, tw.z, isRun, dtS, nav);
+              moveRegimentAlongPath(state, reg, tw.x, tw.z, isRun, dtS, nav);
             }
           }
         } else {
@@ -1368,7 +1388,7 @@ export function stepCombat(
           if (nearestEnemy && nearestEnemyDist <= 18 && !nearestEnemy.routing) {
             reg.order = { kind: ord.kind, x: nearestEnemy.x, z: nearestEnemy.z, targetRegimentId: nearestEnemy.id };
           } else {
-            const done = moveRegimentAlongPath(reg, ord.x, ord.z, isRun, dtS, nav);
+            const done = moveRegimentAlongPath(state, reg, ord.x, ord.z, isRun, dtS, nav);
             if (done) {
               const bw =
                 state.walls.find((w) => w.side !== reg.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - reg.x, w.z - reg.z) <= 5.5) ??
@@ -1387,7 +1407,7 @@ export function stepCombat(
       } else {
         // March / Run / RetreatFacing / FallbackKeep
         const isRun = ord.kind === 'run' || ord.kind === 'fallbackKeep';
-        const done = moveRegimentAlongPath(reg, ord.x, ord.z, isRun, dtS, nav, ord.kind === 'retreatFacing');
+        const done = moveRegimentAlongPath(state, reg, ord.x, ord.z, isRun, dtS, nav, ord.kind === 'retreatFacing');
         if (ord.ranks !== undefined) {
           reg.ranks = Math.max(1, Math.min(8, ord.ranks));
           reg.width = Math.max(1, Math.ceil(aliveMen / reg.ranks));
@@ -1718,9 +1738,18 @@ export function stepCombat(
                       : 3.8) *
                 elevSpreadMul *
                 distSpreadMul;
-              const tx = tgtPos.x + (nextSimRand(state) - 0.5) * spread;
-              const tz = tgtPos.z + (nextSimRand(state) - 0.5) * spread;
-              const flightS = Math.max(0.08, dist / rSpec.projectileSpeedMs);
+              const distNow = Math.hypot(tgtPos.x - s.x, tgtPos.z - s.z);
+              const flightS = Math.max(0.08, distNow / rSpec.projectileSpeedMs);
+              // Ballistic target velocity leading (Marchland missiles.ts): lead moving enemy regiments by estimated flight time!
+              let aimX = tgtPos.x;
+              let aimZ = tgtPos.z;
+              if (fireRegTarget && fireRegTarget.currentSpeedMs > 0.4) {
+                const leadS = Math.min(1.5, flightS * 0.72);
+                aimX += Math.sin(fireRegTarget.yawRad) * fireRegTarget.currentSpeedMs * leadS;
+                aimZ += Math.cos(fireRegTarget.yawRad) * fireRegTarget.currentSpeedMs * leadS;
+              }
+              const tx = aimX + (nextSimRand(state) - 0.5) * spread;
+              const tz = aimZ + (nextSimRand(state) - 0.5) * spread;
               const arcH =
                 rSpec.kind === 'mortar'
                   ? Math.min(48, Math.max(18, dist * 0.36))
@@ -1776,6 +1805,9 @@ export function stepCombat(
     // 12. Update individual soldier slot positions & zero-foot-slide `travelM`
     updateSoldierSlotPositions(reg, dtS, terrain, nav, false);
   }
+
+  // Zero-allocation O(N) spatial-grid physical separation between overlapping soldiers across regiments
+  separateActiveSoldiers(state, nav);
 
   // Disband shattered regiments that have fled back to their Keep / edge (returning surviving citizens to town)
   for (const r of shatteredToDisband) {
@@ -1866,7 +1898,243 @@ function applyChargeImpact(
   });
 }
 
+// ---- Zero-allocation Spatial Grid for O(N) soldier separation (ported from Marchland movement.ts) ----
+const SEP_CELL_M = 2.0;
+const SEP_MAX_SOLDIERS = 2400;
+let sepHalfM = 0;
+let sepGridN = 0;
+let sepHead = new Int32Array(0);
+const sepNext = new Int32Array(SEP_MAX_SOLDIERS);
+const sepDirtyCells = new Int32Array(SEP_MAX_SOLDIERS);
+const sepSoldiers: (SoldierEntity | null)[] = new Array(SEP_MAX_SOLDIERS).fill(null);
+const sepSides = new Uint8Array(SEP_MAX_SOLDIERS);
+const sepRadii = new Float32Array(SEP_MAX_SOLDIERS);
+
+function separateActiveSoldiers(state: SimWorldState, nav: NavGrid): void {
+  if (state.regiments.length === 0) return;
+  const halfM = nav.halfM;
+  const gridN = Math.ceil((halfM * 2) / SEP_CELL_M);
+  if (gridN !== sepGridN || halfM !== sepHalfM) {
+    sepHalfM = halfM;
+    sepGridN = gridN;
+    sepHead = new Int32Array(gridN * gridN).fill(-1);
+  }
+  let count = 0;
+  let dirtyCount = 0;
+
+  for (const reg of state.regiments) {
+    if (reg.garrisonedInBuildingId !== null) continue;
+    const effClass = effectiveUnitClass(reg);
+    const rad = effClass === 'cavalry' ? 0.56 : effClass === 'siege' ? 0.85 : 0.36;
+    for (const s of reg.soldiers) {
+      if (!s.alive || count >= SEP_MAX_SOLDIERS) continue;
+      const gx = Math.max(0, Math.min(gridN - 1, Math.floor((s.x + halfM) / SEP_CELL_M)));
+      const gz = Math.max(0, Math.min(gridN - 1, Math.floor((s.z + halfM) / SEP_CELL_M)));
+      const cell = gz * gridN + gx;
+      const prev = sepHead[cell]!;
+      if (prev === -1) sepDirtyCells[dirtyCount++] = cell;
+      const idx = count++;
+      sepSoldiers[idx] = s;
+      sepSides[idx] = reg.side;
+      sepRadii[idx] = rad;
+      sepNext[idx] = prev;
+      sepHead[cell] = idx;
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const a = sepSoldiers[i]!;
+    const sideA = sepSides[i]! as SideId;
+    const rA = sepRadii[i]!;
+    const cx = Math.max(0, Math.min(gridN - 1, Math.floor((a.x + halfM) / SEP_CELL_M)));
+    const cz = Math.max(0, Math.min(gridN - 1, Math.floor((a.z + halfM) / SEP_CELL_M)));
+    const z0 = cz > 0 ? cz - 1 : 0;
+    const z1 = cz + 1 < gridN ? cz + 1 : gridN - 1;
+    const x0 = cx > 0 ? cx - 1 : 0;
+    const x1 = cx + 1 < gridN ? cx + 1 : gridN - 1;
+
+    for (let gz = z0; gz <= z1; gz++) {
+      const row = gz * gridN;
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let j = sepHead[row + gx]!; j >= 0; j = sepNext[j]!) {
+          if (j <= i) continue;
+          const b = sepSoldiers[j]!;
+          const minD = rA + sepRadii[j]!;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= minD * minD) continue;
+          let ox = 0;
+          let oz = 0;
+          if (d2 < 1e-6) {
+            ox = minD * 0.25;
+          } else {
+            const d = Math.sqrt(d2);
+            const push = Math.min(0.16, (minD - d) * 0.35) / d;
+            ox = dx * push;
+            oz = dz * push;
+          }
+          const ax = a.x - ox;
+          const az = a.z - oz;
+          const bx = b.x + ox;
+          const bz = b.z + oz;
+          if (nav.isWalkableAt(ax, az, sideA)) {
+            a.x = ax;
+            a.z = az;
+          }
+          const sideB = sepSides[j]! as SideId;
+          if (nav.isWalkableAt(bx, bz, sideB)) {
+            b.x = bx;
+            b.z = bz;
+          }
+        }
+      }
+    }
+  }
+
+  // O(count) cleanup: reset ONLY touched grid buckets instead of filling 78,400 cells!
+  for (let k = 0; k < dirtyCount; k++) {
+    sepHead[sepDirtyCells[k]!] = -1;
+  }
+}
+
+// ---- True Crossing Queue for Fords & Gates (Marchland movement.ts `passages` + 30 s anti-deadlock) ----
+interface CrossingPassage {
+  readonly x: number;
+  readonly z: number;
+  readonly radiusM: number;
+}
+const QUEUE_APPROACH_M = 7.5;
+const QUEUE_MAX_WAIT_S = 30.0;
+const QUEUE_PUSH_S = 45.0;
+let cachedPassageNav: NavGrid | null = null;
+let cachedPassageVersion = -1;
+const cachedPassages: CrossingPassage[] = [];
+
+function getPassages(state: SimWorldState, nav: NavGrid): readonly CrossingPassage[] {
+  if (cachedPassageNav === nav && cachedPassageVersion === nav.version) return cachedPassages;
+  cachedPassageNav = nav;
+  cachedPassageVersion = nav.version;
+  cachedPassages.length = 0;
+
+  // 1. Every intact gate is a narrow crossing passage
+  for (const g of state.gates) {
+    if (g.destroyed || g.hp <= 0) continue;
+    cachedPassages.push({ x: g.x, z: g.z, radiusM: 4.2 });
+  }
+
+  // 2. Discover narrow walkable ford bridges flanked by water on opposite sides (skip in O(1) on dry maps!)
+  if (!nav.hasWater) return cachedPassages;
+  const n = nav.n;
+  const flags = nav.flags;
+  const fordPoints: { x: number; z: number }[] = [];
+  for (let gz = 2; gz < n - 2; gz += 2) {
+    for (let gx = 2; gx < n - 2; gx += 2) {
+      const f = flags[gz * n + gx]!;
+      if ((f & 1) !== 0) continue; // CELL_BLOCKED
+      const wL = (flags[gz * n + (gx - 2)]! & 2) !== 0 || (flags[gz * n + (gx - 3)]! & 2) !== 0;
+      const wR = (flags[gz * n + (gx + 2)]! & 2) !== 0 || (flags[gz * n + (gx + 3)]! & 2) !== 0;
+      const wU = (flags[(gz - 2) * n + gx]! & 2) !== 0 || (flags[(gz - 3) * n + gx]! & 2) !== 0;
+      const wD = (flags[(gz + 2) * n + gx]! & 2) !== 0 || (flags[(gz + 3) * n + gx]! & 2) !== 0;
+      if ((wL && wR) || (wU && wD)) {
+        fordPoints.push({ x: nav.cellToWorld(gx), z: nav.cellToWorld(gz) });
+      }
+    }
+  }
+  // Cluster ford points within 16 m into single ford passages
+  const used = new Uint8Array(fordPoints.length);
+  for (let i = 0; i < fordPoints.length; i++) {
+    if (used[i]) continue;
+    used[i] = 1;
+    let sx = fordPoints[i]!.x;
+    let sz = fordPoints[i]!.z;
+    let cnt = 1;
+    for (let j = i + 1; j < fordPoints.length; j++) {
+      if (used[j]) continue;
+      if (Math.hypot(fordPoints[j]!.x - sx / cnt, fordPoints[j]!.z - sz / cnt) <= 16) {
+        used[j] = 1;
+        sx += fordPoints[j]!.x;
+        sz += fordPoints[j]!.z;
+        cnt++;
+      }
+    }
+    if (cnt >= 2) {
+      cachedPassages.push({ x: sx / cnt, z: sz / cnt, radiusM: 7.5 });
+    }
+  }
+
+  return cachedPassages;
+}
+
+function segmentPassesNear(x0: number, z0: number, x1: number, z1: number, cx: number, cz: number, r: number): boolean {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((cx - x0) * dx + (cz - z0) * dz) / len2));
+  return Math.hypot(x0 + dx * t - cx, z0 + dz * t - cz) < r;
+}
+
+function mustWaitAtCrossing(state: SimWorldState, reg: RegimentEntity, wpX: number, wpZ: number, nav: NavGrid): boolean {
+  const passages = getPassages(state, nav);
+  if (passages.length === 0) return false;
+  for (const p of passages) {
+    const mine = Math.hypot(reg.x - p.x, reg.z - p.z);
+    if (mine < p.radiusM || mine > p.radiusM + QUEUE_APPROACH_M) continue;
+    if (!segmentPassesNear(reg.x, reg.z, wpX, wpZ, p.x, p.z, p.radiusM)) continue;
+    for (const o of state.regiments) {
+      if (o === reg || o.side !== reg.side || o.routing || o.garrisonedInBuildingId !== null) continue;
+      if (countAliveSoldiers(o) === 0) continue;
+      // Another friendly regiment is actively moving inside the passage
+      if (!o.waitingAtCrossing && o.currentSpeedMs > 0.15 && Math.hypot(o.x - p.x, o.z - p.z) < p.radiusM) {
+        return true;
+      }
+      // Or another friendly regiment is closer to the front of the queue
+      const oWp = o.path[0];
+      if (!oWp) continue;
+      const theirs = Math.hypot(o.x - p.x, o.z - p.z);
+      if (theirs >= p.radiusM && theirs <= p.radiusM + QUEUE_APPROACH_M && segmentPassesNear(o.x, o.z, oWp.x, oWp.z, p.x, p.z, p.radiusM)) {
+        if (theirs < mine - 0.1 || (Math.abs(theirs - mine) <= 0.1 && o.id < reg.id)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Samples a world point + forward tangent `backM` meters behind the head of a regiment's breadcrumb trail. */
+function sampleSnakeTrail(
+  trail: readonly number[],
+  headX: number,
+  headZ: number,
+  headYaw: number,
+  backM: number,
+): { x: number; z: number; fx: number; fz: number } {
+  let rem = backM;
+  let px = headX;
+  let pz = headZ;
+  let fx = Math.sin(headYaw);
+  let fz = Math.cos(headYaw);
+  for (let i = trail.length - 2; i >= 0; i -= 2) {
+    const tx = trail[i]!;
+    const tz = trail[i + 1]!;
+    const dx = px - tx;
+    const dz = pz - tz;
+    const seg = Math.hypot(dx, dz);
+    if (seg < 1e-4) continue;
+    fx = dx / seg;
+    fz = dz / seg;
+    if (rem <= seg) {
+      const t = rem / seg;
+      return { x: px - dx * t, z: pz - dz * t, fx, fz };
+    }
+    rem -= seg;
+    px = tx;
+    pz = tz;
+  }
+  return { x: px - fx * rem, z: pz - fz * rem, fx, fz };
+}
+
 function moveRegimentAlongPath(
+  state: SimWorldState,
   reg: RegimentEntity,
   destX: number,
   destZ: number,
@@ -1888,8 +2156,25 @@ function moveRegimentAlongPath(
   if (!wp) {
     // Destination is sealed behind an impassable wall or river and we are already at the closest reachable cell!
     reg.currentSpeedMs = 0;
+    reg.waitingAtCrossing = false;
     return true;
   }
+
+  // True Crossing Queue at fords & gates (1 friendly regiment at a time + 30 s anti-deadlock timer!)
+  const pushing = (reg.crossingPushUntilS ?? -1) > state.timeS;
+  const waiting = !pushing && mustWaitAtCrossing(state, reg, wp.x, wp.z, nav);
+  reg.crossingWaitS = waiting ? (reg.crossingWaitS ?? 0) + dtS : 0;
+  if ((reg.crossingWaitS ?? 0) > QUEUE_MAX_WAIT_S) {
+    reg.crossingWaitS = 0;
+    reg.crossingPushUntilS = state.timeS + QUEUE_PUSH_S;
+  }
+  reg.waitingAtCrossing = waiting;
+  if (waiting) {
+    if (!keepFacing) reg.yawRad = Math.atan2(wp.x - reg.x, wp.z - reg.z);
+    reg.currentSpeedMs = 0;
+    return false;
+  }
+
   const dx = wp.x - reg.x;
   const dz = wp.z - reg.z;
   const dist = Math.hypot(dx, dz);
@@ -1906,19 +2191,37 @@ function moveRegimentAlongPath(
         : 1.0;
   const fatigueMul = 1 - reg.fatigue * 0.22;
   const terrainMul = nav.speedMultiplierAt(reg.x, reg.z);
+  // Cohesion lag throttle: slow down slightly if rear stragglers lag > 6.5 m behind slots
+  const cohesionMul = (reg.lagM ?? 0) > 6.5 ? 0.78 : 1.0;
   const walkMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedWalkMs : def.walkSpeedMs;
   const runMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedRunMs : def.runSpeedMs;
   const baseSpd =
     run && reg.stance !== 'shieldWall' && reg.stance !== 'pikeWall' && reg.formation !== 'square' ? runMs : walkMs;
-  const speed = baseSpd * formSpeedMul * stanceSpeedMul * fatigueMul * terrainMul;
+  let speed = baseSpd * formSpeedMul * stanceSpeedMul * fatigueMul * terrainMul * cohesionMul;
+  // Synchronized saved-formation march speed cap
+  if ((reg.paceCapMs ?? 0) > 0) {
+    speed = Math.min(speed, reg.paceCapMs! * terrainMul);
+  }
   const step = speed * dtS;
 
+  // Record breadcrumb trail every 2 m (up to 40 points = 80 numbers) for bending snake-column marching!
+  const trail = (reg.trail ??= []);
+  const lastTx = trail[trail.length - 2];
+  const lastTz = trail[trail.length - 1];
+  if (lastTx === undefined || lastTz === undefined || Math.hypot(reg.x - lastTx, reg.z - lastTz) >= 2.0) {
+    trail.push(reg.x, reg.z);
+    if (trail.length > 80) trail.splice(0, 2);
+  }
+
+  let movedM = 0;
   if (dist <= Math.max(0.55, step)) {
     if (nav.isWalkableAt(wp.x, wp.z, reg.side)) {
+      movedM = dist;
       reg.x = wp.x;
       reg.z = wp.z;
     }
     reg.currentSpeedMs = speed;
+    if ((reg.columnLeftM ?? 0) > 0) reg.columnLeftM = Math.max(0, reg.columnLeftM! - movedM);
     if (reg.path.length > 0) reg.path.shift();
     return reg.path.length === 0;
   }
@@ -1928,6 +2231,7 @@ function moveRegimentAlongPath(
   if (nav.isWalkableAt(nx, nz, reg.side)) {
     reg.x = nx;
     reg.z = nz;
+    movedM = step;
   } else if (!nav.isWalkableAt(reg.x, reg.z, reg.side)) {
     // Escaping a newly placed building/wall footprint: step directly toward nearest walkable ground!
     const safe = nav.nearestWalkableWorld(reg.x, reg.z, reg.side, destX, destZ, 12);
@@ -1938,9 +2242,11 @@ function moveRegimentAlongPath(
       if (sd <= Math.max(0.4, step)) {
         reg.x = safe.x;
         reg.z = safe.z;
+        movedM = sd;
       } else {
         reg.x += (sdx / sd) * step;
         reg.z += (sdz / sd) * step;
+        movedM = step;
       }
     }
     reg.path = [];
@@ -1952,6 +2258,7 @@ function moveRegimentAlongPath(
       return true;
     }
   }
+  if ((reg.columnLeftM ?? 0) > 0) reg.columnLeftM = Math.max(0, reg.columnLeftM! - movedM);
   if (!keepFacing) {
     reg.yawRad = Math.atan2(dx, dz);
   }
@@ -1971,33 +2278,46 @@ function updateSoldierSlotPositions(
   const totalAlive = aliveList.length;
   if (totalAlive === 0) return;
 
-  // Automatically narrow into snake-column when crossing a narrow ford or 6 m gate so soldiers NEVER clip water or walls!
+  // Automatically narrow into bending snake-column when crossing a narrow ford or 6 m gate,
+  // and hold column via `columnLeftM` until the rear rank clears the chokepoint!
   const nearNarrowEdge =
     !nav.isWalkableAt(reg.x + 3.2, reg.z, reg.side) ||
     !nav.isWalkableAt(reg.x - 3.2, reg.z, reg.side) ||
     !nav.isWalkableAt(reg.x, reg.z + 3.2, reg.side) ||
     !nav.isWalkableAt(reg.x, reg.z - 3.2, reg.side);
 
+  const effClass = effectiveUnitClass(reg);
+  const rankStepM = effClass === 'cavalry' ? 2.4 : effClass === 'siege' ? 3.2 : 1.35;
+  const colFiles = Math.min(2, totalAlive);
+  const colLenM = Math.max(0, Math.ceil(totalAlive / Math.max(1, colFiles)) - 1) * rankStepM;
+  if (nearNarrowEdge && reg.currentSpeedMs > 0.25) {
+    reg.columnLeftM = Math.max(reg.columnLeftM ?? 0, colLenM + 3.0);
+  } else if (reg.order === null || reg.order.kind === 'halt') {
+    reg.columnLeftM = 0;
+  }
+
   const baseWidth =
     reg.ranks && reg.ranks >= 1
       ? Math.max(1, Math.ceil(totalAlive / reg.ranks))
       : reg.width;
   reg.width = baseWidth;
-  const effFormation: FormationKind = nearNarrowEdge && reg.currentSpeedMs > 0.3 ? 'column' : reg.formation;
-  const effWidth = nearNarrowEdge && reg.currentSpeedMs > 0.3 ? Math.min(2, baseWidth) : baseWidth;
+  const inSnakeColumn = !isRouting && ((nearNarrowEdge && reg.currentSpeedMs > 0.25) || (reg.columnLeftM ?? 0) > 0 || reg.formation === 'column');
+  const effFormation: FormationKind = inSnakeColumn ? 'column' : reg.formation;
+  const effWidth = inSnakeColumn ? Math.min(2, baseWidth) : baseWidth;
 
   const fx = Math.sin(reg.yawRad);
   const fz = Math.cos(reg.yawRad);
   const rx = Math.cos(reg.yawRad);
   const rz = -Math.sin(reg.yawRad);
   const regMoving = reg.currentSpeedMs > 0.12;
-  const effClass = effectiveUnitClass(reg);
   const walkMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedWalkMs : def.walkSpeedMs;
   const runMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedRunMs : def.runSpeedMs;
   const baseCatchUp = regMoving
     ? Math.max(reg.currentSpeedMs * 1.3, walkMs * 1.05)
     : walkMs * 1.15;
   const maxCatchUp = Math.max(runMs * 1.3, walkMs * 1.3);
+  const useTrailSnake = inSnakeColumn && reg.trail && reg.trail.length >= 4 && regMoving;
+  const fileStepM = effClass === 'cavalry' ? 1.85 : effClass === 'siege' ? 3.2 : 1.1;
 
   for (const s of reg.soldiers) {
     if (!s.alive) {
@@ -2006,12 +2326,26 @@ function updateSoldierSlotPositions(
     }
   }
 
+  let worstLag = 0;
   for (let idx = 0; idx < totalAlive; idx++) {
     const s = aliveList[idx]!;
     s.sinceAttackS = (s.sinceAttackS ?? 99) + dtS;
-    const off = computeFormationSlotOffset(idx, totalAlive, effWidth, effFormation, effClass);
-    let tx = reg.x + rx * off.right + fx * off.forward;
-    let tz = reg.z + rz * off.right + fz * off.forward;
+
+    let tx: number;
+    let tz: number;
+    if (useTrailSnake) {
+      const rank = Math.floor(idx / Math.max(1, effWidth));
+      const col = idx % Math.max(1, effWidth);
+      const rankCount = Math.min(effWidth, totalAlive - rank * effWidth);
+      const rightOff = (col - (rankCount - 1) * 0.5) * fileStepM;
+      const sample = sampleSnakeTrail(reg.trail!, reg.x, reg.z, reg.yawRad, rank * rankStepM);
+      tx = sample.x + sample.fz * rightOff;
+      tz = sample.z - sample.fx * rightOff;
+    } else {
+      const off = computeFormationSlotOffset(idx, totalAlive, effWidth, effFormation, effClass);
+      tx = reg.x + rx * off.right + fx * off.forward;
+      tz = reg.z + rz * off.right + fz * off.forward;
+    }
 
     // Guarantee individual soldier slot stays strictly walkable (never steps into water or inside a wall!)
     if (!nav.isWalkableAt(tx, tz, reg.side)) {
@@ -2022,6 +2356,7 @@ function updateSoldierSlotPositions(
     const dx = tx - s.x;
     const dz = tz - s.z;
     const dist = Math.hypot(dx, dz);
+    if (dist > worstLag) worstLag = dist;
 
     if (s.attackAnimTimerS > 0) {
       s.attackAnimTimerS = Math.max(0, s.attackAnimTimerS - dtS);
@@ -2078,6 +2413,7 @@ function updateSoldierSlotPositions(
       }
     }
   }
+  reg.lagM = worstLag;
 }
 
 /** Disbands a regiment, returning alive soldiers to town citizens and equipment to Keep stock. */

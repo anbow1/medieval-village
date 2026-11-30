@@ -155,6 +155,72 @@ export interface SimSnapshot {
   readonly state: SimWorldState;
 }
 
+/**
+ * Forward-compatible save migration (ported from Marchland save.ts `upgrade`):
+ * backfills any newly introduced goods, side/building/regiment fields on older snapshots so saves never crash!
+ */
+export function upgradeSnapshot(state: SimWorldState): SimWorldState {
+  (state as { sideCount?: 2 | 3 }).sideCount ??= 2;
+  state.walls ??= [];
+  state.gates ??= [];
+  state.roads ??= [];
+  state.outcrops ??= [];
+  state.capturePoints ??= [];
+  state.alerts ??= [];
+  state.fxEvents ??= [];
+  state.timeline ??= [];
+
+  for (const side of state.sides) {
+    if (!side) continue;
+    side.stock ??= createEmptyStock();
+    for (const g of ALL_GOODS) {
+      if (side.stock[g] === undefined || !Number.isFinite(side.stock[g])) side.stock[g] = 0;
+    }
+    side.ledger ??= [];
+    side.currentBucketProduced ??= {};
+    side.currentBucketConsumed ??= {};
+    side.equipmentOrders ??= {};
+    side.savedFormations ??= [];
+    side.goodPriorities ??= {};
+    side.transportLevel ??= 1;
+    side.upgradingTransportTo ??= null;
+    side.transportUpgradeTimerS ??= 0;
+    side.aiWaveMode ??= 'gather';
+    side.aiWaveIds ??= [];
+    side.aiWaveStartMen ??= 0;
+    side.aiStageTimerS ??= 0;
+    side.aiWalled ??= false;
+  }
+
+  for (const b of state.buildings) {
+    b.inputs ??= {};
+    b.yard ??= {};
+    b.buildCostNeeded ??= {};
+    b.buildCostDelivered ??= {};
+    b.strips ??= [];
+    b.recruitQueue ??= [];
+    b.garrisonRegimentIds ??= [];
+    b.garrisonType ??= null;
+    b.garrisonCount ??= 0;
+    b.pendingOrders ??= 0;
+  }
+
+  for (const r of state.regiments) {
+    r.orderQueue ??= [];
+    r.path ??= [];
+    r.trail ??= [];
+    r.columnLeftM ??= 0;
+    r.lagM ??= 0;
+    r.paceCapMs ??= 0;
+    r.routCount ??= 0;
+    r.shattered ??= false;
+    r.waitingAtCrossing ??= false;
+    r.crossingWaitS ??= 0;
+  }
+
+  return state;
+}
+
 export class SimEngine {
   readonly options: SimInitOptions;
   readonly layout: MapLayoutSpec;
@@ -173,7 +239,7 @@ export class SimEngine {
     this.nav = new NavGrid(this.terrain);
 
     if (restoredState) {
-      this.state = structuredClone(restoredState);
+      this.state = upgradeSnapshot(structuredClone(restoredState));
       this.forest = new ForestGrid(this.state.trees, this.layout.terrainConfig.sizeM);
       this.rebuildNav(false);
       return;
@@ -531,6 +597,7 @@ export class SimEngine {
 
   /** Advances deterministic simulation by exactly `dtS` (usually `1/60 s`). */
   step(dtS = SIM.fixedStepS): void {
+    this.nav.resetTickBudget();
     if (this.navDirty) this.rebuildNav();
 
     this.state.tick++;
