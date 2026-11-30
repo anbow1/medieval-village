@@ -88,6 +88,8 @@ export interface SurfaceLibrary {
   /** Course-by-course shader-clipped material for buildings under construction (`object.userData.cutY`). */
   readonly siteBuildingMaterial: MeshStandardNodeMaterial;
   readonly groundMaterial: MeshStandardNodeMaterial;
+  /** Frees JS-heap copies of uploaded GPU texture arrays after warmUp() (~67–226 MB reclaimed on mobile/iPad). */
+  releaseCpuCopies(): void;
   dispose(): void;
 }
 
@@ -156,6 +158,17 @@ async function loadPhotoTerrainArrays(anisotropy: number, size: number): Promise
   }
 }
 
+function dropTextureCpuCopy(tex: CompressedArrayTexture | DataArrayTexture | null | undefined): void {
+  if (!tex) return;
+  const img = tex.image as { data?: unknown } | undefined;
+  if (img && 'data' in img) img.data = null;
+  if (Array.isArray(tex.mipmaps)) {
+    for (const m of tex.mipmaps as Array<{ data?: unknown }>) {
+      if (m && 'data' in m) m.data = null;
+    }
+  }
+}
+
 /**
  * Loads the 12-layer KTX2 surface library into 3 GPU texture arrays and compiles the shared
  * TSL building material (UV0 box-projected, UV1.x = layer/15, 1-UV1.y = iron metal flag, COLOR_0 = Cycles AO),
@@ -174,6 +187,9 @@ export async function loadSurfaceLibrary(
   const normalUrls = SURFACE_LAYERS.map((id) => `assets/surfaces/${id}_normal.ktx2`);
   const ormUrls = SURFACE_LAYERS.map((id) => `assets/surfaces/${id}_orm.ktx2`);
 
+  // Drop mip 0 on Low/Minimal presets (512px instead of 1024px -> 4x smaller VRAM with zero extra files).
+  const skipMips = quality === 'high' ? 0 : 1;
+
   // On `minimal`, skip DataArrayTexture photoTerrain (avoids broken gl.generateMipmap(TEXTURE_2D_ARRAY)
   // on Android 7 Mali-T760 / Adreno 510 drivers, saves 22 MB VRAM & uses pre-mipmapped KTX2 terrain arrays).
   // On `low`, pack photoTerrain at 256x256 (5.5 MB VRAM instead of 22 MB) for smooth 3 GB tablet play.
@@ -183,9 +199,9 @@ export async function loadSurfaceLibrary(
       : loadPhotoTerrainArrays(anisotropy, quality === 'low' ? 256 : 512);
 
   const [albedoArray, normalArray, ormArray, photoTerrain] = await Promise.all([
-    loader.loadKtx2Array(albedoUrls, true, anisotropy, tracker),
-    loader.loadKtx2Array(normalUrls, false, anisotropy, tracker),
-    loader.loadKtx2Array(ormUrls, false, anisotropy, tracker),
+    loader.loadKtx2Array(albedoUrls, true, anisotropy, tracker, skipMips),
+    loader.loadKtx2Array(normalUrls, false, anisotropy, tracker, skipMips),
+    loader.loadKtx2Array(ormUrls, false, anisotropy, tracker, skipMips),
     photoPromise,
   ]);
 
@@ -203,6 +219,16 @@ export async function loadSurfaceLibrary(
     instancedBuildingMaterial,
     siteBuildingMaterial,
     groundMaterial,
+    releaseCpuCopies() {
+      dropTextureCpuCopy(albedoArray);
+      dropTextureCpuCopy(normalArray);
+      dropTextureCpuCopy(ormArray);
+      if (photoTerrain) {
+        dropTextureCpuCopy(photoTerrain.albedoArray);
+        dropTextureCpuCopy(photoTerrain.normalArray);
+        dropTextureCpuCopy(photoTerrain.ormArray);
+      }
+    },
     dispose() {
       buildingMaterial.dispose();
       instancedBuildingMaterial.dispose();

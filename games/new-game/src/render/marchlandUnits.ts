@@ -382,7 +382,7 @@ function createSkinnedMaterial(bones: DataTexture, mounted = false): MeshStandar
   })();
   m.colorNode = mix(attribute('color', 'vec3'), teamColourNode(side), surface.z);
   m.metalnessNode = surface.x;
-  m.roughnessNode = surface.y;
+  m.roughnessNode = max(surface.y, surface.x.mul(0.52));
   return m;
 }
 
@@ -404,7 +404,7 @@ function createStaticUnitMaterial(): MeshStandardNodeMaterial {
   })();
   m.colorNode = mix(attribute('color', 'vec3'), teamColourNode(side), surface.z);
   m.metalnessNode = surface.x;
-  m.roughnessNode = surface.y;
+  m.roughnessNode = max(surface.y, surface.x.mul(0.52));
   return m;
 }
 

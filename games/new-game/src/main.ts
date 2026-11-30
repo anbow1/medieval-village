@@ -10,7 +10,17 @@ import {
 } from './config.ts';
 import { parseMapId } from './sim/maps.ts';
 import type { AiPersonality, CampaignMissionId, Difficulty, GameMode } from './sim/types.ts';
+import {
+  isWeakGpu,
+  lastErrors,
+  reportGraphics,
+  showLastErrors,
+  watchGraphics,
+} from './ui/gfxReport.ts';
 import { Game } from './app/game.ts';
+
+// Install graphics & WebGL2 shader-link diagnostics before renderer creation.
+watchGraphics();
 
 function parseQuality(raw: string | null): QualityPreset {
   if (raw === 'minimal' || raw === 'low' || raw === 'high') return raw;
@@ -20,6 +30,7 @@ function parseQuality(raw: string | null): QualityPreset {
   } catch {
     // Ignore storage restrictions
   }
+  if (isWeakGpu()) return 'minimal';
   // Default phones / coarse touch pointers to Low preset; desktops to High.
   return window.matchMedia?.('(pointer: coarse)').matches ? 'low' : 'high';
 }
@@ -37,7 +48,8 @@ function parseLighting(raw: string | null): LightingPresetId {
 }
 
 function parseToneMapping(raw: string | null): ToneMappingChoice {
-  return raw === 'agx' ? 'agx' : EXPOSURE.defaultToneMapping;
+  if (raw === 'agx' || raw === 'aces' || raw === 'neutral') return raw;
+  return EXPOSURE.defaultToneMapping;
 }
 
 function parseLang(raw: string | null): LangCode {
@@ -77,7 +89,28 @@ const params = new URLSearchParams(window.location.search);
 const container = document.getElementById('app');
 if (!container) throw new Error('#app mount element missing');
 
+const bootLang = parseLang(params.get('lang'));
 const bootQuality = parseQuality(params.get('q') ?? params.get('quality'));
+
+// If previous run recorded errors (e.g. mobile GPU crash), surface a copyable report button on startup (unless autostart/bench).
+const prevErrors = !params.has('autostart') && !params.has('bench') ? lastErrors() : null;
+if (prevErrors) {
+  const errBtn = document.createElement('button');
+  errBtn.className = 'btn gfx-last-err-btn';
+  errBtn.textContent = bootLang === 'pl' ? 'Raport błędów (poprzednia sesja)' : 'Previous run error report';
+  errBtn.addEventListener('click', () => {
+    showLastErrors(document.body, prevErrors, bootLang);
+    errBtn.remove();
+  });
+  document.body.appendChild(errBtn);
+}
+
+// 90 s loading watchdog: surfaces diagnostic report if boot stalls on a problematic driver.
+const loadWatch = window.setTimeout(() => {
+  if (!window.__ready) {
+    reportGraphics(document.body, 'loading timeout', bootLang, true);
+  }
+}, 90_000);
 
 Game.boot({
   container,
@@ -88,7 +121,7 @@ Game.boot({
   quality: bootQuality,
   lighting: parseLighting(params.get('light') ?? params.get('time')),
   toneMapping: parseToneMapping(params.get('tm')),
-  lang: parseLang(params.get('lang')),
+  lang: bootLang,
   mapId: parseMapId(params.get('map')),
   initialSpot: params.get('spot'),
   mode: parseMode(params.get('mode')),
@@ -98,34 +131,40 @@ Game.boot({
   startAge: parseStartAge(params.get('age')),
   fastAges: params.get('fastAges') === '1' || params.has('fastages'),
   showcaseMode: !params.has('mode') || params.get('showcase') === '1',
-}).catch((err: unknown) => {
-  console.error('[boot] fatal error:', err);
-  const msg = err instanceof Error ? err.message : String(err);
-  const stageEl = document.querySelector('#loading .loading-stage');
-  if (stageEl) {
-    stageEl.textContent = `Boot failed (${bootQuality}): ${msg}`;
-    (stageEl as HTMLElement).style.color = '#e67c73';
-  }
-  if (bootQuality !== 'minimal') {
-    // Prevent trapping low-RAM tablets in a boot crash loop after picking High/Low!
-    try {
-      localStorage.setItem('marchland.quality', 'minimal');
-    } catch {
-      // Ignore storage restrictions
+})
+  .then(() => {
+    window.clearTimeout(loadWatch);
+  })
+  .catch((err: unknown) => {
+    window.clearTimeout(loadWatch);
+    console.error('[boot] fatal error:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    const stageEl = document.querySelector('#loading .loading-stage');
+    if (stageEl) {
+      stageEl.textContent = `Boot failed (${bootQuality}): ${msg}`;
+      (stageEl as HTMLElement).style.color = '#e67c73';
     }
-    const panel = document.querySelector('#loading .panel');
-    if (panel && !panel.querySelector('.boot-recover-btn')) {
-      const btn = document.createElement('button');
-      btn.className = 'btn btn-primary boot-recover-btn';
-      btn.style.marginTop = '12px';
-      btn.textContent =
-        parseLang(params.get('lang')) === 'pl' ? 'Uruchom w trybie: Minimalna' : 'Retry in Minimal Graphics';
-      btn.addEventListener('click', () => {
-        const url = new URL(window.location.href);
-        url.searchParams.set('q', 'minimal');
-        window.location.href = url.toString();
-      });
-      panel.appendChild(btn);
+    reportGraphics(document.body, 'boot failed', bootLang, true);
+    if (bootQuality !== 'minimal') {
+      // Prevent trapping low-RAM tablets in a boot crash loop after picking High/Low!
+      try {
+        localStorage.setItem('marchland.quality', 'minimal');
+      } catch {
+        // Ignore storage restrictions
+      }
+      const panel = document.querySelector('#loading .panel');
+      if (panel && !panel.querySelector('.boot-recover-btn')) {
+        const btn = document.createElement('button');
+        btn.className = 'btn btn-primary boot-recover-btn';
+        btn.style.marginTop = '12px';
+        btn.textContent =
+          bootLang === 'pl' ? 'Uruchom w trybie: Minimalna' : 'Retry in Minimal Graphics';
+        btn.addEventListener('click', () => {
+          const url = new URL(window.location.href);
+          url.searchParams.set('q', 'minimal');
+          window.location.href = url.toString();
+        });
+        panel.appendChild(btn);
+      }
     }
-  }
-});
+  });

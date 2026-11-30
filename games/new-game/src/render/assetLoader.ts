@@ -139,19 +139,20 @@ export class AssetLoader {
     srgb: boolean,
     anisotropy: number,
     tracker?: ByteProgressTracker,
+    skipMips = 0,
   ): Promise<CompressedArrayTexture | DataArrayTexture> {
     if (urls.length === 0) throw new Error('loadKtx2Array requires at least one URL');
     const layers = await Promise.all(urls.map((u) => this.loadKtx2(u, srgb, tracker)));
     const first = layers[0];
     if (!first) throw new Error('loadKtx2Array: empty result');
 
-    const width = first.image.width;
-    const height = first.image.height;
     const depth = layers.length;
     const format = first.format;
     const type = first.type;
 
     if ((format as number) === (RGBAFormat as number)) {
+      const width = first.image.width;
+      const height = first.image.height;
       // Uncompressed fallback: copy mip 0 from every layer into a DataArrayTexture with auto mips.
       const sliceBytes = width * height * 4;
       const merged = new Uint8Array(sliceBytes * depth);
@@ -175,9 +176,13 @@ export class AssetLoader {
       return arr;
     }
 
-    const mipCount = first.mipmaps.length;
+    const totalMips = first.mipmaps.length;
+    const startMip = Math.max(0, Math.min(skipMips, totalMips - 1));
+    const baseMip = first.mipmaps[startMip]!;
+    const width = baseMip.width;
+    const height = baseMip.height;
     const combinedMipmaps: { data: Uint8Array; width: number; height: number }[] = [];
-    for (let m = 0; m < mipCount; m++) {
+    for (let m = startMip; m < totalMips; m++) {
       const m0 = first.mipmaps[m];
       if (!m0) throw new Error(`Missing mip ${m} on layer 0`);
       const sliceLen = m0.data.byteLength;
@@ -198,7 +203,7 @@ export class AssetLoader {
     arr.colorSpace = srgb ? SRGBColorSpace : NoColorSpace;
     arr.wrapS = RepeatWrapping;
     arr.wrapT = RepeatWrapping;
-    arr.minFilter = mipCount > 1 ? LinearMipmapLinearFilter : LinearFilter;
+    arr.minFilter = combinedMipmaps.length > 1 ? LinearMipmapLinearFilter : LinearFilter;
     arr.magFilter = LinearFilter;
     arr.generateMipmaps = false;
     arr.anisotropy = anisotropy;

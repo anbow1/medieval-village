@@ -7,6 +7,7 @@ import {
   HemisphereLight,
   Mesh,
   PMREMGenerator,
+  PerspectiveCamera,
   Scene,
   SphereGeometry,
   Vector3,
@@ -149,9 +150,16 @@ export class LightingRig {
    * Initializes the single persistent-target PMREM sky reflection probe after `await renderer.init()`.
    * Re-uses one `RenderTarget` across every lighting preset switch (zero allocations / zero pipeline churn).
    */
-  initSkyProbe(renderer: WebGPURenderer): void {
+  async initSkyProbe(renderer: WebGPURenderer): Promise<void> {
     if (this.pmrem) return;
     this.pmrem = new PMREMGenerator(renderer);
+    try {
+      const probeCam = new PerspectiveCamera(90, 1, 0.1, 60);
+      await renderer.compileAsync(this.probeScene, probeCam);
+      (this.pmrem as unknown as { compileCubemapShader?: () => void }).compileCubemapShader?.();
+    } catch {
+      // Fallback safely on backends without async cubemap precompile
+    }
     this.rebakeSkyProbe();
     // Balanced IBL gives realistic sky + warm ground-bounce reflection on kettle helms, mail, swords,
     // cottage eaves, and barrel hoops while hemisphere + IBL diffuse stays anchored to physical skyLux.

@@ -2,7 +2,7 @@
 // Reference values: NUMBERS.md, GUIDE.md, docs/ECONOMY.md, docs/BUILDINGS.md, docs/UNITS.md.
 
 export type QualityPreset = 'high' | 'low' | 'minimal';
-export type ToneMappingChoice = 'aces' | 'agx';
+export type ToneMappingChoice = 'neutral' | 'aces' | 'agx';
 export type LightingPresetId = 'clearNoon' | 'lateAutumn' | 'goldenHour' | 'overcast';
 export type LangCode = 'en' | 'pl';
 
@@ -139,7 +139,7 @@ export const EXPOSURE = {
   /** Dark-to-bright eye adaptation time constant (s, GUIDE.md §4). */
   adaptUpS: 0.5,
   /** Default filmic tone mapper (A/B tested vs AgX in Stage 1). */
-  defaultToneMapping: 'aces' as ToneMappingChoice,
+  defaultToneMapping: 'neutral' as ToneMappingChoice,
 } as const;
 
 export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetConfig> = {

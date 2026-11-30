@@ -40,6 +40,12 @@ import {
   recordMissionVictory,
   saveGameToSlot,
 } from '../ui/campaignStore.ts';
+import {
+  clearLastErrors,
+  errorsThisRun,
+  fallBackToWebGL,
+  reportGraphics,
+} from '../ui/gfxReport.ts';
 import { GameHud } from '../ui/hud.ts';
 import { offlineManager } from '../ui/offlineCache.ts';
 import { SoundEngine } from '../ui/sound.ts';
@@ -296,7 +302,7 @@ export class Game {
 
     ui.setLoadingStage('sky reflection probe', 0.08);
     const lighting = new LightingRig(stage.scene, QUALITY_PRESETS[opts.quality], opts.lighting);
-    lighting.initSkyProbe(stage.renderer);
+    await lighting.initSkyProbe(stage.renderer);
     markStage('sky-probe');
 
     // Construct AssetLoader strictly AFTER `await renderer.init()` so KTX2Loader detects live GPU block support.
@@ -367,6 +373,8 @@ export class Game {
 
     ui.setLoadingStage('warmup pipelines', 0.96);
     await stage.warmUp();
+    // Drop CPU-side copies of uploaded GPU texture arrays right after warmUp (~67-226 MB RAM freed on tablets!)
+    world.surfaces.releaseCpuCopies();
     markStage('warmup');
 
     // Render two real animation frames before declaring ready so TRAA history settles.
@@ -377,6 +385,18 @@ export class Game {
     }
     markStage('first-frames');
 
+    // Check for silent WebGPU pipeline failures after first frames -> auto-fallback to WebGL2 once, or show diagnostic box.
+    const backendLabel = stage.backendName;
+    if (!opts.autoBench) {
+      window.setTimeout(() => {
+        if (fallBackToWebGL(backendLabel)) return;
+        reportGraphics(document.body, backendLabel, opts.lang);
+      }, 3500);
+      window.setTimeout(() => {
+        if (!errorsThisRun()) clearLastErrors();
+      }, 60_000);
+    }
+
     const totalS = (performance.now() - tBoot) / 1000;
     console.log(`[load] total: ${totalS.toFixed(3)} s`);
 
@@ -384,6 +404,17 @@ export class Game {
     gameRef = game;
     game.loadTotalS = totalS;
     ui.hideLoading(totalS);
+
+    // Auto-pause simulation when the player switches browser tabs / minimizes app (except in benchmark runs).
+    if (!opts.autoBench) {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden && game.playing && !game.loop.paused) {
+          game.loop.paused = true;
+          game.ui.setPaused(true);
+          game.sound.setPaused(true);
+        }
+      });
+    }
 
     if (opts.debug) {
       game.exposeDebugApi();
@@ -416,9 +447,22 @@ export class Game {
       this.sim.step(baseDtS);
     }
 
+    // Trample grass beneath moving regiments & blow grass outward on artillery shots/impacts
+    for (const reg of this.sim.state.regiments) {
+      if (reg.currentSpeedMs < 0.8 || reg.garrisonedInBuildingId !== null) continue;
+      const dx = Math.sin(reg.yawRad);
+      const dz = Math.cos(reg.yawRad);
+      this.world.grass.stamp(reg.x, reg.z, 2.4, dx, dz, Math.min(0.85, reg.currentSpeedMs * 0.14));
+    }
+
     // Drain FX events -> spawn visual cannon smoke/impact dust & physical 343 m/s Web Audio!
     const fx = this.sim.drainFxEvents();
     if (fx.length > 0) {
+      for (const ev of fx) {
+        if (ev.kind === 'cannonMuzzle' || ev.kind === 'mortarImpact') {
+          this.world.grass.blow(ev.x, ev.z, ev.kind === 'mortarImpact' ? 5.5 : 3.8, 0.9);
+        }
+      }
       this.world.combatFx.spawnFxEvents(fx);
       this.camRight.set(1, 0, 0).applyQuaternion(this.stage.camera.quaternion);
       this.sound.playSimEvents(

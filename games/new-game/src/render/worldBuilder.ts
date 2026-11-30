@@ -92,6 +92,7 @@ import {
   type FormationGhostPreview,
   type PlacementGhostPreview,
 } from './combatFx.ts';
+import { chunkedInstances } from './chunks.ts';
 import { ContactShadowBatch } from './contactShadows.ts';
 import { buildGrassField, type GrassFieldHandles } from './grassField.ts';
 import { markStaticInstances } from './instancing.ts';
@@ -1845,24 +1846,20 @@ export async function buildStage5World(
     for (let pi = 0; pi < parts.length; pi++) {
       const part = parts[pi]!;
       disposableGeos.push(part.geometry);
-      const im = new InstancedMesh(part.geometry, part.material, items.length);
-      im.name = `${name}_p${pi}`;
-      im.castShadow = castShadow;
-      im.receiveShadow = true;
-      im.frustumCulled = false;
+      const mats: Matrix4[] = new Array(items.length);
       for (let i = 0; i < items.length; i++) {
         const it = items[i]!;
         const y = it.yOverride ?? terrain.heightAt(it.x, it.z);
         TEMP_POS.set(it.x, y, it.z);
         TEMP_QUAT.setFromAxisAngle(UP_AXIS, it.yawRad);
         TEMP_SCALE.set(it.scale, it.scale, it.scale);
-        TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
-        im.setMatrixAt(i, TEMP_MAT);
+        mats[i] = new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
       }
-      im.count = items.length;
-      markStaticInstances(im);
-      scene.add(im);
-      staticInstancedMeshes.push(im);
+      const chunks = chunkedInstances(part.geometry, part.material, { matrices: mats }, `${name}_p${pi}`, castShadow, true);
+      for (const ch of chunks) {
+        scene.add(ch);
+        staticInstancedMeshes.push(ch);
+      }
     }
   };
 
@@ -1971,7 +1968,10 @@ export async function buildStage5World(
       0,
       Math.max(-255, Math.min(255, cameraPos.z + cameraDir.z * tGround)),
     );
-    grass.update(focusPos.x, focusPos.z, simTimeS);
+    const camAltM = Math.max(0, cameraPos.y - terrain.heightAt(cameraPos.x, cameraPos.z));
+    const vh = typeof window !== 'undefined' ? Math.max(360, window.innerHeight || 720) : 720;
+    const pixelAngleRad = (2 * Math.tan((44 * Math.PI) / 360)) / vh;
+    grass.update(focusPos.x, focusPos.z, simTimeS, camAltM, pixelAngleRad, paused ? 0 : dtS);
 
     lodSummary.lod0 = 0;
     lodSummary.lod1 = 0;
