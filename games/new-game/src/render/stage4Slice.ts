@@ -289,8 +289,38 @@ function extractStaticParts(root: Object3D, materialOverride?: Material): SubMes
     if (!(o instanceof Mesh)) return;
     const geo = dequantizeGeometry(o.geometry as BufferGeometry);
     geo.applyMatrix4(o.matrixWorld);
-    geo.computeBoundingSphere();
     const mat = materialOverride ?? (Array.isArray(o.material) ? o.material[0] : o.material);
+    if (mat && !geo.getAttribute('uv')) {
+      const m = mat as unknown as Record<string, unknown>;
+      if (m.map || m.normalMap || m.roughnessMap || m.metalnessMap || m.aoMap || m.alphaMap || m.emissiveMap) {
+        const pos = geo.getAttribute('position');
+        if (pos && pos.count > 0) {
+          if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+          const nor = geo.getAttribute('normal');
+          const uvs = new Float32Array(pos.count * 2);
+          for (let i = 0; i < pos.count; i++) {
+            const px = pos.getX(i);
+            const py = pos.getY(i);
+            const pz = pos.getZ(i);
+            const ax = nor ? Math.abs(nor.getX(i)) : 0;
+            const ay = nor ? Math.abs(nor.getY(i)) : 1;
+            const az = nor ? Math.abs(nor.getZ(i)) : 0;
+            if (ay >= ax && ay >= az) {
+              uvs[i * 2] = px * 0.5;
+              uvs[i * 2 + 1] = pz * 0.5;
+            } else if (ax >= az) {
+              uvs[i * 2] = pz * 0.5;
+              uvs[i * 2 + 1] = py * 0.5;
+            } else {
+              uvs[i * 2] = px * 0.5;
+              uvs[i * 2 + 1] = py * 0.5;
+            }
+          }
+          geo.setAttribute('uv', new Float32BufferAttribute(uvs, 2));
+        }
+      }
+    }
+    geo.computeBoundingSphere();
     if (mat) parts.push({ geometry: geo, material: mat });
   });
   return parts;
