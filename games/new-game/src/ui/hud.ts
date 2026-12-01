@@ -3103,6 +3103,8 @@ export class GameHud {
     this.offlineBtns = [];
 
     // --- 1. Start Menu ---
+    const prevCampaignScroll =
+      (this.startMenuEl.querySelector('.campaign-list') as HTMLElement | null)?.scrollTop ?? 0;
     this.startMenuEl.innerHTML = '';
     const startPanel = document.createElement('div');
     startPanel.className = `panel ${this.menuView !== 'home' ? 'panel-wide' : ''}`;
@@ -3195,6 +3197,11 @@ export class GameHud {
           this.rebuildMenus();
         });
         mList.appendChild(card);
+      }
+      if (prevCampaignScroll > 0) {
+        requestAnimationFrame(() => {
+          mList.scrollTop = prevCampaignScroll;
+        });
       }
       const brief = document.createElement('p');
       brief.className = 'campaign-brief';
