@@ -1,262 +1,1008 @@
 {
  "armourer:1": {
   "file": "armourer_1.glb",
-  "triangles": 4690
+  "triangles": 4690,
+  "far": "armourer_1_far.glb",
+  "farTriangles": 1031
  },
  "armourer:2": {
   "file": "armourer_2.glb",
-  "triangles": 4858
+  "triangles": 4858,
+  "far": "armourer_2_far.glb",
+  "farTriangles": 1068
  },
  "armourer:3": {
   "file": "armourer_3.glb",
-  "triangles": 4858
+  "triangles": 4858,
+  "far": "armourer_3_far.glb",
+  "farTriangles": 1068
+ },
+ "armourer:4": {
+  "file": "armourer_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "armourer:5": {
+  "file": "armourer_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "bakery:1": {
   "file": "bakery_1.glb",
-  "triangles": 8220
+  "triangles": 8220,
+  "far": "bakery_1_far.glb",
+  "farTriangles": 1808
  },
  "bakery:2": {
   "file": "bakery_2.glb",
-  "triangles": 8828
+  "triangles": 8828,
+  "far": "bakery_2_far.glb",
+  "farTriangles": 1942
  },
  "bakery:3": {
   "file": "bakery_3.glb",
-  "triangles": 8916
+  "triangles": 8916,
+  "far": "bakery_3_far.glb",
+  "farTriangles": 1961
+ },
+ "bakery:4": {
+  "file": "bakery_4.glb",
+  "triangles": 836,
+  "front": true
+ },
+ "bakery:5": {
+  "file": "bakery_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "barracks:1": {
   "file": "barracks_1.glb",
-  "triangles": 4768
+  "triangles": 4768,
+  "far": "barracks_1_far.glb",
+  "farTriangles": 1048
  },
  "barracks:2": {
   "file": "barracks_2.glb",
-  "triangles": 4944
+  "triangles": 4944,
+  "far": "barracks_2_far.glb",
+  "farTriangles": 1087
  },
  "barracks:3": {
   "file": "barracks_3.glb",
-  "triangles": 4944
+  "triangles": 4944,
+  "far": "barracks_3_far.glb",
+  "farTriangles": 1087
+ },
+ "barracks:4": {
+  "file": "barracks_4.glb",
+  "triangles": 580,
+  "front": true
+ },
+ "barracks:5": {
+  "file": "barracks_5.glb",
+  "triangles": 856,
+  "front": true
+ },
+ "brewery:1": {
+  "file": "brewery_1.glb",
+  "triangles": 3956,
+  "far": "brewery_1_far.glb",
+  "farTriangles": 870
+ },
+ "brewery:2": {
+  "file": "brewery_2.glb",
+  "triangles": 4448,
+  "far": "brewery_2_far.glb",
+  "farTriangles": 978
+ },
+ "brewery:3": {
+  "file": "brewery_3.glb",
+  "triangles": 5232,
+  "far": "brewery_3_far.glb",
+  "farTriangles": 1151
+ },
+ "brewery:4": {
+  "file": "brewery_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "brewery:5": {
+  "file": "brewery_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "butcher:1": {
   "file": "butcher_1.glb",
-  "triangles": 3748
+  "triangles": 3748,
+  "far": "butcher_1_far.glb",
+  "farTriangles": 824
  },
  "butcher:2": {
   "file": "butcher_2.glb",
-  "triangles": 3924
+  "triangles": 3924,
+  "far": "butcher_2_far.glb",
+  "farTriangles": 863
  },
  "butcher:3": {
   "file": "butcher_3.glb",
-  "triangles": 3968
+  "triangles": 3968,
+  "far": "butcher_3_far.glb",
+  "farTriangles": 872
+ },
+ "butcher:4": {
+  "file": "butcher_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "butcher:5": {
+  "file": "butcher_5.glb",
+  "triangles": 600,
+  "front": true
+ },
+ "camp:1": {
+  "file": "camp_1.glb",
+  "triangles": 4388
  },
  "cathedral:1": {
   "file": "cathedral_1.glb",
-  "triangles": 3884
+  "triangles": 3884,
+  "far": "cathedral_1_far.glb",
+  "farTriangles": 854
  },
  "cathedral:2": {
   "file": "cathedral_2.glb",
-  "triangles": 3956
+  "triangles": 3956,
+  "far": "cathedral_2_far.glb",
+  "farTriangles": 870
  },
  "cathedral:3": {
   "file": "cathedral_3.glb",
-  "triangles": 4044
+  "triangles": 4044,
+  "far": "cathedral_3_far.glb",
+  "farTriangles": 889
+ },
+ "cathedral:4": {
+  "file": "cathedral_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "cathedral:5": {
+  "file": "cathedral_5.glb",
+  "triangles": 532,
+  "front": true
+ },
+ "chapel:1": {
+  "file": "chapel_1.glb",
+  "triangles": 952,
+  "far": "chapel_1_far.glb",
+  "farTriangles": 300
+ },
+ "chapel:2": {
+  "file": "chapel_2.glb",
+  "triangles": 1220,
+  "far": "chapel_2_far.glb",
+  "farTriangles": 300
+ },
+ "chapel:3": {
+  "file": "chapel_3.glb",
+  "triangles": 1332,
+  "far": "chapel_3_far.glb",
+  "farTriangles": 300
+ },
+ "chapel:4": {
+  "file": "chapel_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "chapel:5": {
+  "file": "chapel_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "farm:1": {
   "file": "farm_1.glb",
-  "triangles": 3036
+  "triangles": 3036,
+  "far": "farm_1_far.glb",
+  "farTriangles": 667
  },
  "farm:2": {
   "file": "farm_2.glb",
-  "triangles": 3152
+  "triangles": 3152,
+  "far": "farm_2_far.glb",
+  "farTriangles": 693
  },
  "farm:3": {
   "file": "farm_3.glb",
-  "triangles": 3152
+  "triangles": 3152,
+  "far": "farm_3_far.glb",
+  "farTriangles": 693
+ },
+ "farm:4": {
+  "file": "farm_4.glb",
+  "triangles": 864,
+  "front": true
+ },
+ "farm:5": {
+  "file": "farm_5.glb",
+  "triangles": 872,
+  "front": true
  },
  "fisher:1": {
   "file": "fisher_1.glb",
-  "triangles": 2612
+  "triangles": 2612,
+  "far": "fisher_1_far.glb",
+  "farTriangles": 574
  },
  "fisher:2": {
   "file": "fisher_2.glb",
-  "triangles": 3432
+  "triangles": 3432,
+  "far": "fisher_2_far.glb",
+  "farTriangles": 755
  },
  "fisher:3": {
   "file": "fisher_3.glb",
-  "triangles": 4252
+  "triangles": 4252,
+  "far": "fisher_3_far.glb",
+  "farTriangles": 935
+ },
+ "fisher:4": {
+  "file": "fisher_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "fisher:5": {
+  "file": "fisher_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "fletcher:1": {
   "file": "fletcher_1.glb",
-  "triangles": 3484
+  "triangles": 3484,
+  "far": "fletcher_1_far.glb",
+  "farTriangles": 766
  },
  "fletcher:2": {
   "file": "fletcher_2.glb",
-  "triangles": 3512
+  "triangles": 3512,
+  "far": "fletcher_2_far.glb",
+  "farTriangles": 772
  },
  "fletcher:3": {
   "file": "fletcher_3.glb",
-  "triangles": 3540
+  "triangles": 3540,
+  "far": "fletcher_3_far.glb",
+  "farTriangles": 778
+ },
+ "fletcher:4": {
+  "file": "fletcher_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "fletcher:5": {
+  "file": "fletcher_5.glb",
+  "triangles": 600,
+  "front": true
+ },
+ "forester:1": {
+  "file": "forester_1.glb",
+  "triangles": 1460,
+  "far": "forester_1_far.glb",
+  "farTriangles": 321
+ },
+ "forester:2": {
+  "file": "forester_2.glb",
+  "triangles": 1588,
+  "far": "forester_2_far.glb",
+  "farTriangles": 349
+ },
+ "forester:3": {
+  "file": "forester_3.glb",
+  "triangles": 2168,
+  "far": "forester_3_far.glb",
+  "farTriangles": 476
+ },
+ "forester:4": {
+  "file": "forester_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "forester:5": {
+  "file": "forester_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "fortress:1": {
   "file": "fortress_1.glb",
   "triangles": 29999
  },
+ "foundry:1": {
+  "file": "foundry_1.glb",
+  "triangles": 1480,
+  "far": "foundry_1_far.glb",
+  "farTriangles": 325
+ },
+ "foundry:2": {
+  "file": "foundry_2.glb",
+  "triangles": 1596,
+  "far": "foundry_2_far.glb",
+  "farTriangles": 351
+ },
+ "foundry:3": {
+  "file": "foundry_3.glb",
+  "triangles": 1912,
+  "far": "foundry_3_far.glb",
+  "farTriangles": 420
+ },
+ "foundry:4": {
+  "file": "foundry_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "foundry:5": {
+  "file": "foundry_5.glb",
+  "triangles": 600,
+  "front": true
+ },
+ "gunsmith:1": {
+  "file": "gunsmith_1.glb",
+  "triangles": 1864,
+  "far": "gunsmith_1_far.glb",
+  "farTriangles": 375
+ },
+ "gunsmith:2": {
+  "file": "gunsmith_2.glb",
+  "triangles": 2556,
+  "far": "gunsmith_2_far.glb",
+  "farTriangles": 528
+ },
+ "gunsmith:3": {
+  "file": "gunsmith_3.glb",
+  "triangles": 3096,
+  "far": "gunsmith_3_far.glb",
+  "farTriangles": 646
+ },
+ "gunsmith:4": {
+  "file": "gunsmith_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "gunsmith:5": {
+  "file": "gunsmith_5.glb",
+  "triangles": 688,
+  "front": true
+ },
  "house:1": {
   "file": "house_1.glb",
-  "triangles": 4936
+  "triangles": 4936,
+  "far": "house_1_far.glb",
+  "farTriangles": 1085
+ },
+ "house:1b": {
+  "file": "house_1b.glb",
+  "triangles": 2504,
+  "far": "house_1b_far.glb",
+  "farTriangles": 550
  },
  "house:2": {
   "file": "house_2.glb",
-  "triangles": 5368
+  "triangles": 5368,
+  "far": "house_2_far.glb",
+  "farTriangles": 1180
+ },
+ "house:2b": {
+  "file": "house_2b.glb",
+  "triangles": 4156,
+  "far": "house_2b_far.glb",
+  "farTriangles": 914
  },
  "house:3": {
   "file": "house_3.glb",
-  "triangles": 8124
+  "triangles": 8124,
+  "far": "house_3_far.glb",
+  "farTriangles": 1787
+ },
+ "house:3b": {
+  "file": "house_3b.glb",
+  "triangles": 6840,
+  "far": "house_3b_far.glb",
+  "farTriangles": 1504
+ },
+ "house:4": {
+  "file": "house_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "house:5": {
+  "file": "house_5.glb",
+  "triangles": 532,
+  "front": true
+ },
+ "hunter:1": {
+  "file": "hunter_1.glb",
+  "triangles": 944,
+  "far": "hunter_1_far.glb",
+  "farTriangles": 300
+ },
+ "hunter:2": {
+  "file": "hunter_2.glb",
+  "triangles": 1052,
+  "far": "hunter_2_far.glb",
+  "farTriangles": 300
+ },
+ "hunter:3": {
+  "file": "hunter_3.glb",
+  "triangles": 1420,
+  "far": "hunter_3_far.glb",
+  "farTriangles": 312
+ },
+ "hunter:4": {
+  "file": "hunter_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "hunter:5": {
+  "file": "hunter_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "ironMine:1": {
   "file": "ironMine_1.glb",
-  "triangles": 2628
+  "triangles": 2628,
+  "far": "ironMine_1_far.glb",
+  "farTriangles": 578
  },
  "ironMine:2": {
   "file": "ironMine_2.glb",
-  "triangles": 2788
+  "triangles": 2788,
+  "far": "ironMine_2_far.glb",
+  "farTriangles": 613
  },
  "ironMine:3": {
   "file": "ironMine_3.glb",
-  "triangles": 2788
+  "triangles": 2788,
+  "far": "ironMine_3_far.glb",
+  "farTriangles": 613
+ },
+ "ironMine:4": {
+  "file": "ironMine_4.glb",
+  "triangles": 644,
+  "front": true
+ },
+ "ironMine:5": {
+  "file": "ironMine_5.glb",
+  "triangles": 900,
+  "front": true
  },
  "keep:1": {
   "file": "keep_1.glb",
   "triangles": 21790
  },
+ "keepkit:1": {
+  "file": "keepkit_1.glb",
+  "triangles": 3316
+ },
+ "keepkit:2": {
+  "file": "keepkit_2.glb",
+  "triangles": 2952
+ },
+ "keepkit:4": {
+  "file": "keepkit_4.glb",
+  "triangles": 1816
+ },
+ "keepkit:5": {
+  "file": "keepkit_5.glb",
+  "triangles": 3204
+ },
+ "manufactory:1": {
+  "file": "manufactory_1.glb",
+  "triangles": 4644,
+  "far": "manufactory_1_far.glb",
+  "farTriangles": 982
+ },
+ "manufactory:2": {
+  "file": "manufactory_2.glb",
+  "triangles": 6224,
+  "far": "manufactory_2_far.glb",
+  "farTriangles": 1330
+ },
+ "manufactory:3": {
+  "file": "manufactory_3.glb",
+  "triangles": 7344,
+  "far": "manufactory_3_far.glb",
+  "farTriangles": 1576
+ },
+ "manufactory:4": {
+  "file": "manufactory_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "manufactory:5": {
+  "file": "manufactory_5.glb",
+  "triangles": 688,
+  "front": true
+ },
+ "market:1": {
+  "file": "market_1.glb",
+  "triangles": 3964,
+  "far": "market_1_far.glb",
+  "farTriangles": 872
+ },
+ "market:2": {
+  "file": "market_2.glb",
+  "triangles": 4408,
+  "far": "market_2_far.glb",
+  "farTriangles": 969
+ },
+ "market:3": {
+  "file": "market_3.glb",
+  "triangles": 4872,
+  "far": "market_3_far.glb",
+  "farTriangles": 1071
+ },
+ "market:4": {
+  "file": "market_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "market:5": {
+  "file": "market_5.glb",
+  "triangles": 532,
+  "front": true
+ },
  "pigFarm:1": {
   "file": "pigFarm_1.glb",
-  "triangles": 756
+  "triangles": 756,
+  "far": "pigFarm_1_far.glb",
+  "farTriangles": 300
  },
  "pigFarm:2": {
   "file": "pigFarm_2.glb",
-  "triangles": 756
+  "triangles": 756,
+  "far": "pigFarm_2_far.glb",
+  "farTriangles": 300
  },
  "pigFarm:3": {
   "file": "pigFarm_3.glb",
-  "triangles": 756
+  "triangles": 756,
+  "far": "pigFarm_3_far.glb",
+  "farTriangles": 300
+ },
+ "pigFarm:4": {
+  "file": "pigFarm_4.glb",
+  "triangles": 864,
+  "front": true
+ },
+ "pigFarm:5": {
+  "file": "pigFarm_5.glb",
+  "triangles": 872,
+  "front": true
+ },
+ "powderMill:1": {
+  "file": "powderMill_1.glb",
+  "triangles": 2492,
+  "far": "powderMill_1_far.glb",
+  "farTriangles": 501
+ },
+ "powderMill:2": {
+  "file": "powderMill_2.glb",
+  "triangles": 3348,
+  "far": "powderMill_2_far.glb",
+  "farTriangles": 689
+ },
+ "powderMill:3": {
+  "file": "powderMill_3.glb",
+  "triangles": 4164,
+  "far": "powderMill_3_far.glb",
+  "farTriangles": 869
+ },
+ "powderMill:4": {
+  "file": "powderMill_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "powderMill:5": {
+  "file": "powderMill_5.glb",
+  "triangles": 688,
+  "front": true
  },
  "quarry:1": {
   "file": "quarry_1.glb",
-  "triangles": 1764
+  "triangles": 1764,
+  "far": "quarry_1_far.glb",
+  "farTriangles": 388
  },
  "quarry:2": {
   "file": "quarry_2.glb",
-  "triangles": 1896
+  "triangles": 1896,
+  "far": "quarry_2_far.glb",
+  "farTriangles": 417
  },
  "quarry:3": {
   "file": "quarry_3.glb",
-  "triangles": 2028
+  "triangles": 2028,
+  "far": "quarry_3_far.glb",
+  "farTriangles": 446
+ },
+ "quarry:4": {
+  "file": "quarry_4.glb",
+  "triangles": 644,
+  "front": true
+ },
+ "quarry:5": {
+  "file": "quarry_5.glb",
+  "triangles": 900,
+  "front": true
+ },
+ "sawmill:1": {
+  "file": "sawmill_1.glb",
+  "triangles": 1536,
+  "far": "sawmill_1_far.glb",
+  "farTriangles": 300
+ },
+ "sawmill:2": {
+  "file": "sawmill_2.glb",
+  "triangles": 1720,
+  "far": "sawmill_2_far.glb",
+  "farTriangles": 338
+ },
+ "sawmill:3": {
+  "file": "sawmill_3.glb",
+  "triangles": 1792,
+  "far": "sawmill_3_far.glb",
+  "farTriangles": 354
+ },
+ "sawmill:4": {
+  "file": "sawmill_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "sawmill:5": {
+  "file": "sawmill_5.glb",
+  "triangles": 688,
+  "front": true
  },
  "smelter:1": {
   "file": "smelter_1.glb",
-  "triangles": 2132
+  "triangles": 2132,
+  "far": "smelter_1_far.glb",
+  "farTriangles": 469
  },
  "smelter:2": {
   "file": "smelter_2.glb",
-  "triangles": 2168
+  "triangles": 2168,
+  "far": "smelter_2_far.glb",
+  "farTriangles": 476
  },
  "smelter:3": {
   "file": "smelter_3.glb",
-  "triangles": 2168
+  "triangles": 2168,
+  "far": "smelter_3_far.glb",
+  "farTriangles": 476
+ },
+ "smelter:4": {
+  "file": "smelter_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "smelter:5": {
+  "file": "smelter_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "smithy:1": {
   "file": "smithy_1.glb",
-  "triangles": 2566
+  "triangles": 2566,
+  "far": "smithy_1_far.glb",
+  "farTriangles": 564
  },
  "smithy:2": {
   "file": "smithy_2.glb",
-  "triangles": 12000
+  "triangles": 12000,
+  "far": "smithy_2_far.glb",
+  "farTriangles": 2638
  },
  "smithy:3": {
   "file": "smithy_3.glb",
-  "triangles": 12000
+  "triangles": 12000,
+  "far": "smithy_3_far.glb",
+  "farTriangles": 2638
  },
  "stable:1": {
   "file": "stable_1.glb",
-  "triangles": 952
+  "triangles": 952,
+  "far": "stable_1_far.glb",
+  "farTriangles": 300
  },
  "stable:2": {
   "file": "stable_2.glb",
-  "triangles": 952
+  "triangles": 952,
+  "far": "stable_2_far.glb",
+  "farTriangles": 300
  },
  "stable:3": {
   "file": "stable_3.glb",
-  "triangles": 952
+  "triangles": 952,
+  "far": "stable_3_far.glb",
+  "farTriangles": 300
+ },
+ "stable:4": {
+  "file": "stable_4.glb",
+  "triangles": 864,
+  "front": true
+ },
+ "stable:5": {
+  "file": "stable_5.glb",
+  "triangles": 872,
+  "front": true
+ },
+ "storehouse:1": {
+  "file": "storehouse_1.glb",
+  "triangles": 1596,
+  "far": "storehouse_1_far.glb",
+  "farTriangles": 351
+ },
+ "storehouse:2": {
+  "file": "storehouse_2.glb",
+  "triangles": 1884,
+  "far": "storehouse_2_far.glb",
+  "farTriangles": 414
+ },
+ "storehouse:3": {
+  "file": "storehouse_3.glb",
+  "triangles": 2412,
+  "far": "storehouse_3_far.glb",
+  "farTriangles": 530
+ },
+ "storehouse:4": {
+  "file": "storehouse_4.glb",
+  "triangles": 832,
+  "front": true
+ },
+ "storehouse:5": {
+  "file": "storehouse_5.glb",
+  "triangles": 900,
+  "front": true
  },
  "tannery:1": {
   "file": "tannery_1.glb",
-  "triangles": 1460
+  "triangles": 1460,
+  "far": "tannery_1_far.glb",
+  "farTriangles": 321
  },
  "tannery:2": {
   "file": "tannery_2.glb",
-  "triangles": 1644
+  "triangles": 1644,
+  "far": "tannery_2_far.glb",
+  "farTriangles": 361
  },
  "tannery:3": {
   "file": "tannery_3.glb",
-  "triangles": 1644
+  "triangles": 1644,
+  "far": "tannery_3_far.glb",
+  "farTriangles": 361
+ },
+ "tannery:4": {
+  "file": "tannery_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "tannery:5": {
+  "file": "tannery_5.glb",
+  "triangles": 600,
+  "front": true
+ },
+ "tavern:1": {
+  "file": "tavern_1.glb",
+  "triangles": 3576,
+  "far": "tavern_1_far.glb",
+  "farTriangles": 786
+ },
+ "tavern:2": {
+  "file": "tavern_2.glb",
+  "triangles": 6676,
+  "far": "tavern_2_far.glb",
+  "farTriangles": 1468
+ },
+ "tavern:3": {
+  "file": "tavern_3.glb",
+  "triangles": 6784,
+  "far": "tavern_3_far.glb",
+  "farTriangles": 1492
+ },
+ "tavern:4": {
+  "file": "tavern_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "tavern:5": {
+  "file": "tavern_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "tower:1": {
   "file": "tower_1.glb",
-  "triangles": 6620
+  "triangles": 6620,
+  "far": "tower_1_far.glb",
+  "farTriangles": 1456
  },
  "tower:2": {
   "file": "tower_2.glb",
-  "triangles": 6700
+  "triangles": 6700,
+  "far": "tower_2_far.glb",
+  "farTriangles": 1474
  },
  "tower:3": {
   "file": "tower_3.glb",
-  "triangles": 7016
+  "triangles": 7016,
+  "far": "tower_3_far.glb",
+  "farTriangles": 1543
+ },
+ "townHall:1": {
+  "file": "townHall_1.glb",
+  "triangles": 5912,
+  "far": "townHall_1_far.glb",
+  "farTriangles": 1300
+ },
+ "townHall:2": {
+  "file": "townHall_2.glb",
+  "triangles": 6956,
+  "far": "townHall_2_far.glb",
+  "farTriangles": 1530
+ },
+ "townHall:3": {
+  "file": "townHall_3.glb",
+  "triangles": 7132,
+  "far": "townHall_3_far.glb",
+  "farTriangles": 1569
+ },
+ "townHall:4": {
+  "file": "townHall_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "townHall:5": {
+  "file": "townHall_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "vineyard:1": {
   "file": "vineyard_1.glb",
-  "triangles": 1764
+  "triangles": 1764,
+  "far": "vineyard_1_far.glb",
+  "farTriangles": 388
  },
  "vineyard:2": {
   "file": "vineyard_2.glb",
-  "triangles": 1820
+  "triangles": 1820,
+  "far": "vineyard_2_far.glb",
+  "farTriangles": 400
  },
  "vineyard:3": {
   "file": "vineyard_3.glb",
-  "triangles": 1876
+  "triangles": 1876,
+  "far": "vineyard_3_far.glb",
+  "farTriangles": 412
+ },
+ "vineyard:4": {
+  "file": "vineyard_4.glb",
+  "triangles": 864,
+  "front": true
+ },
+ "vineyard:5": {
+  "file": "vineyard_5.glb",
+  "triangles": 872,
+  "front": true
+ },
+ "well:1": {
+  "file": "well_1.glb",
+  "triangles": 872,
+  "far": "well_1_far.glb",
+  "farTriangles": 300
+ },
+ "well:2": {
+  "file": "well_2.glb",
+  "triangles": 940,
+  "far": "well_2_far.glb",
+  "farTriangles": 300
+ },
+ "well:3": {
+  "file": "well_3.glb",
+  "triangles": 1028,
+  "far": "well_3_far.glb",
+  "farTriangles": 300
+ },
+ "well:4": {
+  "file": "well_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "well:5": {
+  "file": "well_5.glb",
+  "triangles": 532,
+  "front": true
  },
  "windmill:1": {
   "file": "windmill_1.glb",
-  "triangles": 4788
+  "triangles": 6548,
+  "far": "windmill_1_far.glb",
+  "farTriangles": 454
  },
  "windmill:2": {
   "file": "windmill_2.glb",
-  "triangles": 4876
+  "triangles": 6636,
+  "far": "windmill_2_far.glb",
+  "farTriangles": 473
  },
  "windmill:3": {
   "file": "windmill_3.glb",
-  "triangles": 4964
+  "triangles": 6724,
+  "far": "windmill_3_far.glb",
+  "farTriangles": 492
+ },
+ "windmill:4": {
+  "file": "windmill_4.glb",
+  "triangles": 600,
+  "front": true
+ },
+ "windmill:5": {
+  "file": "windmill_5.glb",
+  "triangles": 688,
+  "front": true
  },
  "winery:1": {
   "file": "winery_1.glb",
-  "triangles": 2740
+  "triangles": 2740,
+  "far": "winery_1_far.glb",
+  "farTriangles": 602
  },
  "winery:2": {
   "file": "winery_2.glb",
-  "triangles": 3012
+  "triangles": 3012,
+  "far": "winery_2_far.glb",
+  "farTriangles": 662
  },
  "winery:3": {
   "file": "winery_3.glb",
-  "triangles": 3012
+  "triangles": 3012,
+  "far": "winery_3_far.glb",
+  "farTriangles": 662
+ },
+ "winery:4": {
+  "file": "winery_4.glb",
+  "triangles": 648,
+  "front": true
+ },
+ "winery:5": {
+  "file": "winery_5.glb",
+  "triangles": 600,
+  "front": true
  },
  "woodcutter:1": {
   "file": "woodcutter_1.glb",
-  "triangles": 2900
+  "triangles": 2900,
+  "far": "woodcutter_1_far.glb",
+  "farTriangles": 638
  },
  "woodcutter:2": {
   "file": "woodcutter_2.glb",
-  "triangles": 3140
+  "triangles": 3140,
+  "far": "woodcutter_2_far.glb",
+  "farTriangles": 690
  },
  "woodcutter:3": {
   "file": "woodcutter_3.glb",
-  "triangles": 3392
+  "triangles": 3392,
+  "far": "woodcutter_3_far.glb",
+  "farTriangles": 746
+ },
+ "woodcutter:4": {
+  "file": "woodcutter_4.glb",
+  "triangles": 492,
+  "front": true
+ },
+ "woodcutter:5": {
+  "file": "woodcutter_5.glb",
+  "triangles": 532,
+  "front": true
  }
 }

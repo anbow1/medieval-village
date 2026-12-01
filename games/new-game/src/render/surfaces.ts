@@ -59,7 +59,7 @@ export const SURFACE_LAYERS = [
 
 export type SurfaceLayerName = (typeof SURFACE_LAYERS)[number];
 
-/** 7 Poly Haven photogrammetry terrain biomes imported from FPS/marchland (`assets/marchland/photo/`). */
+/** 7 Poly Haven photogrammetry terrain biomes + 2 Era 3 architectural surfaces (brick, slate) imported from anbow1/marchland. */
 export const PHOTO_TERRAIN_LAYERS = [
   'meadow',       // 0
   'pasture',      // 1
@@ -68,6 +68,8 @@ export const PHOTO_TERRAIN_LAYERS = [
   'farm_soil',    // 4
   'mud',          // 5
   'rock',         // 6
+  'brick',        // 7 (Era 3 red brick facade)
+  'slate',        // 8 (Era 3 dark slate roof)
 ] as const;
 
 export interface PhotoTerrainArrays {
@@ -205,9 +207,9 @@ export async function loadSurfaceLibrary(
     photoPromise,
   ]);
 
-  const buildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'static', skyUniforms);
-  const instancedBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'instancedEra', skyUniforms);
-  const siteBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'site', skyUniforms);
+  const buildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'static', skyUniforms, photoTerrain);
+  const instancedBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'instancedEra', skyUniforms, photoTerrain);
+  const siteBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'site', skyUniforms, photoTerrain);
   const groundMaterial = createVillageGroundMaterial(albedoArray, normalArray, ormArray);
 
   return {
@@ -250,6 +252,7 @@ function createBuildingSurfaceMaterial(
   ormArray: CompressedArrayTexture | DataArrayTexture,
   mode: 'static' | 'instancedEra' | 'site',
   skyUniforms?: PhysicalSkyUniforms,
+  photoTerrain?: PhotoTerrainArrays | null,
 ): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({
     roughness: 1.0,
@@ -265,13 +268,14 @@ function createBuildingSurfaceMaterial(
   const uv0 = uv(0);
   const uv1 = uv(1);
 
-  // UV1.x carries `layer / 15.0` from Blender; UV1.y is V-flipped by glTF so `1.0 - uv1.y` is metalFlag.
-  const rawLayerFloat = round(clamp(uv1.x.mul(15.0), 0.0, 11.0));
+  // UV1.x carries `layer / 15.0` (0..11 KTX2 surfaces, 12 = CC0 red brick, 13 = CC0 dark slate);
+  // UV1.y is V-flipped by glTF so `1.0 - uv1.y` is metalFlag.
+  const rawLayerFloat = round(clamp(uv1.x.mul(15.0), 0.0, 13.0));
   const ironMask = smoothstep(float(0.45), float(0.85), float(1.0).sub(uv1.y));
 
   // Era visual remapping (marchland surfaceModel.ts ERA_LOOK):
   //   Era 2 (L4 Early Modern): thatch/shingles -> terracotta red tile, plaster -> limewashed white, rubble -> ashlar
-  //   Era 3 (L5 19th Century): thatch/shingles -> dark grey slate, plaster/rubble -> dressed classical ashlar, timber -> painted slate
+  //   Era 3 (L5 19th Century): thatch/shingles -> CC0 dark slate (13), plaster -> CC0 red brick (12), rubble -> ashlar, timber -> painted slate
   const eraNode =
     mode === 'instancedEra'
       ? attribute('aEra', 'float')
@@ -290,21 +294,45 @@ function createBuildingSurfaceMaterial(
   const isRoofRaw = clamp(isThatchRaw.add(isShinglesRaw), 0.0, 1.0);
   const isTimberRaw = clamp(isBeamRaw.add(isBoardsRaw), 0.0, 1.0);
 
-  // Remap KTX2 layer index for Era 2 & Era 3 before sampling (zero extra texture fetches!)
+  // Remap layer index for Era 2 & Era 3 before sampling
   let mappedLayer = rawLayerFloat;
   // Era 2: thatch(6) -> shingles(7), rubble(8) -> ashlar(9)
   mappedLayer = mix(mappedLayer, float(7.0), era2Mask.mul(isThatchRaw));
   mappedLayer = mix(mappedLayer, float(9.0), era2Mask.mul(isRubbleRaw));
-  // Era 3: thatch(6) -> shingles(7), plaster(3) & rubble(8) -> ashlar(9)
-  mappedLayer = mix(mappedLayer, float(7.0), era3Mask.mul(isThatchRaw));
-  mappedLayer = mix(mappedLayer, float(9.0), era3Mask.mul(clamp(isPlasterRaw.add(isRubbleRaw), 0.0, 1.0)));
+  // Era 3: thatch(6) & shingles(7) -> slate(13), plaster(3) -> brick(12), rubble(8) -> ashlar(9)
+  mappedLayer = mix(mappedLayer, float(13.0), era3Mask.mul(isRoofRaw));
+  mappedLayer = mix(mappedLayer, float(12.0), era3Mask.mul(isPlasterRaw));
+  mappedLayer = mix(mappedLayer, float(9.0), era3Mask.mul(isRubbleRaw));
 
-  const layerFloat = round(clamp(mappedLayer, 0.0, 11.0));
-  const layerIdx = int(layerFloat);
+  const layerFloat = round(clamp(mappedLayer, 0.0, 13.0));
+  const isBrickLayer = smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(12.0)));
+  const isSlateLayer = smoothstep(float(0.5), float(0.05), abs(layerFloat.sub(13.0)));
+  const isPhotoLayer = clamp(isBrickLayer.add(isSlateLayer), 0.0, 1.0);
 
-  const albSample = texture(albedoArray, uv0).depth(layerIdx).rgb;
-  const norSample = texture(normalArray, uv0).depth(layerIdx).rgb;
-  const ormSample = texture(ormArray, uv0).depth(layerIdx);
+  // Fallback KTX2 slice for brick (ashlar=9) & slate (shingles=7) on minimal preset
+  const ktxLayerFloat = mix(mix(layerFloat, float(9.0), isBrickLayer), float(7.0), isSlateLayer);
+  const layerIdx = int(round(clamp(ktxLayerFloat, 0.0, 11.0)));
+
+  const ktxAlb = texture(albedoArray, uv0).depth(layerIdx).rgb;
+  const ktxNor = texture(normalArray, uv0).depth(layerIdx).rgb;
+  const ktxOrm = texture(ormArray, uv0).depth(layerIdx).rgb;
+
+  let albSample = ktxAlb;
+  let norSample = ktxNor;
+  let ormSample = ktxOrm;
+  if (photoTerrain) {
+    const photoSlice = int(round(mix(float(7.0), float(8.0), isSlateLayer)));
+    const pAlb = texture(photoTerrain.albedoArray, uv0).depth(photoSlice).rgb;
+    const pNor = texture(photoTerrain.normalArray, uv0).depth(photoSlice).rgb;
+    const pOrm = texture(photoTerrain.ormArray, uv0).depth(photoSlice).rgb;
+    albSample = mix(ktxAlb, pAlb, isPhotoLayer);
+    norSample = mix(ktxNor, pNor, isPhotoLayer);
+    ormSample = mix(ktxOrm, pOrm, isPhotoLayer);
+  } else {
+    // Minimal preset fallback: warm terracotta brick tint & cool charcoal slate tint
+    albSample = mix(albSample, ktxAlb.mul(vec3(0.76, 0.34, 0.24)), isBrickLayer);
+    albSample = mix(albSample, ktxAlb.mul(vec3(0.52, 0.56, 0.62)), isSlateLayer);
+  }
   const glassMask = smoothstep(float(2.4), float(2.85), uv1.y);
   const emberMask = smoothstep(float(1.35), float(1.85), uv1.y).mul(float(1.0).sub(glassMask));
 
@@ -332,16 +360,17 @@ function createBuildingSurfaceMaterial(
   const liftPlaster = mix(vec3(1.48, 1.44, 1.38), vec3(1.82, 1.76, 1.64), isPlaster);
   const liftWood = mix(liftPlaster, vec3(1.92, 1.80, 1.64), isWood);
   const liftRoof = mix(liftWood, vec3(1.74, 1.66, 1.56), isRoof);
-  const layerLift = mix(liftRoof, vec3(1.62, 1.58, 1.52), isStone);
+  const liftStone = mix(liftRoof, vec3(1.62, 1.58, 1.52), isStone);
+  const layerLift = mix(liftStone, vec3(1.22, 1.20, 1.18), isPhotoLayer);
   const plasterLifted = clamp(albSample.mul(layerLift), vec3(0.06), vec3(1.18));
 
   // Apply ERA_LOOK architectural colour grading:
   //   Era 2: warm terracotta red roofs + bright whitewashed plaster
-  //   Era 3: cool dark slate roofs + classical pale ashlar + painted dark slate timber
+  //   Era 3: real red brick facades + dark slate roofs + painted dark slate timber
   const era2RoofTint = mix(vec3(1.0), vec3(1.56, 0.78, 0.54), era2Mask.mul(isRoofRaw));
   const era2PlasterTint = mix(vec3(1.0), vec3(1.14, 1.11, 1.05), era2Mask.mul(isPlasterRaw));
-  const era3RoofTint = mix(vec3(1.0), vec3(0.76, 0.80, 0.88), era3Mask.mul(isRoofRaw));
-  const era3WallTint = mix(vec3(1.0), vec3(0.98, 0.96, 0.92), era3Mask.mul(clamp(isPlasterRaw.add(isRubbleRaw), 0.0, 1.0)));
+  const era3RoofTint = mix(vec3(1.0), vec3(0.92, 0.94, 0.98), era3Mask.mul(isRoofRaw));
+  const era3WallTint = mix(vec3(1.0), vec3(0.98, 0.96, 0.94), era3Mask.mul(isRubbleRaw));
   const era3TimberTint = mix(vec3(1.0), vec3(0.72, 0.78, 0.86), era3Mask.mul(isTimberRaw));
   const eraTinted = plasterLifted
     .mul(era2RoofTint)

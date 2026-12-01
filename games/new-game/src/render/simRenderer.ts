@@ -41,6 +41,7 @@ import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import type { PlacementGhostPreview } from './combatFx.ts';
 import {
   FORTRESS_DONZON_KEY,
+  INVADER_CAMP_KEY,
   KEEP_LEVEL_METRICS,
   WALL_SEGMENT_KEY,
   WINDMILL_SAILS_KEY,
@@ -567,7 +568,7 @@ export function buildSimWorldRenderer(opts: {
         continue;
       }
       const cap =
-        key === FORTRESS_DONZON_KEY
+        key === FORTRESS_DONZON_KEY || key === INVADER_CAMP_KEY
           ? 4
           : key.startsWith('house_') || key.startsWith('farm_') || key.startsWith('watchtower_')
             ? 48
@@ -1262,14 +1263,24 @@ export function buildSimWorldRenderer(opts: {
       const scaleY = b.buildProgress < 1 ? 0.22 + 0.78 * b.buildProgress : 1.0;
       const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
       const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
+      const useAltHouse = b.type === 'house' && ((Math.floor(b.x * 0.5) + Math.floor(b.z * 0.5)) & 1) === 1;
+      const houseSuffix = useAltHouse ? 'b' : '';
       const exactKey: MarchlandBuildingLevelKey = b.isFortressDonzon
         ? FORTRESS_DONZON_KEY
-        : (`${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey);
+        : (`${b.type}_${clampedLvl5}${houseSuffix}` as MarchlandBuildingLevelKey);
       const fallbackKey: MarchlandBuildingLevelKey = b.isFortressDonzon
         ? FORTRESS_DONZON_KEY
-        : (`${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey);
-      const hasExactMesh = marchlandLevelPools.has(exactKey);
-      const mKey = hasExactMesh ? exactKey : fallbackKey;
+        : (`${b.type}_${clampedLvl3}${houseSuffix}` as MarchlandBuildingLevelKey);
+      const plainExactKey = `${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey;
+      const plainFallbackKey = `${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey;
+      const mKey: MarchlandBuildingLevelKey = marchlandLevelPools.has(exactKey)
+        ? exactKey
+        : marchlandLevelPools.has(plainExactKey)
+          ? plainExactKey
+          : marchlandLevelPools.has(fallbackKey)
+            ? fallbackKey
+            : plainFallbackKey;
+      const hasExactMesh = marchlandLevelPools.has(exactKey) || marchlandLevelPools.has(plainExactKey);
       const mPool = marchlandLevelPools.get(mKey);
 
       // Course-by-course shader construction clipping for active construction sites!
@@ -1416,6 +1427,26 @@ export function buildSimWorldRenderer(opts: {
       commitPool(pool.meshes, poolCounts.get(kind) ?? 0);
       for (const ea of pool.eraAttrs) ea.needsUpdate = true;
     }
+    // Invader's war camp ring (camp_1.glb) behind the Crimson host in Campaign Missions 1 & 2
+    if (
+      state.scenario.mode === 'campaign' &&
+      (state.scenario.missionId === 1 || state.scenario.missionId === 2)
+    ) {
+      const campPool = marchlandLevelPools.get(INVADER_CAMP_KEY);
+      if (campPool && campPool.cap > 0) {
+        const cx = state.scenario.missionId === 2 ? 160 : 152;
+        const cz = 6;
+        const cy = terrain.heightAt(cx, cz);
+        TEMP_POS.set(cx, cy, cz);
+        TEMP_QUAT.setFromAxisAngle(UP, -Math.PI * 0.5);
+        TEMP_SCALE.set(1, 1, 1);
+        TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+        campPool.mesh.setMatrixAt(0, TEMP_MAT);
+        campPool.eraAttr.setX(0, 0);
+        marchlandCounts.set(INVADER_CAMP_KEY, 1);
+      }
+    }
+
     for (const [key, pool] of marchlandLevelPools) {
       commitPool([pool.mesh], marchlandCounts.get(key) ?? 0);
       pool.eraAttr.needsUpdate = true;

@@ -23,15 +23,27 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { BuildingTypeId, QualityPreset } from '../config.ts';
 import type { AssetLoader } from './assetLoader.ts';
 
-/** Maps mediveal-village BuildingTypeId -> marchland/buildings/ filename prefix. */
+/** Maps mediveal-village BuildingTypeId -> marchland/buildings/ filename prefix (all 35 Blender GLB models). */
 const MARCHLAND_BUILDING_PREFIX: Partial<Record<BuildingTypeId, string>> = {
   house: 'house',
+  storehouse: 'storehouse',
+  market: 'market',
+  tavern: 'tavern',
+  chapel: 'chapel',
+  well: 'well',
+  cathedral: 'cathedral',
+  townHall: 'townHall',
+  manufactory: 'manufactory',
   woodcutter: 'woodcutter',
+  sawmill: 'sawmill',
+  forester: 'forester',
+  hunter: 'hunter',
   quarry: 'quarry',
   farm: 'farm',
   fisher: 'fisher',
   windmill: 'windmill',
   bakery: 'bakery',
+  brewery: 'brewery',
   pigFarm: 'pigFarm',
   butcher: 'butcher',
   vineyard: 'vineyard',
@@ -43,9 +55,11 @@ const MARCHLAND_BUILDING_PREFIX: Partial<Record<BuildingTypeId, string>> = {
   armourer: 'armourer',
   fletcher: 'fletcher',
   stable: 'stable',
+  gunsmith: 'gunsmith',
+  powderMill: 'powderMill',
   barracks: 'barracks',
+  gunFoundry: 'foundry',
   watchtower: 'tower',
-  cathedral: 'cathedral',
 };
 
 interface SurfaceTag {
@@ -56,9 +70,10 @@ interface SurfaceTag {
 }
 
 /**
- * Maps marchland GLB material base names to mediveal-village's 12-layer KTX2 SURFACE_LAYERS:
+ * Maps marchland GLB material base names to mediveal-village's 14 surface layers:
  *   0: grass, 1: dirt, 2: cobble, 3: plaster, 4: beam, 5: boards,
- *   6: thatch, 7: shingles, 8: rubble, 9: ashlar, 10: bark, 11: linen
+ *   6: thatch, 7: shingles, 8: rubble, 9: ashlar, 10: bark, 11: linen,
+ *   12: brick (CC0 Poly Haven red brick), 13: slate (CC0 Poly Haven dark slate)
  */
 function resolveSurfaceTag(matName: string): {
   layer: number;
@@ -105,6 +120,8 @@ function resolveSurfaceTag(matName: string): {
     cloth: { layer: 11, isIron: false, defaultHex: 0xd4c8b0, uvScale: 0.55 },
     sack: { layer: 11, isIron: false, defaultHex: 0xc9b48a, uvScale: 0.6 },
     team: { layer: 11, isIron: false, defaultHex: 0x3a64ad, uvScale: 0.55 },
+    brick: { layer: 12, isIron: false, defaultHex: 0xffffff, uvScale: 0.42 },
+    slate: { layer: 13, isIron: false, defaultHex: 0xffffff, uvScale: 0.46 },
     iron: { layer: 8, isIron: true, defaultHex: 0x565a60, uvScale: 0.5 },
     steel: { layer: 8, isIron: true, defaultHex: 0xa4acb4, uvScale: 0.5 },
     glass: { layer: 9, isIron: false, defaultHex: 0x2e465c, uvScale: 0.9 },
@@ -151,6 +168,7 @@ function resolveSurfaceTag(matName: string): {
 export const WINDMILL_SAILS_KEY = 'windmill_sails' as const;
 export const WALL_SEGMENT_KEY = 'wall_segment' as const;
 export const FORTRESS_DONZON_KEY = 'fortress_donzon' as const;
+export const INVADER_CAMP_KEY = 'invader_camp' as const;
 export const WINDMILL_SAIL_PIVOT: readonly [number, number, number] = [0, 6.9, 2.0];
 
 function isUnderSailsNode(obj: Object3D): boolean {
@@ -270,9 +288,15 @@ function convertMarchlandGlbToBuildingGeometry(
 
 export type MarchlandBuildingLevelKey =
   | `${BuildingTypeId}_${1 | 2 | 3 | 4 | 5}`
+  | 'house_1b'
+  | 'house_2b'
+  | 'house_3b'
+  | 'house_4b'
+  | 'house_5b'
   | typeof WINDMILL_SAILS_KEY
   | typeof WALL_SEGMENT_KEY
-  | typeof FORTRESS_DONZON_KEY;
+  | typeof FORTRESS_DONZON_KEY
+  | typeof INVADER_CAMP_KEY;
 
 /** Cuts out triangles whose XZ centroid lies inside `box` (ported from anbow1/marchland townView.ts for fortress_1.glb Donżon). */
 function cutOutGeometryXZ(
@@ -2290,6 +2314,103 @@ export async function loadMarchlandBuildingLevels(
   };
 
   await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
+
+  // Load second house variant (`house_1b..3b.glb` so alternating town cottages have varied silhouettes, Marchland e39a199)
+  const houseAltLevels: readonly (1 | 2 | 3)[] = quality === 'low' ? [1] : [1, 2, 3];
+  await Promise.all(
+    houseAltLevels.map(async (lvl) => {
+      try {
+        const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/house_${lvl}b.glb`), 12000);
+        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+        if (geo) {
+          geo.computeBoundingBox();
+          geo.computeBoundingSphere();
+          result.set(`house_${lvl}b` as MarchlandBuildingLevelKey, geo);
+        }
+        gltf.scene.traverse((o) => {
+          if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+        });
+      } catch {
+        // Optional alternate look
+      }
+    }),
+  );
+
+  // Load Era 2 & Era 3 front machine attachments (`*_4.glb` / `*_5.glb`: lanterns, cranes, pumps, steam engines)
+  // and merge them onto each building's L3 (or L1 on low) base so upgraded L4/L5 town buildings show era props!
+  const FRONT_SKIP = new Set<string>(['smithy', 'tower']);
+  const LOW_FRONT_ALLOW = new Set<BuildingTypeId>([
+    'house',
+    'barracks',
+    'gunFoundry',
+    'gunsmith',
+    'powderMill',
+    'townHall',
+    'manufactory',
+    'market',
+    'storehouse',
+  ]);
+  const frontJobs: { bType: BuildingTypeId; prefix: string; lvl: 4 | 5 }[] = [];
+  for (const [bType, prefix] of Object.entries(MARCHLAND_BUILDING_PREFIX) as [BuildingTypeId, string][]) {
+    if (FRONT_SKIP.has(prefix)) continue;
+    if (quality === 'low' && !LOW_FRONT_ALLOW.has(bType)) continue;
+    frontJobs.push({ bType, prefix, lvl: 4 }, { bType, prefix, lvl: 5 });
+  }
+  let fCursor = 0;
+  const frontWorker = async (): Promise<void> => {
+    while (fCursor < frontJobs.length) {
+      const fj = frontJobs[fCursor++]!;
+      const base = result.get(`${fj.bType}_3` as MarchlandBuildingLevelKey) ?? result.get(`${fj.bType}_1` as MarchlandBuildingLevelKey);
+      if (!base) continue;
+      try {
+        const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/${fj.prefix}_${fj.lvl}.glb`), 12000);
+        const frontGeo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+        gltf.scene.traverse((o) => {
+          if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+        });
+        if (frontGeo) {
+          const merged = mergeGeometries([base.clone(), frontGeo], false);
+          if (merged) {
+            merged.computeBoundingBox();
+            merged.computeBoundingSphere();
+            result.set(`${fj.bType}_${fj.lvl}` as MarchlandBuildingLevelKey, merged);
+          }
+          // Also compose alternate house L4b/L5b with the era front!
+          if (fj.bType === 'house') {
+            const altBase = result.get('house_3b') ?? result.get('house_1b');
+            if (altBase) {
+              const mergedAlt = mergeGeometries([altBase.clone(), frontGeo.clone()], false);
+              if (mergedAlt) {
+                mergedAlt.computeBoundingBox();
+                mergedAlt.computeBoundingSphere();
+                result.set(`house_${fj.lvl}b` as MarchlandBuildingLevelKey, mergedAlt);
+              }
+            }
+          }
+          frontGeo.dispose();
+        }
+      } catch {
+        // Gracefully fall back to L3 base
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, frontJobs.length) }, () => frontWorker()));
+
+  // Load invader's palisaded war camp (`camp_1.glb`, 52 m ring for Campaign Missions 1-2, Marchland e39a199)
+  try {
+    const campGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/camp_1.glb'), 12000);
+    const campGeo = convertMarchlandGlbToBuildingGeometry(campGltf.scene, 'all');
+    if (campGeo) {
+      campGeo.computeBoundingBox();
+      campGeo.computeBoundingSphere();
+      result.set(INVADER_CAMP_KEY, campGeo);
+    }
+    campGltf.scene.traverse((o) => {
+      if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+    });
+  } catch {
+    // Optional campaign camp prop
+  }
 
   // Load sculpted stone curtain wall segment (LucasPresoto `wall.glb`, exact 2.08 m cell + 2 m slope plinth!)
   try {

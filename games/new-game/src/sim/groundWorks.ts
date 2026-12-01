@@ -95,19 +95,23 @@ export class GroundWorksMap {
           const pz = z0 + proj * dz;
           const dist = Math.hypot(wx - px, wz - pz);
           if (dist >= totalR) continue;
-          // Crisp cobbled stone carriage-way with subtle worn cart-rut dirt crown down the center
-          if (dist < halfWidthM + 0.48) {
-            const ct = Math.max(0, Math.min(1, (halfWidthM + 0.48 - dist) / 0.58));
-            const cobbleEdge = ct * ct * (3 - 2 * ct);
-            this.setMaxChannel(ix, iz, 1, cobbleEdge);
-            if (dist < halfWidthM * 0.34) {
-              const rutT = 1 - dist / Math.max(0.1, halfWidthM * 0.34);
-              this.setMaxChannel(ix, iz, 0, rutT * 0.38);
+          // Crisp cobbled carriage-way with raised stone kerb border & worn trodden-earth cart crown (Marchland e39a199)
+          const kerbOuter = halfWidthM + 0.42;
+          const kerbInner = Math.max(0.4, halfWidthM - 0.22);
+          if (dist < kerbOuter) {
+            const ct = Math.max(0, Math.min(1, (kerbOuter - dist) / Math.max(0.32, step * 1.35)));
+            const smoothEdge = ct * ct * (3 - 2 * ct);
+            // Set-stone kerb band at road edge boosts cobble crispness, while inner wheel ruts show subtle worn dirt
+            const onKerb = dist >= kerbInner ? 1.0 : 0.86;
+            this.setMaxChannel(ix, iz, 1, smoothEdge * onKerb);
+            if (dist < halfWidthM * 0.42) {
+              const rutT = 1 - dist / Math.max(0.15, halfWidthM * 0.42);
+              this.setMaxChannel(ix, iz, 0, rutT * rutT * 0.46);
             }
           }
-          // Soft trampled dirt shoulder outside the stone curb
-          const st = Math.max(0, Math.min(1, (totalR - dist) / (shoulderM + 0.5)));
-          this.setMaxChannel(ix, iz, 0, st * st * (3 - 2 * st) * 0.88);
+          // Soft trampled dirt verge outside the stone kerb
+          const st = Math.max(0, Math.min(1, (totalR - dist) / Math.max(0.4, shoulderM + 0.45)));
+          this.setMaxChannel(ix, iz, 0, st * st * (3 - 2 * st) * 0.82);
         }
       }
     }
