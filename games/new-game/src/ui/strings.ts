@@ -85,6 +85,14 @@ export interface Strings {
   readonly poseToolHint: string;
   readonly multiSelectBtn: string;
   readonly selectAllBtn: string;
+  readonly confirmYes: string;
+  readonly confirmNo: string;
+  readonly confirmTurn: string;
+  readonly hintConfirmBuild: string;
+  readonly turnOneStreet: string;
+  readonly foldHudTip: string;
+  readonly unfoldHudTip: string;
+  readonly buildHintLine: string;
 
   // Economy & HUD labels
   readonly popLabel: string;
@@ -292,6 +300,14 @@ const EN: Strings = {
   poseToolHint: 'Touch spot & drag finger to set facing',
   multiSelectBtn: '+ Multi',
   selectAllBtn: 'All',
+  confirmYes: '✓ Yes',
+  confirmNo: '✕ No',
+  confirmTurn: '↻ Turn',
+  hintConfirmBuild: 'Build here? Yes / No · Turn: door another way · Tap elsewhere: move',
+  turnOneStreet: 'On the grid, doors face a street: only one street borders this square (toggle Grid [T] or pick a corner)',
+  foldHudTip: 'Collapse command panel',
+  unfoldHudTip: 'Expand command panel',
+  buildHintLine: 'Click map to place · R: rotate door · T: street grid · Right-click: cancel',
 
   popLabel: 'Pop',
   freeCarriersLabel: 'Free',
@@ -693,6 +709,14 @@ const PL: Strings = {
   poseToolHint: 'Dotknij miejsca i przeciągnij kierunek',
   multiSelectBtn: '+ Wiele',
   selectAllBtn: 'Wszystkie',
+  confirmYes: '✓ Tak',
+  confirmNo: '✕ Nie',
+  confirmTurn: '↻ Obróć',
+  hintConfirmBuild: 'Postawić tutaj? Tak / Nie · Obróć: drzwi w inną stronę · Stuknij indziej: przesuń',
+  turnOneStreet: 'Na siatce drzwi patrzą na ulicę: tu jest tylko jedna (wyłącz siatkę [T] albo wybierz róg)',
+  foldHudTip: 'Zwiń panel poleceń',
+  unfoldHudTip: 'Rozwiń panel poleceń',
+  buildHintLine: 'Kliknij mapę aby postawić · R: obróć drzwi · T: siatka ulic · PPM: anuluj',
 
   popLabel: 'Ludność',
   freeCarriersLabel: 'Wolni',

@@ -1013,31 +1013,224 @@ canvas {
   border: 1px solid rgba(196, 173, 130, 0.25);
 }
 
-/* Mobile Phone Landscape Responsive Rules (800 x 380 @ 2x DPR) */
-@media (max-height: 460px) {
+/* Two-column collapsible command drawer (Marchland d916ba2 / 7148f6a / 40d93be) */
+.rts-drawer {
+  width: min(356px, 44vw);
+}
+.rts-drawer.collapsed {
+  width: auto;
+  max-width: min(356px, 60vw);
+}
+.rts-drawer-fold {
+  flex: 0 0 auto;
+  min-width: 28px;
+  padding: 2px 6px;
+  font-size: 13px;
+  line-height: 1;
+}
+.rts-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.rts-drawer-split {
+  display: flex;
+  gap: 6px;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.rts-drawer-cats {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 0 0 auto;
+  min-width: 72px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rts-drawer-cats::-webkit-scrollbar {
+  display: none;
+}
+.rts-drawer-cats .rts-pill {
+  flex: 0 0 auto;
+  text-align: left;
+  white-space: nowrap;
+  padding: 4px 7px;
+}
+.rts-drawer-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid rgba(196, 173, 130, 0.25);
+  padding-left: 6px;
+}
+.rts-drawer-choices {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  overflow-y: auto;
+}
+.rts-drawer-hint {
+  flex: 0 0 auto;
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(196, 173, 130, 0.18);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: #cabd9f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rts-drawer-hint.warn {
+  color: #f6b26b;
+  font-weight: 600;
+}
+
+/* Translucent Touch Building Confirmation Overlay (Yes / No above, clear building gap in middle, Turn below) */
+.rts-touch-confirm {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+.rts-touch-confirm .clear {
+  width: 1px;
+  pointer-events: none;
+}
+.rts-touch-confirm .yesNo {
+  display: flex;
+  gap: 6px;
+}
+.rts-touch-confirm button {
+  pointer-events: auto;
+  min-width: 74px;
+  min-height: 38px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  color: #fff7dc;
+  text-shadow: 0 1px 2px #000, 0 0 4px #000;
+  background: rgba(40, 44, 30, 0.42);
+  border: 1px solid rgba(240, 214, 122, 0.75);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+  cursor: pointer;
+}
+.rts-touch-confirm button.yes {
+  background: rgba(54, 122, 48, 0.48);
+  border-color: rgba(150, 232, 122, 0.88);
+}
+.rts-touch-confirm button.no {
+  background: rgba(132, 48, 38, 0.46);
+  border-color: rgba(242, 140, 120, 0.88);
+}
+.rts-touch-confirm.blocked button.yes {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* Compact Low-Height Landscape Layout (max-height: 520px, e.g. 860 x 390 phones -> ~113 px drawer & single-row top bar!) */
+@media (max-height: 520px) {
   #hud {
-    padding: 6px 8px;
+    padding: 4px 6px;
+  }
+  .rts-top-bar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+  }
+  .rts-top-bar::-webkit-scrollbar {
+    display: none;
+  }
+  .rts-res-bar {
+    flex-wrap: nowrap;
+    padding: 2px 5px;
+    gap: 2px;
+  }
+  .rts-mid-row {
+    padding: 4px 0;
   }
   .rts-drawer {
-    width: 224px;
-    max-height: 48vh;
+    width: min(332px, 48vw);
+    max-height: 113px;
+  }
+  .rts-tab-bar {
+    padding: 2px 3px;
+    gap: 2px;
+  }
+  .rts-tab-btn {
+    min-height: 22px;
+    padding: 1px 5px;
+    font-size: 10.5px;
+    line-height: 15px;
+  }
+  .rts-drawer-body {
+    padding: 3px 4px;
+    gap: 3px;
+    overflow: hidden;
+  }
+  .rts-drawer-cats {
+    gap: 2px;
+    min-width: 62px;
+  }
+  .rts-drawer-cats .rts-pill {
+    padding: 1px 5px;
+    font-size: 10.5px;
+    line-height: 15px;
+  }
+  .rts-drawer-pick {
+    padding-left: 5px;
+  }
+  .rts-drawer-choices {
+    gap: 3px;
+  }
+  .rts-item-grid {
+    gap: 3px;
+  }
+  .rts-item-btn {
+    padding: 2px 18px 2px 5px;
+    font-size: 10px;
+    line-height: 13px;
+  }
+  .rts-item-btn small {
+    font-size: 9px;
+  }
+  .rts-drawer-hint {
+    margin-top: 2px;
+    padding-top: 2px;
+    font-size: 10px;
+    line-height: 13px;
   }
   .rts-minimap {
-    width: 104px;
-    height: 104px;
+    width: 96px;
+    height: 96px;
   }
   .res-chip {
     font-size: 10px;
     padding: 1px 4px;
   }
   .hud-btn-sm {
-    min-width: 28px;
-    min-height: 26px;
-    font-size: 11px;
+    min-width: 26px;
+    min-height: 24px;
+    font-size: 10.5px;
+    padding: 0 5px;
   }
   .rts-reg-card {
-    min-width: 56px;
-    padding: 3px 5px;
+    min-width: 54px;
+    padding: 2px 5px;
   }
   .pause-grid {
     grid-template-columns: 1fr;

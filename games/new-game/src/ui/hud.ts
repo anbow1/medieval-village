@@ -26,7 +26,7 @@ import {
   type ResourceMap,
   type UnitTypeId,
 } from '../config.ts';
-import type { PlacementTool } from '../app/input.ts';
+import type { PlacementTool, TouchPendingPlacementView } from '../app/input.ts';
 import { countAliveSoldiers, countSideArmyMen, getArmyCap } from '../sim/combat.ts';
 import { inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
 import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
@@ -78,6 +78,8 @@ export interface HudCallbacks {
   readonly onExecute: (cmd: SimCommand) => boolean;
   readonly onSelectTool: (tool: PlacementTool) => void;
   readonly onRotatePlacement: () => void;
+  readonly onConfirmTouchPlacement?: () => void;
+  readonly onCancelTouchPlacement?: () => void;
   readonly onSelectRegiment: (id: number, additive: boolean, jump: boolean) => void;
   readonly onToggleMultiSelect: () => void;
   readonly onSelectAllRegiments: () => void;
@@ -253,6 +255,11 @@ export class GameHud {
   private readonly regCardIds: number[] = [];
   private readonly projVec = new Vector3();
   private readonly statsEl: HTMLPreElement;
+  private readonly touchConfirmEl: HTMLDivElement;
+  private readonly touchConfirmYesBtn: HTMLButtonElement;
+  private readonly touchConfirmNoBtn: HTMLButtonElement;
+  private readonly touchConfirmTurnBtn: HTMLButtonElement;
+  private readonly touchConfirmClearEl: HTMLDivElement;
 
   private minimapBase: ImageData | null = null;
   private minimapMapId: MapLayoutId | null = null;
@@ -286,6 +293,10 @@ export class GameHud {
   private activeTool: PlacementTool = null;
   private multiSelectMode = false;
   private showResLabels = false;
+  private hudCollapsed = false;
+  private tempHintText: string | null = null;
+  private tempHintUntilMs = 0;
+  private hadAnySelection = false;
   private lastHudRefreshMs = 0;
   private lastDrawerRefreshMs = 0;
   private lastInspectorSig = '';
@@ -434,10 +445,47 @@ export class GameHud {
     this.hoverTipEl = document.createElement('div');
     this.hoverTipEl.className = 'rts-hover-tip hidden';
 
+    // Touch building confirmation overlay (Yes/No above, transparent building gap in middle, Turn below)
+    this.touchConfirmEl = document.createElement('div');
+    this.touchConfirmEl.className = 'rts-touch-confirm hidden';
+    const yesNoRow = document.createElement('div');
+    yesNoRow.className = 'yesNo';
+    this.touchConfirmYesBtn = document.createElement('button');
+    this.touchConfirmYesBtn.className = 'yes';
+    this.touchConfirmYesBtn.setAttribute('data-touch-confirm', 'yes');
+    this.touchConfirmYesBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onConfirmTouchPlacement?.();
+    });
+    this.touchConfirmNoBtn = document.createElement('button');
+    this.touchConfirmNoBtn.className = 'no';
+    this.touchConfirmNoBtn.setAttribute('data-touch-confirm', 'no');
+    this.touchConfirmNoBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onCancelTouchPlacement?.();
+    });
+    yesNoRow.append(this.touchConfirmYesBtn, this.touchConfirmNoBtn);
+    this.touchConfirmClearEl = document.createElement('div');
+    this.touchConfirmClearEl.className = 'clear';
+    this.touchConfirmTurnBtn = document.createElement('button');
+    this.touchConfirmTurnBtn.className = 'turn';
+    this.touchConfirmTurnBtn.setAttribute('data-touch-confirm', 'turn');
+    this.touchConfirmTurnBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.cb.onRotatePlacement();
+    });
+    this.touchConfirmEl.append(yesNoRow, this.touchConfirmClearEl, this.touchConfirmTurnBtn);
+
+    try {
+      this.hudCollapsed = localStorage.getItem('marchland.hudCollapsed') === '1';
+    } catch {
+      this.hudCollapsed = false;
+    }
+
     this.regCardsLayerEl = document.createElement('div');
     this.regCardsLayerEl.className = 'reg-cards-layer';
 
-    this.hudEl.append(this.regCardsLayerEl, topBar, midRow, botRow, this.hoverTipEl);
+    this.hudEl.append(this.regCardsLayerEl, topBar, midRow, botRow, this.hoverTipEl, this.touchConfirmEl);
     parent.appendChild(this.hudEl);
 
     // 4. F3 Performance Stats (#stats)
@@ -1019,6 +1067,50 @@ export class GameHud {
       : this.str.placementReasons[reason];
   }
 
+  /** Positions the translucent Yes / No / Turn touch confirmation overlay around the staged building footprint. */
+  updateTouchPlacementOverlay(view: TouchPendingPlacementView | null): void {
+    if (!view || !this.activeTool) {
+      this.touchConfirmEl.classList.add('hidden');
+      return;
+    }
+    const s = this.str;
+    this.touchConfirmYesBtn.textContent = s.confirmYes;
+    this.touchConfirmNoBtn.textContent = s.confirmNo;
+    this.touchConfirmTurnBtn.textContent = s.confirmTurn;
+    this.touchConfirmYesBtn.disabled = !view.valid;
+    this.touchConfirmEl.classList.toggle('blocked', !view.valid);
+    this.touchConfirmClearEl.style.height = `${view.clearPx}px`;
+    this.touchConfirmEl.classList.remove('hidden');
+
+    const w = this.touchConfirmEl.offsetWidth || 170;
+    const h = this.touchConfirmEl.offsetHeight || view.clearPx + 94;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, view.screenX - w * 0.5));
+    const top = Math.max(44, Math.min(window.innerHeight - h - 8, view.screenY - h * 0.5));
+    this.touchConfirmEl.style.left = `${Math.round(left)}px`;
+    this.touchConfirmEl.style.top = `${Math.round(top)}px`;
+  }
+
+  /** Shows a brief hint in the bottom hint bar (e.g. when grid-snapped square only borders one street). */
+  showRotateHint(msgKey: 'turnOneStreet'): void {
+    this.tempHintText = this.str[msgKey];
+    this.tempHintUntilMs = performance.now() + 4000;
+    const hintEl = this.drawerBodyEl.querySelector('.rts-drawer-hint') as HTMLDivElement | null;
+    if (hintEl) {
+      hintEl.textContent = this.tempHintText;
+      hintEl.classList.add('warn');
+    }
+  }
+
+  private setHudCollapsed(collapsed: boolean): void {
+    this.hudCollapsed = collapsed;
+    try {
+      localStorage.setItem('marchland.hudCollapsed', collapsed ? '1' : '0');
+    } catch {
+      // Ignore private-mode storage errors
+    }
+    this.rebuildDrawer(false);
+  }
+
   /** Rich world hover tooltip (regiments, buildings, capture points, terrain) when no placement tool is active. */
   setWorldHover(text: string | null, screenX: number, screenY: number): void {
     if (this.activeTool) return;
@@ -1255,10 +1347,15 @@ export class GameHud {
       ];
       for (const t of tabs) {
         const btn = document.createElement('button');
-        btn.className = `rts-tab-btn ${this.activeTab === t.id ? 'active' : ''}`;
+        btn.className = `rts-tab-btn ${!this.hudCollapsed && this.activeTab === t.id ? 'active' : ''}`;
         btn.setAttribute('data-tab', t.id);
         btn.textContent = t.label;
         btn.addEventListener('click', () => {
+          if (this.hudCollapsed) {
+            this.activeTab = t.id;
+            this.setHudCollapsed(false);
+            return;
+          }
           this.activeTab = this.activeTab === t.id ? null : t.id;
           this.rebuildDrawer(false);
         });
@@ -1291,16 +1388,29 @@ export class GameHud {
         cancelBtn.addEventListener('click', () => this.cb.onSelectTool(null));
         tabBar.appendChild(cancelBtn);
       }
+
+      const foldBtn = document.createElement('button');
+      foldBtn.className = 'rts-tab-btn rts-drawer-fold';
+      foldBtn.setAttribute('data-fold-hud', '1');
+      foldBtn.textContent = this.hudCollapsed ? '▾' : '▴';
+      foldBtn.title = this.hudCollapsed ? s.unfoldHudTip : s.foldHudTip;
+      foldBtn.addEventListener('click', () => this.setHudCollapsed(!this.hudCollapsed));
+      tabBar.appendChild(foldBtn);
     }
 
-    this.drawerBodyEl.classList.toggle('hidden', this.activeTab === null);
+    const bodyHidden = this.hudCollapsed || this.activeTab === null;
+    this.drawerEl.classList.toggle('collapsed', bodyHidden);
+    this.drawerBodyEl.classList.toggle('hidden', bodyHidden);
     this.drawerBodyEl.innerHTML = '';
-    if (this.activeTab === null) return;
+    if (bodyHidden) return;
 
     if (this.activeTab === 'build') {
-      // Branch selector pills
-      const brRow = document.createElement('div');
-      brRow.className = 'rts-branch-row';
+      // Two-column split (Marchland d916ba2 / 7148f6a): narrow left group column, scrollable right choices + 1-line hint!
+      const split = document.createElement('div');
+      split.className = 'rts-drawer-split';
+
+      const catsCol = document.createElement('div');
+      catsCol.className = 'rts-drawer-cats';
       for (const br of BUILD_BRANCHES) {
         const b = document.createElement('button');
         b.className = `rts-pill ${this.activeBranch === br ? 'active' : ''}`;
@@ -1310,9 +1420,14 @@ export class GameHud {
           this.activeBranch = br;
           this.rebuildDrawer(false);
         });
-        brRow.appendChild(b);
+        catsCol.appendChild(b);
       }
-      this.drawerBodyEl.appendChild(brRow);
+      split.appendChild(catsCol);
+
+      const pickSide = document.createElement('div');
+      pickSide.className = 'rts-drawer-pick';
+      const choices = document.createElement('div');
+      choices.className = 'rts-drawer-choices';
 
       // Count built vs under-construction player buildings of each type for upper-right badges (Marchland 3ec35db: "2 +1")
       const builtCounts = new Map<string, number>();
@@ -1370,7 +1485,7 @@ export class GameHud {
         });
         infraRow.appendChild(cancelRdBtn);
       }
-      this.drawerBodyEl.appendChild(infraRow);
+      choices.appendChild(infraRow);
 
       // Buildings in selected branch
       const grid = document.createElement('div');
@@ -1400,7 +1515,22 @@ export class GameHud {
         });
         grid.appendChild(btn);
       }
-      this.drawerBodyEl.appendChild(grid);
+      choices.appendChild(grid);
+      pickSide.appendChild(choices);
+
+      const hintBar = document.createElement('div');
+      hintBar.className = 'rts-drawer-hint';
+      const showTemp = this.tempHintText && performance.now() < this.tempHintUntilMs;
+      if (showTemp) {
+        hintBar.textContent = this.tempHintText;
+        hintBar.classList.add('warn');
+      } else {
+        hintBar.textContent = s.buildHintLine;
+      }
+      pickSide.appendChild(hintBar);
+
+      split.appendChild(pickSide);
+      this.drawerBodyEl.appendChild(split);
     } else if (this.activeTab === 'recruit') {
       const state = this.latestState;
       if (state) {
@@ -1627,6 +1757,12 @@ export class GameHud {
     this.latestSelectedRegs = selectedRegimentIds;
     this.latestSelectedBld = selectedBuildingId;
     this.latestGroups = controlGroups;
+
+    const hasAnySel = selectedRegimentIds.size > 0 || selectedBuildingId !== null;
+    if (hasAnySel && !this.hadAnySelection && this.hudCollapsed) {
+      this.setHudCollapsed(false);
+    }
+    this.hadAnySelection = hasAnySel;
 
     if (this.minimapMapId !== state.mapId) {
       this.bakeMinimapBase(terrain, state);

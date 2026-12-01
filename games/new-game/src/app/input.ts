@@ -10,7 +10,9 @@ import { Raycaster, Vector2, Vector3, type PerspectiveCamera } from 'three/webgp
 import { BUILDING_DEFS, UNIT_DEFS, isWatchtowerGarrisonUnit, type BuildingTypeId } from '../config.ts';
 import type { FormationGhostPreview, FormationGhostUnitPreview, PlacementGhostPreview } from '../render/combatFx.ts';
 import { countAliveSoldiers } from '../sim/combat.ts';
+import { findKeep } from '../sim/economy.ts';
 import type { SimEngine } from '../sim/engine.ts';
+import { isOutlyingTrackBuilding, streetBeside, streetOrigin } from '../sim/streetNet.ts';
 import type {
   FormationKind,
   PlacementRejectionReason,
@@ -29,6 +31,14 @@ export type PlacementTool =
   | { readonly kind: 'gate' }
   | { readonly kind: 'regimentPose' };
 
+export interface TouchPendingPlacementView {
+  readonly screenX: number;
+  readonly screenY: number;
+  readonly clearPx: number;
+  readonly valid: boolean;
+  readonly reason: PlacementRejectionReason;
+}
+
 export interface RtsInputCallbacks {
   readonly getSim: () => SimEngine;
   readonly isPlaying: () => boolean;
@@ -37,6 +47,7 @@ export interface RtsInputCallbacks {
   readonly onSelectionChanged: () => void;
   readonly onPlacementHover: (reason: PlacementRejectionReason | null, screenX: number, screenY: number) => void;
   readonly onWorldHover?: (text: string | null, screenX: number, screenY: number) => void;
+  readonly onRotateHint?: (msgKey: 'turnOneStreet') => void;
 }
 
 export class RtsInputController {
@@ -83,6 +94,10 @@ export class RtsInputController {
 
   private formationGhost: FormationGhostPreview | null = null;
   private placementGhost: PlacementGhostPreview | null = null;
+  private touchPendingPlacement:
+    | { readonly kind: 'building'; readonly buildingType: BuildingTypeId; readonly x: number; readonly z: number }
+    | { readonly kind: 'gate'; readonly x: number; readonly z: number }
+    | null = null;
 
   private touchLongPressTimer: number | null = null;
   private touchStartX = 0;
@@ -181,6 +196,7 @@ export class RtsInputController {
     this.poseAnchor = null;
     this.poseJustAnchored = false;
     this.touchPoseActive = false;
+    this.touchPendingPlacement = null;
     this.placementGhost = null;
     this.formationGhost = null;
     if (!tool) {
@@ -189,8 +205,12 @@ export class RtsInputController {
     this.cb.onSelectionChanged();
   }
 
-  /** Cancels line/pose anchor point first if active, or exits active placement tool (docs/MANUAL.md §4.1). */
+  /** Cancels pending touch confirmation or line/pose anchor first if active, or exits active placement tool. */
   cancelPlacementStepOrTool(): boolean {
+    if (this.touchPendingPlacement) {
+      this.cancelTouchPlacement();
+      return true;
+    }
     if (this.poseAnchor) {
       this.poseAnchor = null;
       this.poseJustAnchored = false;
@@ -211,12 +231,154 @@ export class RtsInputController {
     return false;
   }
 
+  /** Computes distinct chessboard street-facing yaws for a snapped grid building square, if applicable. */
+  private streetFacingsForPoint(buildingType: BuildingTypeId, x: number, z: number): number[] | null {
+    if (!this.gridSnap || isOutlyingTrackBuilding(buildingType)) return null;
+    const sim = this.cb.getSim();
+    const keep = findKeep(sim.state, 0);
+    if (!keep) return null;
+    const { ox, oz } = streetOrigin(keep);
+    const gx = Math.round((x - ox) / 8);
+    const gz = Math.round((z - oz) / 8);
+    const sx = streetBeside(gx);
+    const sz = streetBeside(gz);
+    const yaws: number[] = [];
+    if (sx !== null && sx !== gx) {
+      yaws.push(sx > gx ? Math.PI * 0.5 : Math.PI * 1.5);
+    }
+    if (sz !== null && sz !== gz) {
+      yaws.push(sz > gz ? 0 : Math.PI);
+    }
+    return yaws.length > 0 ? yaws : null;
+  }
+
+  private refreshTouchPendingGhost(): void {
+    const p = this.touchPendingPlacement;
+    if (!p) return;
+    const sim = this.cb.getSim();
+    if (p.kind === 'building') {
+      const reason = sim.validatePlacement(0, p.buildingType, p.x, p.z, this.placementYawRad, true);
+      this.lastHoverReason = reason;
+      this.placementGhost = {
+        active: true,
+        mode: 'building',
+        buildingType: p.buildingType,
+        x: p.x,
+        z: p.z,
+        yawRad: this.placementYawRad,
+        valid: reason === 'ok',
+      };
+    } else {
+      const reason = sim.validatePlacement(0, 'gate', p.x, p.z, this.placementYawRad, true);
+      this.lastHoverReason = reason;
+      this.placementGhost = {
+        active: true,
+        mode: 'gate',
+        buildingType: 'gate',
+        x: p.x,
+        z: p.z,
+        yawRad: this.placementYawRad,
+        valid: reason === 'ok',
+      };
+    }
+  }
+
   rotatePlacement(stepRad?: number): void {
+    const refPos = this.touchPendingPlacement ?? this.placementGhost;
+    if (
+      stepRad === undefined &&
+      this.placementTool?.kind === 'building' &&
+      refPos
+    ) {
+      const facings = this.streetFacingsForPoint(this.placementTool.buildingType, refPos.x, refPos.z);
+      if (facings) {
+        if (facings.length === 1) {
+          this.placementYawRad = facings[0]!;
+          this.cb.onRotateHint?.('turnOneStreet');
+          this.cb.onPlayUiSound('uiError');
+          if (this.touchPendingPlacement) this.refreshTouchPendingGhost();
+          else if (this.placementGhost) this.placementGhost = { ...this.placementGhost, yawRad: this.placementYawRad };
+          return;
+        }
+        // Corner square borders 2 streets: skip non-street facings and alternate cleanly between the 2 street doors!
+        const norm = ((this.placementYawRad % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const curIdx = facings.findIndex((f) => Math.abs(f - norm) < 0.25);
+        this.placementYawRad = facings[(curIdx + 1) % facings.length]!;
+        if (this.touchPendingPlacement) this.refreshTouchPendingGhost();
+        else if (this.placementGhost) this.placementGhost = { ...this.placementGhost, yawRad: this.placementYawRad };
+        return;
+      }
+    }
     const step = stepRad ?? (this.gridSnap ? Math.PI * 0.5 : Math.PI * 0.25);
-    this.placementYawRad = (this.placementYawRad + step) % (Math.PI * 2);
-    if (this.placementGhost) {
+    this.placementYawRad = ((this.placementYawRad + step) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    if (this.touchPendingPlacement) {
+      this.refreshTouchPendingGhost();
+    } else if (this.placementGhost) {
       this.placementGhost = { ...this.placementGhost, yawRad: this.placementYawRad };
     }
+  }
+
+  /** Projects the staged touch building placement for the translucent Yes / No / Turn overlay. */
+  getTouchPendingPlacement(): TouchPendingPlacementView | null {
+    const p = this.touchPendingPlacement;
+    if (!p) return null;
+    this.refreshTouchPendingGhost();
+    const sim = this.cb.getSim();
+    const y = sim.terrain.heightAt(p.x, p.z);
+    const center = this.worldToScreen(p.x, y, p.z);
+    if (!center.visible) return null;
+    const rad = p.kind === 'building' ? BUILDING_DEFS[p.buildingType].radiusM : 3.4;
+    const rimX = this.worldToScreen(p.x + rad + 1.5, y, p.z);
+    const rimZ = this.worldToScreen(p.x, y, p.z + rad + 1.5);
+    const pxRad = Math.max(
+      rimX.visible ? Math.hypot(rimX.x - center.x, rimX.y - center.y) : 28,
+      rimZ.visible ? Math.hypot(rimZ.x - center.x, rimZ.y - center.y) : 28,
+    );
+    const clearPx = Math.max(48, Math.min(168, Math.round(pxRad * 2 + 16)));
+    return {
+      screenX: center.x,
+      screenY: center.y,
+      clearPx,
+      valid: this.placementGhost?.valid ?? false,
+      reason: this.lastHoverReason ?? 'blocked',
+    };
+  }
+
+  /** Commits the staged touch building/gate placement ("Yes" / "Tak" button). */
+  confirmTouchPlacement(): boolean {
+    const p = this.touchPendingPlacement;
+    if (!p) return false;
+    const ok =
+      p.kind === 'building'
+        ? this.cb.onExecute({
+            type: 'placeBuilding',
+            side: 0,
+            buildingType: p.buildingType,
+            x: p.x,
+            z: p.z,
+            yawRad: this.placementYawRad,
+          })
+        : this.cb.onExecute({
+            type: 'placeGate',
+            side: 0,
+            x: p.x,
+            z: p.z,
+            yawRad: this.placementYawRad,
+          });
+    this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
+    if (ok) {
+      this.touchPendingPlacement = null;
+      this.setPlacementTool(null);
+    }
+    return ok;
+  }
+
+  /** Dismisses the staged touch placement ghost ("No" / "Nie" button). */
+  cancelTouchPlacement(): void {
+    this.touchPendingPlacement = null;
+    this.placementGhost = null;
+    this.cb.onPlacementHover(null, 0, 0);
+    this.cb.onPlayUiSound('uiClick');
   }
 
   selectRegiments(ids: readonly number[], additive = false, savedFormationId: number | null = null): void {
@@ -1264,20 +1426,26 @@ export class RtsInputController {
       if (this.placementTool) {
         if (this.placementTool.kind === 'building') {
           const snapped = this.snapBuildingPoint(pt);
-          const ok = this.cb.onExecute({
-            type: 'placeBuilding',
-            side: 0,
+          // On grid snap, default the door toward a bordering street automatically
+          const facings = this.streetFacingsForPoint(this.placementTool.buildingType, snapped.x, snapped.z);
+          if (facings && facings.length > 0) {
+            const norm = ((this.placementYawRad % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+            if (!facings.some((f) => Math.abs(f - norm) < 0.25)) {
+              this.placementYawRad = facings[0]!;
+            }
+          }
+          this.touchPendingPlacement = {
+            kind: 'building',
             buildingType: this.placementTool.buildingType,
             x: snapped.x,
             z: snapped.z,
-            yawRad: this.placementYawRad,
-          });
-          this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
-          if (ok) this.setPlacementTool(null);
+          };
+          this.refreshTouchPendingGhost();
+          this.cb.onPlayUiSound('uiClick');
         } else if (this.placementTool.kind === 'gate') {
-          const ok = this.cb.onExecute({ type: 'placeGate', side: 0, x: pt.x, z: pt.z, yawRad: this.placementYawRad });
-          this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
-          if (ok) this.setPlacementTool(null);
+          this.touchPendingPlacement = { kind: 'gate', x: pt.x, z: pt.z };
+          this.refreshTouchPendingGhost();
+          this.cb.onPlayUiSound('uiClick');
         } else if (this.placementTool.kind === 'road' || this.placementTool.kind === 'wall') {
           if (!this.lineDragStart) {
             // 1st tap: anchor start point & show visual marker on the ground

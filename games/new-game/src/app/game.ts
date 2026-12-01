@@ -207,6 +207,7 @@ export class Game {
       },
       onPlacementHover: (reason, sx, sy) => this.ui.setPlacementHover(reason, sx, sy),
       onWorldHover: (text, sx, sy) => this.ui.setWorldHover(text, sx, sy),
+      onRotateHint: (msgKey) => this.ui.showRotateHint(msgKey),
     });
     // FPS/marchland controls: when troops are selected, right-drag rotates target formation instead of orbiting camera!
     this.camCtrl.canRightDragRotate = () =>
@@ -272,6 +273,8 @@ export class Game {
       onExecute: (cmd) => gameRef?.executeSimCommand(cmd) ?? false,
       onSelectTool: (tool) => gameRef?.inputCtrl.setPlacementTool(tool),
       onRotatePlacement: () => gameRef?.inputCtrl.rotatePlacement(),
+      onConfirmTouchPlacement: () => { gameRef?.inputCtrl.confirmTouchPlacement(); },
+      onCancelTouchPlacement: () => gameRef?.inputCtrl.cancelTouchPlacement(),
       onSelectRegiment: (id, additive, jump) => {
         if (!gameRef) return;
         if (additive || gameRef.inputCtrl.isMultiSelectMode()) {
@@ -991,6 +994,7 @@ export class Game {
       this.inputCtrl.getPlacementGhost(),
       paused,
     );
+    this.ui.updateTouchPlacementOverlay(this.inputCtrl.getTouchPendingPlacement());
 
     this.stage.updateSunShafts(
       this.lighting.state.sunDirection,
