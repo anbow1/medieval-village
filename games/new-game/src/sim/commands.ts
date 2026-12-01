@@ -1382,6 +1382,27 @@ export function executeCommand(
       return { ok: true, reason: 'ok', createdId: targetRegId };
     }
 
+    case 'assignGeneral': {
+      const reg = state.regiments.find((r) => r.id === cmd.regimentId && r.side === cmd.side);
+      if (!reg) return { ok: false, reason: 'notFound' };
+      const def = UNIT_DEFS[reg.unitType];
+      if (
+        def.unitClass === 'siege' ||
+        reg.unitType === 'militia' ||
+        reg.routing ||
+        reg.shattered ||
+        reg.garrisonedInBuildingId !== null ||
+        countAliveSoldiers(reg) === 0
+      ) {
+        return { ok: false, reason: 'notThisUnit' };
+      }
+      sideState.generalRegimentId = reg.id;
+      for (const r of state.regiments) {
+        if (r.side === cmd.side) r.isArmyCaptain = r.id === reg.id;
+      }
+      return { ok: true, reason: 'ok' };
+    }
+
     case 'payTribute': {
       if (state.scenario.mode !== 'campaign' || state.scenario.missionId !== 1) {
         return { ok: false, reason: 'notMission1' };

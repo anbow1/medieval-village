@@ -9,6 +9,7 @@
 import {
   ALL_GOODS,
   ALL_UNIT_TYPES,
+  ARMY_CAPTAIN,
   BUILDING_DEFS,
   COMBAT,
   ECONOMY,
@@ -491,7 +492,8 @@ zmień konfigurację (albo tekst w \`games/new-game/tools/docs.ts\`) i wygeneruj
 - Limit armii: ${COMBAT.skirmishArmyCap} żołnierzy na stronę w potyczce (${COMBAT.campaignArmyCap} w kampanii). Kolejka koszar: maks. ${COMBAT.barracksQueueMax} rozkazy.
 - **Straż domowa**: milicja działa do ${UNIT_DEFS.militia.homeDefenceRadiusM} m od własnego zamku i nie atakuje budynków; po przezbrojeniu staje się pełnoprawnym wojskiem.
 - Wyżywienie: ${ECONOMY.soldierRationsPerMin} racji/min z magazynu zamku; głodne wojsko traci ${ECONOMY.starvingArmyMoralePenalty} morale.
-- **Kąt ostrzału**: strzelcy w linii strzelają w przednim sektorze ±${rangedArcDeg}° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.
+- **Kąt ostrzału i salwy szeregami**: strzelcy w linii strzelają w przednim sektorze ±${rangedArcDeg}° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); piechota z bronią palną strzela **szeregami** (odstęp ${fixed(COMBAT.volleyGapS)} s między szeregami, każda salwa obniża morale celu); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.
+- **Wódz armii**: jedzie z wybranym oddziałem („Wódz tutaj”, inaczej automatycznie z najsilniejszym od ${ARMY_CAPTAIN.minAutoRegiments} oddziałów): +${ARMY_CAPTAIN.moraleBonus} morale w promieniu ${ARMY_CAPTAIN.auraRadiusM} m i 1,5× wyższy sztandar; ucieczka lub zagłada jego oddziału odejmuje całej armii ${ARMY_CAPTAIN.fallMoraleShock} morale (nowy wódz po ${ARMY_CAPTAIN.respawnAfterS} s).
 
 ## 2. Tabela wszystkich 20 jednostek (3 Epoki)
 
@@ -509,7 +511,7 @@ Zamek broni się sam: zasięg ${ECONOMY.keepLevels[0].arrowRangeM}–${ECONOMY.k
 
 ### Artyleria w polu
 
-Działo strzela w łuku ±${arcDeg}° od kierunku lufy; poza łukiem obsługa najpierw je obraca. Przed marszem działo **przodkuje**, a na pozycji **odprzodkowuje**. Kule armatnie toczą się za punktem trafienia przez głębokie kolumny (do ${GUNS.rollMaxHits} dodatkowych trafień).
+Działo strzela w łuku ±${arcDeg}° od kierunku lufy; poza łukiem obsługa najpierw je obraca. Przed marszem działo **przodkuje**, a na pozycji **odprzodkowuje**. Ciężkie kule i pociski moździerzowe zadają **${GUNS.keepFactor}×** obrażeń budynków przeciwko Zamkowi oraz toczą się za punktem trafienia przez głębokie kolumny (do ${GUNS.rollMaxHits} dodatkowych trafień).
 
 | Działo | Przodkowanie | Obrót | Zaprzęg | Marsz | Toczenie kuli |
 |---|---|---|---|---|---|

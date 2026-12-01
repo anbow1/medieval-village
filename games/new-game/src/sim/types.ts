@@ -313,6 +313,12 @@ export interface RegimentEntity {
   crossingWaitS?: number;
   /** World time (s) until which this regiment has push-through priority after waiting 30 s. */
   crossingPushUntilS?: number;
+  /** Next rank index to fire in firearm rank-volley rotation (0 = front rank). */
+  volleyRank?: number;
+  /** Seconds remaining before the next rank delivers its volley (`COMBAT.volleyGapS`). */
+  volleyWaitS?: number;
+  /** Seconds living soldiers have lagged far behind anchor (or across wall/water) out of combat. */
+  strayS?: number;
 }
 
 export interface ProjectileEntity {
@@ -386,7 +392,8 @@ export interface AlertEvent {
     | 'townFell'
     | 'eraAdvanced'
     | 'greatBuilding'
-    | 'lowPowder';
+    | 'lowPowder'
+    | 'generalFell';
   readonly x: number;
   readonly z: number;
   readonly detail: string;
@@ -473,6 +480,10 @@ export interface SideState {
   aiStageTimerS?: number;
   /** True once AI has attempted building its defensive front wall & gate at Keep L2+. */
   aiWalled?: boolean;
+  /** Regiment ID carrying this side's Army General (null if none currently appointed). */
+  generalRegimentId?: number | null;
+  /** World time (s) when the previous General fell or routed (120 s cooldown before auto-respawn). */
+  generalFellAtS?: number;
 }
 
 export interface TimelinePoint {
@@ -604,6 +615,7 @@ export type SimCommand =
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
   | { readonly type: 'upgradeTransport'; readonly side: SideId }
   | { readonly type: 'ungarrisonWatchtower'; readonly side: SideId; readonly buildingId: number }
+  | { readonly type: 'assignGeneral'; readonly side: SideId; readonly regimentId: number }
   | { readonly type: 'payTribute'; readonly side: SideId };
 
 export interface CommandResult {

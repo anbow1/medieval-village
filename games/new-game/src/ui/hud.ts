@@ -723,6 +723,33 @@ export class GameHud {
       }
     }
 
+    // Pulsing golden minimap star pings for recent Great Building completions & Era advances (any side!)
+    for (const al of state.alerts) {
+      if (al.kind !== 'greatBuilding' && al.kind !== 'eraAdvanced') continue;
+      const ageS = state.timeS - al.timeS;
+      if (ageS < 0 || ageS > 15) continue;
+      const px = toPx(al.x);
+      const py = toPy(al.z);
+      const fade = Math.max(0.25, 1 - ageS / 15);
+      ctx.strokeStyle = `rgba(255, 213, 79, ${(0.45 + 0.5 * pulsePhase) * fade})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(px, py, 5.5 + pulsePhase * 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = `rgba(255, 224, 102, ${0.9 * fade})`;
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const ang = (k * Math.PI) / 5 - Math.PI * 0.5;
+        const rad = (k % 2 === 0 ? 5.6 : 2.5) * (0.9 + 0.22 * pulsePhase);
+        const sx = px + Math.cos(ang) * rad;
+        const sy = py + Math.sin(ang) * rad;
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Quick-jump Keep chips for effortless navigation on 860 m Three Lords maps!
     const jumpSig = `${this.lang}:${keepSpots.map((k) => k.side).sort().join(',')}`;
     if (jumpSig !== this.lastJumpSig) {
@@ -1788,6 +1815,8 @@ export class GameHud {
       } else if (al.kind === 'lowPowder') {
         const uName = s.units[al.detail as UnitTypeId] ?? al.detail;
         label = `🧨 ${s.lowPowderWarning}: ${uName}`;
+      } else if (al.kind === 'generalFell') {
+        label = `👑 ${al.detail === 'mine' ? s.generalFellMine : s.generalFellEnemy}`;
       }
       btn.textContent = label;
       btn.addEventListener('click', () => this.cb.onJumpCamera(al.x, al.z));
@@ -1886,7 +1915,7 @@ export class GameHud {
       const isPose = this.activeTool?.kind === 'regimentPose';
       const savedForms = state.sides[0].savedFormations ?? [];
       const savedSig = savedForms.map((f) => `${f.id}:${f.slots.length}`).join('|');
-      const regSig = `r:${ids.join(',')}:${primary.unitType}:${primary.formation}:${primaryRanks}:${primary.width}:${primary.stance}:${primary.holdFire}:${Boolean(primary.dismounted)}:${primary.routing}:${Boolean(primary.shattered)}:${Boolean(primary.limbered)}:${String(primary.manualLimbered ?? '')}:${isPose}:${savedSig}:${this.lang}`;
+      const regSig = `r:${ids.join(',')}:${primary.unitType}:${primary.formation}:${primaryRanks}:${primary.width}:${primary.stance}:${primary.holdFire}:${Boolean(primary.dismounted)}:${primary.routing}:${Boolean(primary.shattered)}:${Boolean(primary.limbered)}:${String(primary.manualLimbered ?? '')}:${Boolean(primary.isArmyCaptain)}:${isPose}:${savedSig}:${this.lang}`;
 
       const ammoMax = primary.maxAmmoVolleys ?? 0;
       const ammoCur = primary.ammoVolleys !== undefined ? Math.ceil(primary.ammoVolleys) : 0;
@@ -1942,6 +1971,27 @@ export class GameHud {
         this.cb.onSelectTool(isPose ? null : { kind: 'regimentPose' });
       });
       actRow.appendChild(poseBtn);
+
+      // Assign Army General ("Wódz tutaj" / "General here") on any eligible standing player regiment
+      if (
+        regs.length === 1 &&
+        !primary.isArmyCaptain &&
+        def.unitClass !== 'siege' &&
+        primary.unitType !== 'militia' &&
+        !primary.routing &&
+        !primary.shattered
+      ) {
+        const genBtn = document.createElement('button');
+        genBtn.className = 'insp-btn';
+        genBtn.setAttribute('data-assign-general', String(primary.id));
+        genBtn.textContent = s.makeGeneralBtn;
+        genBtn.title = s.makeGeneralTip;
+        genBtn.addEventListener('click', () => {
+          this.cb.onExecute({ type: 'assignGeneral', side: 0, regimentId: primary.id });
+          this.refreshInspector(true);
+        });
+        actRow.appendChild(genBtn);
+      }
 
       // Save multi-unit formation button when 2+ regiments are selected
       if (regs.length >= 2) {

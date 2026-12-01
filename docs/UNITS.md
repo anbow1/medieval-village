@@ -8,7 +8,8 @@ zmień konfigurację (albo tekst w `games/new-game/tools/docs.ts`) i wygeneruj p
 - Limit armii: 100 żołnierzy na stronę w potyczce (200 w kampanii). Kolejka koszar: maks. 3 rozkazy.
 - **Straż domowa**: milicja działa do 115 m od własnego zamku i nie atakuje budynków; po przezbrojeniu staje się pełnoprawnym wojskiem.
 - Wyżywienie: 0.25 racji/min z magazynu zamku; głodne wojsko traci 25 morale.
-- **Kąt ostrzału**: strzelcy w linii strzelają w przednim sektorze ±55° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.
+- **Kąt ostrzału i salwy szeregami**: strzelcy w linii strzelają w przednim sektorze ±55° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); piechota z bronią palną strzela **szeregami** (odstęp 4 s między szeregami, każda salwa obniża morale celu); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.
+- **Wódz armii**: jedzie z wybranym oddziałem („Wódz tutaj”, inaczej automatycznie z najsilniejszym od 3 oddziałów): +6 morale w promieniu 45 m i 1,5× wyższy sztandar; ucieczka lub zagłada jego oddziału odejmuje całej armii 10 morale (nowy wódz po 120 s).
 
 ## 2. Tabela wszystkich 20 jednostek (3 Epoki)
 
@@ -56,7 +57,7 @@ Zamek broni się sam: zasięg 55–70 m, strzała co 1–0.3 s (9–20 obr.).
 
 ### Artyleria w polu
 
-Działo strzela w łuku ±15° od kierunku lufy; poza łukiem obsługa najpierw je obraca. Przed marszem działo **przodkuje**, a na pozycji **odprzodkowuje**. Kule armatnie toczą się za punktem trafienia przez głębokie kolumny (do 2 dodatkowych trafień).
+Działo strzela w łuku ±15° od kierunku lufy; poza łukiem obsługa najpierw je obraca. Przed marszem działo **przodkuje**, a na pozycji **odprzodkowuje**. Ciężkie kule i pociski moździerzowe zadają **3×** obrażeń budynków przeciwko Zamkowi oraz toczą się za punktem trafienia przez głębokie kolumny (do 2 dodatkowych trafień).
 
 | Działo | Przodkowanie | Obrót | Zaprzęg | Marsz | Toczenie kuli |
 |---|---|---|---|---|---|

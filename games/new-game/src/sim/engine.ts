@@ -72,6 +72,8 @@ function createSideState(side: SideId, difficulty: Difficulty = 'normal'): SideS
     transportLevel: 1,
     upgradingTransportTo: null,
     transportUpgradeTimerS: 0,
+    generalRegimentId: null,
+    generalFellAtS: -1e9,
   };
 }
 
@@ -190,6 +192,8 @@ export function upgradeSnapshot(state: SimWorldState): SimWorldState {
     side.aiWaveStartMen ??= 0;
     side.aiStageTimerS ??= 0;
     side.aiWalled ??= false;
+    if (side.generalRegimentId === undefined) side.generalRegimentId = null;
+    side.generalFellAtS ??= -1e9;
   }
 
   for (const b of state.buildings) {

@@ -434,8 +434,20 @@ export const AI_AGES = {
   fastAgesAfterS: 25 * 60,
   fastAgesCostMul: 0.65,
   fastAgesTimeMul: 0.65,
-  /** On Three Lords ('triangle'), a side another AI is already attacking counts as this many men stronger. */
+  /** On Three Lords ('triangle'), a side another AI is already attacking counts as this many men stronger (flipped after gangUpAfterS). */
   sharedFoeMen: 40,
+  /** After 60 min on a 3-lord map with all lords standing, two AIs focus the weaker rival and join assaults immediately. */
+  gangUpAfterS: 3600,
+  /** Minimum mobile regiments needed to immediately join another AI's active assault after gangUpAfterS. */
+  joinWithRegiments: 3,
+  /** During an assault, AI artillery batters the enemy Keep and only switches to enemy regiments closer than this (m). */
+  gunGuardM: 40,
+  /** AI builds at most 1 artillery piece per this many other regiments so guns don't starve musketeer powder. */
+  regimentsPerGun: 2,
+  /** Era 2+ market buying targets so late-age AI armies keep iron, muskets & powder flowing. */
+  armsMusketTarget: 24,
+  armsIronTarget: 16,
+  armsReserveGold: 160,
 } as const;
 
 export const ECONOMY = {
@@ -832,9 +844,11 @@ export const KEEP_BAYS = { count: 10, outM: 2.5, idleFromM: 9 } as const;
 /** Barracks regiment reinforcement rules (FPS/marchland REINFORCE). */
 export const REINFORCE = { radiusM: 36, quietS: 10, minSeconds: 8 } as const;
 
-/** Artillery firing arc (±15°), rolling cannonball through-hits, Army Captain aura & permanent shatter thresholds (marchland RULES.md). */
+/** Artillery firing arc (±15°), Keep battering multiplier (3×), rolling cannonball hits, Army General aura & shatter thresholds. */
 export const GUNS = {
   arcRad: (15 * Math.PI) / 180,
+  /** Heavy shot (cannonball / mortar shell) deals 3× building damage to Keeps (marchland GUNS.keepFactor). */
+  keepFactor: 3,
   rollHitChance: 0.28,
   rollMaxHits: 2,
   rollMoraleShock: 1.1,
@@ -842,8 +856,14 @@ export const GUNS = {
 
 export const ARMY_CAPTAIN = {
   auraRadiusM: 45,
-  moraleBonus: 5,
+  moraleBonus: 6,
   rallySpeedMul: 1.25,
+  /** Morale shock suffered by every friendly regiment when the General's regiment routs or is wiped out. */
+  fallMoraleShock: 10,
+  /** Seconds before a new General automatically takes command after the previous General falls. */
+  respawnAfterS: 120,
+  /** Minimum eligible standing regiments before a General auto-appoints to the strongest regiment. */
+  minAutoRegiments: 3,
 } as const;
 
 export const SHATTER = {
@@ -1265,6 +1285,13 @@ export const COMBAT = {
   firearmResupplyRadiusM: 55,
   firearmResupplyIntervalS: 8,
   firearmLowAmmoReloadMul: 1.8,
+  /** Foot with firearms fire by ranks (one rank a volley, the next volleyGapS later; each shot shakes enemy morale). */
+  volleyGapS: 4.0,
+  volleyShockPerBall: 0.35,
+  /** Stranded formation regrouping: anchor returns to living soldiers & replans in column if lagging out of combat. */
+  regroupLagM: 28,
+  regroupWalledLagM: 8,
+  regroupAfterS: 5.0,
   /** Dismounted Dragoons fight as steady foot musketeers (no anti-cav vulnerability, +25% accuracy, -20% reload time). */
   dragoonDismountedWalkMs: 1.5,
   dragoonDismountedRunMs: 3.1,

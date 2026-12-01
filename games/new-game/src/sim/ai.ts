@@ -296,11 +296,11 @@ export function pickFoe(state: SimWorldState, side: SideId): SideId | null {
     const threat = near.get(s) ?? 0;
     const foeKeep = findKeep(state, s);
     const dist = foeKeep ? Math.hypot(foeKeep.x - kx, foeKeep.z - kz) : 0;
-    const taken = state.sides.some(
+    const marchedOn = state.sides.some(
       (other) => other.side !== side && !other.absent && other.aiTargetSide === s && other.aiAttacking,
-    )
-      ? AI_AGES.sharedFoeMen
-      : 0;
+    );
+    const lateThreeLords = state.timeS >= AI_AGES.gangUpAfterS;
+    const taken = marchedOn ? (lateThreeLords ? -AI_AGES.sharedFoeMen : AI_AGES.sharedFoeMen) : 0;
     const score = threat > 0 ? -threat : (men.get(s) ?? 0) + taken + dist / 8;
     if (score < bestScore) {
       best = s;
@@ -389,8 +389,26 @@ export function pickCounterUnit(
   }
   if (ownMilitia < 2) candidates.push('militia');
 
+  // Artillery is a support arm: cap at <= 1 gun per AI_AGES.regimentsPerGun (2) other regiments so guns don't starve musketeer powder
+  let ownGuns = 0;
+  let ownOther = 0;
+  for (const r of state.regiments) {
+    if (r.side !== side || countAliveSoldiers(r) === 0) continue;
+    if (UNIT_DEFS[r.unitType].unitClass === 'siege') ownGuns++;
+    else ownOther++;
+  }
+  for (const b of state.buildings) {
+    if (b.side !== side || b.hp <= 0) continue;
+    for (const q of b.recruitQueue) {
+      if (UNIT_DEFS[q.unitType].unitClass === 'siege') ownGuns++;
+      else ownOther++;
+    }
+  }
+  const gunsFull = ownGuns * AI_AGES.regimentsPerGun >= ownOther + 1;
+
   for (const u of candidates) {
     const def = UNIT_DEFS[u];
+    if (gunsFull && def.unitClass === 'siege') continue;
     if (def.gunFoundryLevel > 0 && foundryLevel < def.gunFoundryLevel) continue;
     if (def.barracksLevel > 0 && barracksLevel < def.barracksLevel) continue;
     if (hasResources(stock, def.cost)) return u;
@@ -434,9 +452,23 @@ export function stepAiForSide(
     if (bestSell) {
       executeCommand(state, { type: 'marketTrade', side, good: bestSell, action: 'sell' }, terrain, nav, forest, onNavDirty);
     }
+    // Era 2+ arms procurement: buy iron, muskets, or powder when short and treasury holds reserve gold (marchland a1e8c52)
+    if (keepEra >= 2 && keep.upgradingToLevel === null && (stock.gold ?? 0) >= AI_AGES.armsReserveGold + 60) {
+      let buyGood: GoodId | null = null;
+      if ((stock.muskets ?? 0) < AI_AGES.armsMusketTarget && (stock.iron ?? 0) < AI_AGES.armsIronTarget) {
+        buyGood = 'iron';
+      } else if ((stock.muskets ?? 0) < AI_AGES.armsMusketTarget) {
+        buyGood = 'muskets';
+      } else if ((stock.powder ?? 0) < 18) {
+        buyGood = 'powder';
+      }
+      if (buyGood) {
+        executeCommand(state, { type: 'marketTrade', side, good: buyGood, action: 'buy' }, terrain, nav, forest, onNavDirty);
+      }
+    }
   }
 
-  // 0b. Defensive front wall & centered gate across enemy approach once Keep >= L2 & stone >= 42 (Marchland ai.ts)
+  // 0b. Defensive front wall & flexible gate placement across enemy approach once Keep >= L2 & stone >= 42 (Marchland 4c615af)
   if (!sideState.aiWalled && keep.level >= 2 && (stock.stone ?? 0) >= 42 && enemyKeep) {
     sideState.aiWalled = true;
     const toX = enemyKeep.x - keep.x;
@@ -469,17 +501,67 @@ export function stepAiForSide(
       }
     }
     if (clear) {
-      // Leave a 7 m centered opening for the friendly Gate
-      executeCommand(state, { type: 'placeWall', side, x0: wx0, z0: wz0, x1: cx - rx * 3.5, z1: cz - rz * 3.5 }, terrain, nav, forest, onNavDirty);
-      executeCommand(state, { type: 'placeWall', side, x0: cx + rx * 3.5, z0: cz + rz * 3.5, x1: wx1, z1: wz1 }, terrain, nav, forest, onNavDirty);
-      executeCommand(state, { type: 'placeGate', side, x: cx, z: cz, yawRad: Math.atan2(fx, fz) }, terrain, nav, forest, onNavDirty);
+      // Pick the first clear gate offset along the wall (center first, then ±6, ±12 m) so an obstacle at center never leaves a wall gateless
+      const gateOffsets = [0, 6, -6, 12, -12] as const;
+      let chosenOff = 0;
+      for (const off of gateOffsets) {
+        const gx = cx + rx * off;
+        const gz = cz + rz * off;
+        if (terrain.waterDepthAt(gx, gz) <= 0.05 && !terrain.isImpassable(gx, gz)) {
+          chosenOff = off;
+          break;
+        }
+      }
+      const gX = cx + rx * chosenOff;
+      const gZ = cz + rz * chosenOff;
+      if (chosenOff - 3.5 > -halfW + 1.5) {
+        executeCommand(state, { type: 'placeWall', side, x0: wx0, z0: wz0, x1: gX - rx * 3.5, z1: gZ - rz * 3.5 }, terrain, nav, forest, onNavDirty);
+      }
+      if (chosenOff + 3.5 < halfW - 1.5) {
+        executeCommand(state, { type: 'placeWall', side, x0: gX + rx * 3.5, z0: gZ + rz * 3.5, x1: wx1, z1: wz1 }, terrain, nav, forest, onNavDirty);
+      }
+      for (const off of gateOffsets) {
+        const gx = cx + rx * off;
+        const gz = cz + rz * off;
+        const gRes = executeCommand(state, { type: 'placeGate', side, x: gx, z: gz, yawRad: Math.atan2(fx, fz) }, terrain, nav, forest, onNavDirty);
+        if (gRes.ok) break;
+      }
+    }
+  } else if (
+    sideState.aiWalled &&
+    enemyKeep &&
+    !state.gates.some((g) => g.side === side && !g.destroyed && g.hp > 0) &&
+    state.walls.some((w) => w.side === side && !w.destroyed) &&
+    (stock.timber ?? 0) >= 20 &&
+    (stock.stone ?? 0) >= 12
+  ) {
+    // Retry flexible gate placement along existing front wall if timber arrived later
+    const toX = enemyKeep.x - keep.x;
+    const toZ = enemyKeep.z - keep.z;
+    const toD = Math.max(1, Math.hypot(toX, toZ));
+    const fx = toX / toD;
+    const fz = toZ / toD;
+    const rx = -fz;
+    const rz = fx;
+    const cx = keep.x + fx * 56;
+    const cz = keep.z + fz * 56;
+    for (const off of [0, 6, -6, 12, -12] as const) {
+      const gRes = executeCommand(
+        state,
+        { type: 'placeGate', side, x: cx + rx * off, z: cz + rz * off, yawRad: Math.atan2(fx, fz) },
+        terrain,
+        nav,
+        forest,
+        onNavDirty,
+      );
+      if (gRes.ok) break;
     }
   }
 
-  // 0. In Era 2+ with a Barracks, prioritize Gunsmith & Powder Mill before expanding medieval chains
+  // 0. In Era 2+ with a Barracks, prioritize Gunsmith, Powder Mill & Market before expanding medieval chains
   let placedAgesBuilding = false;
   if (constructingCount < 2 && keepEra >= 2 && barracks) {
-    for (const gType of ['gunsmith', 'powderMill'] as const) {
+    for (const gType of ['gunsmith', 'powderMill', 'market'] as const) {
       if (sideBuildings.some((b) => b.type === gType)) continue;
       const def = BUILDING_DEFS[gType];
       if (!hasResources(stock, def.cost)) continue;
@@ -999,12 +1081,24 @@ export function stepAiForSide(
     }
   }
 
-  // 4c. Structured 3-phase wave lifecycle: gather -> stage (115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)
+  // 4c. Structured 3-phase wave lifecycle: gather -> stage (battle line 115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)
   const waveThreshold = personality === 'raider' ? 2 : personality === 'knight' ? 3 : 4;
   let waveMode = sideState.aiWaveMode ?? 'gather';
 
   if (waveMode === 'gather') {
-    if (mobileRegs.length >= waveThreshold && enemyKeep) {
+    // Three Lords after 60 min: if another AI is actively storming our common foe, join immediately with >= 3 regiments!
+    const joiningAlliedAssault =
+      state.timeS >= AI_AGES.gangUpAfterS &&
+      mobileRegs.length >= AI_AGES.joinWithRegiments &&
+      enemySide !== null &&
+      state.sides.some(
+        (other) =>
+          other.side !== side &&
+          !other.absent &&
+          other.aiTargetSide === enemySide &&
+          other.aiWaveMode === 'assault',
+      );
+    if ((mobileRegs.length >= waveThreshold || joiningAlliedAssault) && enemyKeep) {
       sideState.aiWaveMode = 'stage';
       sideState.aiWaveIds = mobileRegs.map((r) => r.id);
       sideState.aiWaveStartMen = mobileRegs.reduce((s, r) => s + countAliveSoldiers(r), 0);
@@ -1053,21 +1147,57 @@ export function stepAiForSide(
     const stageDist = Math.min(115, distK * 0.45);
     const stageX = enemyKeep.x + (dxK / distK) * stageDist;
     const stageZ = enemyKeep.z + (dzK / distK) * stageDist;
+    const backX = dxK / distK;
+    const backZ = dzK / distK;
     const rx = -dzK / distK;
     const rz = dxK / distK;
+    const facingYaw = Math.atan2(-dxK, -dzK);
+
+    // Draw up as a structured battle line (marchland a1e8c52):
+    // Front center = pikes/melee, beside = firearm foot, outer wings = cavalry, rear (+13 m) = bows & artillery!
+    const frontCenter: RegimentEntity[] = [];
+    const frontShot: RegimentEntity[] = [];
+    const wingsCav: RegimentEntity[] = [];
+    const rearSupport: RegimentEntity[] = [];
+    for (const r of waveRegs) {
+      const d = UNIT_DEFS[r.unitType];
+      if (d.unitClass === 'siege' || (d.unitClass === 'ranged' && !d.firearm)) rearSupport.push(r);
+      else if (d.unitClass === 'cavalry') wingsCav.push(r);
+      else if (d.firearm) frontShot.push(r);
+      else frontCenter.push(r);
+    }
+    // Interleave front line: [leftCav..., leftShot..., centerMelee..., rightShot..., rightCav...]
+    const frontOrdered: RegimentEntity[] = [];
+    const halfCav = Math.ceil(wingsCav.length / 2);
+    const halfShot = Math.ceil(frontShot.length / 2);
+    frontOrdered.push(...wingsCav.slice(0, halfCav));
+    frontOrdered.push(...frontShot.slice(0, halfShot));
+    frontOrdered.push(...frontCenter);
+    frontOrdered.push(...frontShot.slice(halfShot));
+    frontOrdered.push(...wingsCav.slice(halfCav));
+
+    const stageTargets = new Map<number, { x: number; z: number }>();
+    for (let i = 0; i < frontOrdered.length; i++) {
+      const off = (i - (frontOrdered.length - 1) * 0.5) * 11;
+      stageTargets.set(frontOrdered[i]!.id, { x: stageX + rx * off, z: stageZ + rz * off });
+    }
+    for (let i = 0; i < rearSupport.length; i++) {
+      const off = (i - (rearSupport.length - 1) * 0.5) * 12;
+      stageTargets.set(rearSupport[i]!.id, {
+        x: stageX + backX * 13 + rx * off,
+        z: stageZ + backZ * 13 + rz * off,
+      });
+    }
 
     let arrivedCount = 0;
-    for (let wi = 0; wi < waveRegs.length; wi++) {
-      const r = waveRegs[wi]!;
-      const offset = (wi - (waveRegs.length - 1) * 0.5) * 10;
-      const tx = stageX + rx * offset;
-      const tz = stageZ + rz * offset;
-      if (Math.hypot(r.x - stageX, r.z - stageZ) <= 40) {
+    for (const r of waveRegs) {
+      const tgt = stageTargets.get(r.id) ?? { x: stageX, z: stageZ };
+      if (Math.hypot(r.x - stageX, r.z - stageZ) <= 42) {
         arrivedCount++;
       } else if (r.order === null) {
         executeCommand(
           state,
-          { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'march', x: tx, z: tz } },
+          { type: 'issueOrder', side, regimentIds: [r.id], order: { kind: 'march', x: tgt.x, z: tgt.z, facingYawRad: facingYaw } },
           terrain,
           nav,
           forest,
@@ -1087,7 +1217,7 @@ export function stepAiForSide(
     }
   }
 
-  // Phase 3: Assault with per-class targetScore + flanking cavalry + morale relief!
+  // Phase 3: Assault with per-class targetScore + artillery Keep battering + flanking cavalry + morale relief!
   if (waveMode === 'assault') {
     sideState.aiAttacking = true;
     const useFlankAndRelief = difficulty !== 'easy';
@@ -1124,10 +1254,12 @@ export function stepAiForSide(
       }
 
       const def = UNIT_DEFS[r.unitType];
-      // Pick optimal enemy regiment using per-class aiTargetScore (cavalry hunts archers/siege & avoids pikes!)
+      // Storming a town, artillery batters the enemy Keep and only switches to enemy regiments closing within AI_AGES.gunGuardM (40 m)!
       let bestEnemy: RegimentEntity | null = null;
       let bestScore = Infinity;
+      const gunOnlyClose = def.unitClass === 'siege';
       for (const e of foeRegs) {
+        if (gunOnlyClose && Math.hypot(e.x - r.x, e.z - r.z) > AI_AGES.gunGuardM) continue;
         const sc = aiTargetScore(r, e);
         if (sc < bestScore) {
           bestScore = sc;

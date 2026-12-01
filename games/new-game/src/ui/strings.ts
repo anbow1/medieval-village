@@ -134,6 +134,10 @@ export interface Strings {
   readonly captainAlive: string;
   readonly captainFallen: string;
   readonly armyCaptainBadge: string;
+  readonly makeGeneralBtn: string;
+  readonly makeGeneralTip: string;
+  readonly generalFellMine: string;
+  readonly generalFellEnemy: string;
   readonly veteranLabel: string;
   readonly routingLabel: string;
   readonly shatteredLabel: string;
@@ -343,7 +347,11 @@ const EN: Strings = {
   remountBtn: 'Mount',
   captainAlive: 'Captain alive',
   captainFallen: 'Captain fallen (-1 Atk, -10 Morale)',
-  armyCaptainBadge: 'Army Captain (+5 Morale aura 45 m)',
+  armyCaptainBadge: 'Army General (+6 Morale aura 45 m)',
+  makeGeneralBtn: '👑 General here',
+  makeGeneralTip: 'Assign the Army General to ride with this regiment (+6 Morale within 45 m; −10 army-wide morale if it breaks or falls)',
+  generalFellMine: 'Our General has fallen! (−10 army morale)',
+  generalFellEnemy: 'Enemy General has fallen!',
   veteranLabel: 'Veteran',
   routingLabel: 'ROUTING',
   shatteredLabel: 'SHATTERED',
@@ -740,7 +748,11 @@ const PL: Strings = {
   remountBtn: 'Na koń',
   captainAlive: 'Kapitan żywy',
   captainFallen: 'Kapitan poległ (-1 Atak, -10 Morale)',
-  armyCaptainBadge: 'Dowódca Armii (+5 Morale w promieniu 45 m)',
+  armyCaptainBadge: 'Wódz Armii (+6 Morale w promieniu 45 m)',
+  makeGeneralBtn: '👑 Wódz tutaj',
+  makeGeneralTip: 'Przenieś Wodza armii do tego oddziału (+6 Morale w promieniu 45 m; −10 morale całej armii gdy oddział ucieknie lub polegnie)',
+  generalFellMine: 'Wódz poległ! (−10 morale armii)',
+  generalFellEnemy: 'Wódz wroga poległ!',
   veteranLabel: 'Weteran',
   routingLabel: 'UCIEKA',
   shatteredLabel: 'ROZBITY',

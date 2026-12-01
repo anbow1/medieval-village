@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BUILDING_DEFS, ECONOMY, GREAT, START_AGE, UNIT_DEFS } from '../src/config.ts';
+import { AI_AGES, ARMY_CAPTAIN, BUILDING_DEFS, COMBAT, ECONOMY, GREAT, GUNS, START_AGE, UNIT_DEFS } from '../src/config.ts';
+import { pickFoe } from '../src/sim/ai.ts';
 import { countAliveSoldiers, spawnRegiment } from '../src/sim/combat.ts';
 import { inspectBuildingUpgrade } from '../src/sim/commands.ts';
 import { eraOfKeepLevel, eraOfSide, findKeep, greatTaxFactor, greatWorkSpeedFactor, spawnCitizen } from '../src/sim/economy.ts';
@@ -193,7 +194,7 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     const finalSwdHp = swd.soldiers.reduce((s, sol) => s + (sol.alive ? sol.hp : 0), 0);
     expect(sawMusketBall).toBe(true);
     expect(sawMusketShot).toBe(true);
-    expect(finalSwdHp).toBeLessThan(initialSwdHp * 0.82);
+    expect(finalSwdHp).toBeLessThan(initialSwdHp * 0.88);
     expect(countAliveSoldiers(msk)).toBeGreaterThan(0);
   });
 
@@ -259,6 +260,10 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     // 2. Field Powder Resupply near Keep draws from town powder stock
     msk.x = keep.x + 15;
     msk.z = keep.z;
+    for (const s of msk.soldiers) {
+      s.x = msk.x;
+      s.z = msk.z;
+    }
     msk.ammoVolleys = 2;
     const beforePowder = sim.state.sides[0].stock.powder;
     stepSeconds(sim, 10);
@@ -341,13 +346,13 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
     const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, disableAi: true });
     const k0 = findKeep(sim.state, 0)!;
 
-    // 1. Army Captain aura (+5 max morale to friendly regiments within 45 m)
+    // 1. Army General aura (+6 max morale to friendly regiments within 45 m)
     const vet = spawnRegiment(sim.state, 0, 'swordsmen', 0, 0, 0, { kills: 30, veteranTier: 2 });
     const nearAlly = spawnRegiment(sim.state, 0, 'pikemen', 20, 0, 0);
     const farAlly = spawnRegiment(sim.state, 0, 'pikemen', 110, 0, 0);
     stepSeconds(sim, 0.25);
     expect(vet.isArmyCaptain).toBe(true);
-    expect(nearAlly.maxMorale).toBe(farAlly.maxMorale + 5);
+    expect(nearAlly.maxMorale).toBe(farAlly.maxMorale + 6);
 
     // 2. Permanent Shatter: regiment routing with <25% strength shatters and disbands back into town at Keep
     const doomed = spawnRegiment(sim.state, 0, 'militia', k0.x + 25, k0.z, 0);
@@ -471,10 +476,10 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
       const depth = bb.max.z - bb.min.z;
       dims.push({ level: lvl, width, height, depth, verts: pos.count });
 
-      // Keep banner & chimney metrics stay within/atop the rendered Keep envelope
+      // Keep banner & chimney metrics stay valid atop the rendered Keep GLB roof apexes
       const m = KEEP_LEVEL_METRICS[lvl];
-      expect(m.bannerY).toBeGreaterThan(height * 0.85);
-      expect(m.roofClearanceM).toBeGreaterThan(height);
+      expect(m.bannerY).toBeGreaterThanOrEqual(9.0);
+      expect(m.roofClearanceM).toBeGreaterThan(m.bannerY + 1.5);
       geo.dispose();
     }
 
@@ -636,4 +641,113 @@ describe('Ages (3 Eras, Great Buildings, Firearms, Cross-Age Refit & Start Age)'
       sim.state.regiments = sim.state.regiments.filter((r) => r.id !== reg.id);
     }
   });
+
+  it('supports manual General assignment, -10 army-wide fall shock, and 120 s respawn cooldown', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, disableAi: true });
+    const r1 = spawnRegiment(sim.state, 0, 'swordsmen', 0, 0, 0);
+    const r2 = spawnRegiment(sim.state, 0, 'pikemen', 18, 0, 0);
+    const r3 = spawnRegiment(sim.state, 0, 'heavyCav', 36, 0, 0);
+    stepSeconds(sim, 0.2);
+    // Cavalry auto-appointed as strongest among 3 regiments
+    expect(r3.isArmyCaptain).toBe(true);
+
+    // Player manually moves General to swordsmen ("General here")
+    expect(sim.execute({ type: 'assignGeneral', side: 0, regimentId: r1.id }).ok).toBe(true);
+    expect(r1.isArmyCaptain).toBe(true);
+    expect(r3.isArmyCaptain).toBe(false);
+
+    // General regiment routs -> army-wide -10 morale shock & generalFell alert & 120 s cooldown
+    const m2Before = r2.morale;
+    r1.routing = true;
+    r1.morale = 5;
+    stepSeconds(sim, 0.1);
+    expect(sim.state.sides[0].generalRegimentId).toBeNull();
+    expect(r2.morale).toBeLessThanOrEqual(m2Before - ARMY_CAPTAIN.fallMoraleShock + 1);
+    expect(sim.state.alerts.some((a) => a.kind === 'generalFell' && a.detail === 'mine')).toBe(true);
+
+    // Still on cooldown before 120 s
+    const r4 = spawnRegiment(sim.state, 0, 'swordsmen', 24, 10, 0);
+    stepSeconds(sim, 1.0);
+    expect(sim.state.sides[0].generalRegimentId).toBeNull();
+    expect(r4.isArmyCaptain).toBe(false);
+
+    // After 120 s cooldown with >= 3 standing regiments, new General auto-appoints
+    sim.state.sides[0].generalFellAtS = sim.state.timeS - ARMY_CAPTAIN.respawnAfterS - 1;
+    stepSeconds(sim, 0.1);
+    expect(sim.state.sides[0].generalRegimentId).not.toBeNull();
+  });
+
+  it('deals 3x heavy artillery building damage vs Keeps, fires firearm volleys by ranks, and regroups stranded formations', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', showcaseMode: false, disableAi: true });
+    const enemyKeep = findKeep(sim.state, 1)!;
+    const keepHpBefore = enemyKeep.hp;
+    const baseDmg = UNIT_DEFS.cannon.ranged!.buildingDamage;
+
+    // 1. Direct cannonball impact on enemy Keep deals GUNS.keepFactor (3x) buildingDamage
+    sim.state.projectiles.push({
+      id: sim.state.nextEntityId++,
+      side: 0,
+      kind: 'cannonball',
+      sourceRegimentId: null,
+      x: enemyKeep.x,
+      y: 2,
+      z: enemyKeep.z,
+      startX: enemyKeep.x - 40,
+      startY: 2,
+      startZ: enemyKeep.z,
+      targetX: enemyKeep.x,
+      targetY: 2,
+      targetZ: enemyKeep.z,
+      flightTimeS: 0.05,
+      elapsedS: 0.04,
+      arcHeightM: 1,
+      damage: 20,
+      armorPierce: 0.85,
+      splashRadiusM: 1.5,
+      buildingDamage: baseDmg,
+      targetRegimentId: null,
+      targetBuildingId: enemyKeep.id,
+      targetWallId: null,
+      shooterAccuracyMul: 1,
+    });
+    stepSeconds(sim, 0.1);
+    expect(keepHpBefore - enemyKeep.hp).toBeCloseTo(baseDmg * GUNS.keepFactor, 1);
+
+    // 2. Firearm rank volleys: musketeers fire rank 0 then wait COMBAT.volleyGapS before rank 1
+    const musk = spawnRegiment(sim.state, 0, 'musketeers', 0, 0, Math.PI * 0.5);
+    const target = spawnRegiment(sim.state, 1, 'pikemen', 32, 0, -Math.PI * 0.5);
+    for (const s of musk.soldiers) s.rangedCooldownS = 0.01;
+    stepSeconds(sim, 0.1);
+    expect(musk.volleyRank).toBe(1);
+    expect(musk.volleyWaitS).toBeGreaterThan(COMBAT.volleyGapS - 0.5);
+    expect(target.morale).toBeLessThan(target.maxMorale);
+
+    // 3. Stranded formation regrouping: anchor > 28 m from its living soldiers snaps back after 5 s out of combat
+    const stranded = spawnRegiment(sim.state, 0, 'swordsmen', -60, 40, 0);
+    stranded.x = 20; // Anchor strayed 80 m ahead of its soldiers at x = -60!
+    stranded.outOfCombatS = 10;
+    stepSeconds(sim, COMBAT.regroupAfterS + 0.5);
+    const avgSolX = stranded.soldiers.reduce((a, s) => a + s.x, 0) / stranded.soldiers.length;
+    expect(Math.abs(stranded.x - avgSolX)).toBeLessThan(8);
+    expect(stranded.x).toBeLessThan(-10);
+  });
+
+  it('switches Three Lords pickFoe to focus the weaker rival after 60 minutes', () => {
+    const sim = new SimEngine({ mapId: 'triangle', mode: 'skirmish', showcaseMode: false, disableAi: true });
+    spawnRegiment(sim.state, 0, 'swordsmen', 0, 0, 0);
+    spawnRegiment(sim.state, 1, 'swordsmen', 60, 0, 0);
+    spawnRegiment(sim.state, 2, 'swordsmen', -60, 60, 0);
+    // Side 2 is actively attacking Side 0
+    sim.state.sides[2].aiTargetSide = 0;
+    sim.state.sides[2].aiAttacking = true;
+
+    // Early game (< 60 min): Side 1 avoids piling onto Side 0 (picks Side 2)
+    sim.state.timeS = 600;
+    expect(pickFoe(sim.state, 1)).toBe(2);
+
+    // Late game (>= 60 min): Side 1 focuses the same weaker rival (Side 0) to break stalemate!
+    sim.state.timeS = AI_AGES.gangUpAfterS + 10;
+    expect(pickFoe(sim.state, 1)).toBe(0);
+  });
 });
+

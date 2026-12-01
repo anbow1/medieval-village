@@ -92,37 +92,86 @@ export function getRegimentMaxMen(state: SimWorldState, unitType: UnitTypeId): n
   return def.count;
 }
 
-/** Ensures each living side with eligible regiments has exactly one senior Army Captain (PLAN.md §3.5). */
+/**
+ * Manages each side's Army General (marchland `stepGenerals` / `ARMY_CAPTAIN`):
+ * - Player choice (`assignGeneral`) stands while that regiment stands.
+ * - If the General's regiment routs, shatters, or is wiped out, every living friendly regiment loses
+ *   `ARMY_CAPTAIN.fallMoraleShock` (−10) morale at once, an alert fires, and a 120 s cooldown starts.
+ * - Once cooldown expires and a side has >= `ARMY_CAPTAIN.minAutoRegiments` (3) eligible standing regiments,
+ *   a new General automatically takes command of the strongest regiment.
+ */
 export function syncArmyCaptains(state: SimWorldState): void {
   for (const side of [0, 1, 2] as const) {
-    let chosen: RegimentEntity | null = null;
+    const sideState = state.sides[side];
+    if (!sideState || sideState.absent) continue;
+    if (sideState.generalRegimentId === undefined) sideState.generalRegimentId = null;
+    if (sideState.generalFellAtS === undefined) sideState.generalFellAtS = -1e9;
+
     const eligible: RegimentEntity[] = [];
     for (const r of state.regiments) {
       if (r.side !== side) continue;
       const isElig =
         UNIT_DEFS[r.unitType].unitClass !== 'siege' &&
+        r.unitType !== 'militia' &&
         r.captainAlive &&
+        !r.routing &&
         !r.shattered &&
         r.garrisonedInBuildingId === null &&
         countAliveSoldiers(r) > 0;
-      if (isElig) {
-        eligible.push(r);
-        if (r.isArmyCaptain && !chosen) chosen = r;
-      } else {
-        r.isArmyCaptain = false;
-      }
+      if (isElig) eligible.push(r);
     }
-    if (!chosen && eligible.length > 0) {
+
+    const curId = sideState.generalRegimentId;
+    if (curId !== null) {
+      const gen = state.regiments.find((r) => r.id === curId && r.side === side);
+      const stillStands =
+        gen !== undefined &&
+        !gen.routing &&
+        !gen.shattered &&
+        gen.captainAlive &&
+        gen.garrisonedInBuildingId === null &&
+        countAliveSoldiers(gen) > 0;
+      if (!stillStands) {
+        // General routed or fell: army-wide −10 morale shock & 120 s respawn timer
+        sideState.generalRegimentId = null;
+        sideState.generalFellAtS = state.timeS;
+        for (const r of state.regiments) {
+          if (r.side === side && countAliveSoldiers(r) > 0) {
+            r.morale = Math.max(0, r.morale - ARMY_CAPTAIN.fallMoraleShock);
+          }
+        }
+        const fx = gen?.x ?? findKeep(state, side)?.x ?? 0;
+        const fz = gen?.z ?? findKeep(state, side)?.z ?? 0;
+        pushAlert(state, 0, 'generalFell', fx, fz, side === 0 ? 'mine' : `enemy:${side}`);
+      }
+    } else if (
+      state.timeS - sideState.generalFellAtS >= ARMY_CAPTAIN.respawnAfterS &&
+      eligible.length >= ARMY_CAPTAIN.minAutoRegiments
+    ) {
       eligible.sort((a, b) => {
-        const sa = a.veteranTier * 1000 + a.kills;
-        const sb = b.veteranTier * 1000 + b.kills;
+        const da = UNIT_DEFS[a.unitType];
+        const db = UNIT_DEFS[b.unitType];
+        const sa =
+          a.veteranTier * 1500 +
+          a.kills * 5 +
+          (da.unitClass === 'cavalry' ? 1000 : 0) +
+          countAliveSoldiers(a) * da.hp;
+        const sb =
+          b.veteranTier * 1500 +
+          b.kills * 5 +
+          (db.unitClass === 'cavalry' ? 1000 : 0) +
+          countAliveSoldiers(b) * db.hp;
         if (sb !== sa) return sb - sa;
         return a.id - b.id;
       });
-      chosen = eligible[0]!;
+      sideState.generalRegimentId = eligible[0]!.id;
     }
-    for (const r of eligible) {
-      r.isArmyCaptain = r === chosen;
+
+    const activeId = sideState.generalRegimentId;
+    for (const r of state.regiments) {
+      if (r.side === side) {
+        r.isArmyCaptain = activeId !== null && r.id === activeId;
+      }
     }
   }
 }
@@ -301,7 +350,7 @@ export function spawnRegiment(
       clip: 'idle',
       attackAnimTimerS: 0,
       meleeCooldownS: nextSimRand(state) * 0.8,
-      rangedCooldownS: nextSimRand(state) * 1.2,
+      rangedCooldownS: def.firearm && def.unitClass !== 'cavalry' && def.unitClass !== 'siege' ? 0 : nextSimRand(state) * 1.2,
       tintVar: 0.92 + nextSimRand(state) * 0.16,
     });
   }
@@ -829,11 +878,13 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
       });
     }
 
-    // 1. Direct building damage
+    // 1. Direct building damage (heavy artillery shot deals GUNS.keepFactor = 3x damage to Keeps!)
     if (p.targetBuildingId !== null && p.buildingDamage > 0) {
       const b = state.buildings.find((x) => x.id === p.targetBuildingId);
       if (b && b.hp > 0 && !b.indestructible) {
-        b.hp = Math.max(0, b.hp - p.buildingDamage);
+        const heavyOnKeep = b.type === 'keep' && (p.kind === 'cannonball' || p.kind === 'mortar');
+        const bldDmg = p.buildingDamage * (heavyOnKeep ? GUNS.keepFactor : 1);
+        b.hp = Math.max(0, b.hp - bldDmg);
         if (b.hp <= 0) {
           state.sides[b.side].buildingsLost++;
           pushAlert(state, b.side, 'buildingLost', b.x, b.z, b.type);
@@ -1751,11 +1802,47 @@ export function stepCombat(
             def.firearm && (reg.ammoVolleys ?? COMBAT.firearmMaxAmmoVolleys) <= 0.01 ? COMBAT.firearmLowAmmoReloadMul : 1.0;
           const effReloadS = rSpec.reloadS * squareReloadMul * dragoonReloadMul * lowAmmoReloadMul;
 
+          // Foot with firearms fire by ranks (one rank a volley, next COMBAT.volleyGapS later; each volley shakes the target)
+          const firesByRanks = Boolean(def.firearm && regEffClass !== 'cavalry' && regEffClass !== 'siege');
+          if ((reg.volleyWaitS ?? 0) > 0) {
+            reg.volleyWaitS = Math.max(0, (reg.volleyWaitS ?? 0) - dtS);
+          }
+          const effWidth = Math.max(1, reg.width);
+          const numRanks = Math.max(1, Math.ceil(reg.soldiers.length / effWidth));
+          let rankNow = firesByRanks ? (reg.volleyRank ?? 0) % numRanks : -1;
+          if (firesByRanks && (reg.volleyWaitS ?? 0) <= 0) {
+            // Skip empty ranks so decimated formations never stall waiting on a dead rank
+            for (let tries = 0; tries < numRanks; tries++) {
+              const hasStandingInRank = reg.soldiers.some(
+                (s) => s.alive && Math.floor(s.slotIndex / effWidth) === rankNow,
+              );
+              if (hasStandingInRank) break;
+              rankNow = (rankNow + 1) % numRanks;
+              reg.volleyRank = rankNow;
+            }
+          }
+          let volleyFired = 0;
+          // Always tick reload timers for every living soldier even while another rank is up
+          for (const s of reg.soldiers) {
+            if (s.alive) s.rangedCooldownS = Math.max(0, s.rangedCooldownS - dtS);
+          }
+          const rankCanFire =
+            !firesByRanks ||
+            ((reg.volleyWaitS ?? 0) <= 0 &&
+              !reg.soldiers.some(
+                (s) => s.alive && Math.floor(s.slotIndex / effWidth) === rankNow && s.rangedCooldownS > 0,
+              ));
+
           for (const s of reg.soldiers) {
             if (!s.alive) continue;
-            s.rangedCooldownS -= dtS;
+            if (firesByRanks) {
+              if (!rankCanFire) continue;
+              if (Math.floor(s.slotIndex / effWidth) !== rankNow) continue;
+            }
             if (s.rangedCooldownS <= 0) {
-              s.rangedCooldownS = effReloadS * (0.92 + nextSimRand(state) * 0.16);
+              // Rank fires & reloads together; loose shooters/bows reload with natural individual stagger
+              s.rangedCooldownS = firesByRanks ? effReloadS : effReloadS * (0.92 + nextSimRand(state) * 0.16);
+              volleyFired++;
               if (def.firearm && reg.ammoVolleys !== undefined && reg.ammoVolleys > 0) {
                 reg.ammoVolleys = Math.max(0, reg.ammoVolleys - 1 / Math.max(1, aliveMen));
               }
@@ -1834,6 +1921,14 @@ export function stepCombat(
               } else if (rSpec.kind === 'musketball') {
                 state.fxEvents.push({ kind: 'musketShot', x: s.x, y: sy, z: s.z, intensity: 1.0 });
               }
+            }
+          }
+
+          if (firesByRanks && volleyFired > 0) {
+            reg.volleyRank = (rankNow + 1) % numRanks;
+            reg.volleyWaitS = COMBAT.volleyGapS;
+            if (fireRegTarget) {
+              fireRegTarget.morale = Math.max(0, fireRegTarget.morale - COMBAT.volleyShockPerBall * volleyFired);
             }
           }
         }
@@ -2452,6 +2547,49 @@ function updateSoldierSlotPositions(
     }
   }
   reg.lagM = worstLag;
+
+  // Stranded formation regrouping (marchland 4c615af): if living soldiers are trapped far behind
+  // their anchor (or behind a wall/water) for >= 5 s out of combat, snap anchor back to the
+  // soldier nearest their centroid, clear trail/path, and replan in column through the gate/ford!
+  if (!reg.routing && reg.garrisonedInBuildingId === null) {
+    let sumX = 0;
+    let sumZ = 0;
+    let aliveCnt = 0;
+    for (const s of reg.soldiers) {
+      if (!s.alive) continue;
+      sumX += s.x;
+      sumZ += s.z;
+      aliveCnt++;
+    }
+    if (aliveCnt > 0) {
+      const cx = sumX / aliveCnt;
+      const cz = sumZ / aliveCnt;
+      const centroidLag = Math.hypot(reg.x - cx, reg.z - cz);
+      const effLag = Math.max(worstLag, centroidLag);
+      const blocked =
+        effLag > COMBAT.regroupWalledLagM && !nav.hasSafeClearLine(cx, cz, reg.x, reg.z, reg.side);
+      const strayed = effLag > COMBAT.regroupLagM || blocked;
+      reg.strayS = strayed && reg.outOfCombatS >= 1.5 ? (reg.strayS ?? 0) + dtS : 0;
+      if (reg.strayS >= COMBAT.regroupAfterS) {
+        reg.strayS = 0;
+        let bestS = reg.soldiers[0]!;
+        let bestD2 = Infinity;
+        for (const s of reg.soldiers) {
+          if (!s.alive) continue;
+          const d2 = (s.x - cx) * (s.x - cx) + (s.z - cz) * (s.z - cz);
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestS = s;
+          }
+        }
+        reg.x = bestS.x;
+        reg.z = bestS.z;
+        reg.path = [];
+        if (reg.trail) reg.trail.length = 0;
+        reg.columnLeftM = Math.max(reg.columnLeftM ?? 0, 14);
+      }
+    }
+  }
 }
 
 /** Disbands a regiment, returning alive soldiers to town citizens and equipment to Keep stock. */

@@ -929,7 +929,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         TEMP_POS.set(reg.x, by, reg.z);
         TEMP_EULER.set(0, flagYaw, poleTilt, 'YXZ');
         TEMP_QUAT.setFromEuler(TEMP_EULER);
-        const capMul = reg.isArmyCaptain && !reg.routing ? 1.24 : 1.0;
+        const capMul = reg.isArmyCaptain && !reg.routing ? 1.5 : 1.0;
         const moraleScale = (reg.routing ? 0.76 : 0.90 + (reg.morale / Math.max(1, reg.maxMorale)) * 0.18) * capMul;
         TEMP_SCALE.set(moraleScale, moraleScale, moraleScale);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
@@ -937,7 +937,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
 
         const col = reg.routing ? COL_ROUT : bSide === 0 ? COL_COBALT : bSide === 1 ? COL_CRIMSON : COL_OCHRE;
         if (!reg.routing && (reg.isArmyCaptain || reg.veteranTier > 0)) {
-          const goldBlend = reg.isArmyCaptain ? 0.36 : reg.veteranTier === 2 ? 0.28 : 0.15;
+          const goldBlend = reg.isArmyCaptain ? 0.45 : reg.veteranTier === 2 ? 0.28 : 0.15;
           COL_TMP.copy(col).lerp(COL_GOLD, goldBlend);
         } else {
           COL_TMP.copy(col);
