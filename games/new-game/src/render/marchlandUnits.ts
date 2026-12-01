@@ -827,6 +827,7 @@ function pushCuirassierKit(
   dy: number,
   dz: number,
   weaponPart: readonly [number, number, number, number],
+  includeSword = true,
 ): void {
   const staticPart: readonly [number, number, number, number] = [0, 0, 0, 0];
   const colBrass = new Color(0xd8b044);
@@ -859,6 +860,8 @@ function pushCuirassierKit(
   // 3. Brass cuirass shoulder scale straps (epaulettes)
   pushBox(buf, -0.17, 1.50 + dy, -0.07 + dz, 0.11, 0.036, 0.16, colBrass.getHex(), 0.88, 0.28, 0.0, staticPart);
   pushBox(buf, 0.17, 1.50 + dy, -0.07 + dz, 0.11, 0.036, 0.16, colBrass.getHex(), 0.88, 0.28, 0.0, staticPart);
+
+  if (!includeSword) return;
 
   // 4. Drawn heavy cavalry broadsword (palasz) held forward-upward in right hand (rider right hand ≈ [0.32, 1.03, -0.43])
   const gx = 0.32;
@@ -1102,10 +1105,9 @@ function buildMountedPool(
       pushWarLance(extras, 0.33, shY - 0.42, sz - 0.14, poleLen, heavy, weaponPart);
     }
   } else if (cuirassierKit) {
+    pushCuirassierKit(extras, dy, dz, weaponPart, !weapons?.sabre);
     if (weapons?.sabre) {
       pushWeaponProp(extras, weapons.sabre, 1.02, false, Infinity, 0.33, shY - 0.12, sz - 0.16, weaponPart);
-    } else {
-      pushCuirassierKit(extras, dy, dz, weaponPart);
     }
   }
 
@@ -1912,7 +1914,8 @@ export async function buildMarchlandUnits(
     ['riflemen', 'rifleman.json', false],
   ];
 
-  await runLimited(footSpecs, 2, async ([kind, file, largeShield]) => {
+  const unitConcurrency = quality === 'high' ? 6 : 2;
+  await runLimited(footSpecs, unitConcurrency, async ([kind, file, largeShield]) => {
     const m = await fetchJson<RiggedModel>(`${base}/soldiers/${file}`);
     if (m) {
       const pool = buildRiggedFootPool(scene, `ML_Unit_${kind}`, m, largeShield);
@@ -1924,10 +1927,9 @@ export async function buildMarchlandUnits(
   // Mounted units + draft horse share warhorse.json & medieval/era riders (including Hospitaller knight_rider.json!)
   // Cuirassiers use the watertight seated `rider.json` body with polished steel cuirass & sculpted brass-crested plumed helm
   // instead of the over-decimated photogrammetry `cuirassier_rider.json` (which had missing triangles).
-  const [riderM, knightRiderM, cuirassierRiderM, warhorseM, dragoonM, hussarM, lanceW, spearW, sabreW, kiteW] = await Promise.all([
+  const [riderM, knightRiderM, warhorseM, dragoonM, hussarM, lanceW, spearW, sabreW, kiteW] = await Promise.all([
     fetchJson<BodyModel>(`${base}/soldiers/rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/knight_rider.json`).finally(stepDone),
-    fetchJson<BodyModel>(`${base}/soldiers/cuirassier_rider.json`),
     fetchJson<RiggedModel>(`${base}/soldiers/warhorse.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/dragoon_rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/hussar_rider.json`).finally(stepDone),
@@ -1943,8 +1945,7 @@ export async function buildMarchlandUnits(
     const heavyRider = knightRiderM ?? riderM;
     const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, heavyRider, Boolean(knightRiderM), false, kitWeapons);
     if (hc) unitPools.set('heavyCav', hc);
-    const cuirassierRider = cuirassierRiderM ?? riderM;
-    const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, cuirassierRider, true, !cuirassierRiderM, kitWeapons);
+    const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, riderM, true, true, kitWeapons);
     if (cr) unitPools.set('cuirassiers', cr);
   }
   if (warhorseM) {
@@ -1995,9 +1996,9 @@ export async function buildMarchlandUnits(
     if (gm) goodMeshes.set(kind, buildPropMesh(scene, `ML_Good_${kind}`, gm, 0, 0, 0, 1.0, false, GOODS_CAP));
   }
 
-  // Townsfolk models: load 2 at a time, then pack all matching-rig bodies into ONE shared boneTexture + 1 shared material (1 shader family!)
+  // Townsfolk models: load in parallel batches, then pack all matching-rig bodies into ONE shared boneTexture + 1 shared material (1 shader family!)
   const rawFolkModels: (RiggedModel | null)[] = new Array(folkFiles.length).fill(null);
-  await runLimited(folkFiles, 2, async (file, idx) => {
+  await runLimited(folkFiles, unitConcurrency, async (file, idx) => {
     rawFolkModels[idx] = await fetchJson<RiggedModel>(`${base}/people/${file}`);
     stepDone();
   });
@@ -2232,7 +2233,6 @@ export async function buildMarchlandUnits(
           if (reg.unitType === 'horseGuns' && engines.has('horsegun')) return 'horsegun';
           if (reg.unitType === 'fieldGuns' && engines.has('fieldgun')) return 'fieldgun';
           if (reg.unitType === 'mortar') return 'mortar';
-          if (reg.unitType === 'cannon' && (sideEra[reg.side] ?? 1) >= 2 && engines.has('fieldgun')) return 'fieldgun';
           return 'cannon';
         };
         const eKey = resolveEngine();

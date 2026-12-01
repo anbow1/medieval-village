@@ -2085,18 +2085,41 @@ export async function buildStage5World(
   let simDrivenUnits = false;
 
   // Stage 6 Pre-warmed Combat VFX, High-Detail FPS/Marchland Units & Buildings, and Live Dynamic Sim World Synchronizer (all added BEFORE warmUp!)
-  // Run sequentially with live stage progress so mobile/iPadOS Safari never stalls or exceeds peak RAM.
-  onStage?.('units & troops…', 0.80);
-  const marchlandUnits = await buildMarchlandUnits(scene, quality, (done, total) => {
-    onStage?.(`units ${done}/${total}`, 0.80 + (done / Math.max(1, total)) * 0.08);
-  }).catch((): MarchlandUnitsHandles | null => null);
+  // On desktop `high`, overlap unit JSON & building GLB downloads concurrently; on mobile `low`/`minimal`, load sequentially for tight peak RAM.
+  let marchlandUnits: MarchlandUnitsHandles | null = null;
+  let marchlandBuildingLevels: Awaited<ReturnType<typeof loadMarchlandBuildingLevels>>;
+  if (quality === 'high') {
+    onStage?.('units & buildings…', 0.80);
+    let uFrac = 0;
+    let bFrac = 0;
+    const emitCombined = (label: string): void => {
+      onStage?.(label, 0.80 + (uFrac * 0.5 + bFrac * 0.5) * 0.14);
+    };
+    const [uRes, bRes] = await Promise.all([
+      buildMarchlandUnits(scene, quality, (done, total) => {
+        uFrac = done / Math.max(1, total);
+        emitCombined(`units ${done}/${total}`);
+      }).catch((): MarchlandUnitsHandles | null => null),
+      loadMarchlandBuildingLevels(loader, quality, (done, total) => {
+        bFrac = done / Math.max(1, total);
+        emitCombined(`buildings ${done}/${total}`);
+      }),
+    ]);
+    marchlandUnits = uRes;
+    marchlandBuildingLevels = bRes;
+  } else {
+    onStage?.('units & troops…', 0.80);
+    marchlandUnits = await buildMarchlandUnits(scene, quality, (done, total) => {
+      onStage?.(`units ${done}/${total}`, 0.80 + (done / Math.max(1, total)) * 0.08);
+    }).catch((): MarchlandUnitsHandles | null => null);
 
-  if (quality !== 'minimal') {
-    onStage?.('buildings…', 0.88);
+    if (quality !== 'minimal') {
+      onStage?.('buildings…', 0.88);
+    }
+    marchlandBuildingLevels = await loadMarchlandBuildingLevels(loader, quality, (done, total) => {
+      onStage?.(`buildings ${done}/${total}`, 0.88 + (done / Math.max(1, total)) * 0.06);
+    });
   }
-  const marchlandBuildingLevels = await loadMarchlandBuildingLevels(loader, quality, (done, total) => {
-    onStage?.(`buildings ${done}/${total}`, 0.88 + (done / Math.max(1, total)) * 0.06);
-  });
   onStage?.('preparing world…', 0.94);
   const combatFx = buildCombatFx(scene);
   const simRenderer = buildSimWorldRenderer({

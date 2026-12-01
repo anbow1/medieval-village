@@ -288,8 +288,8 @@ describe('Stage 6 combat system & 10x10 unit balance matrix', () => {
     stock.weapons = 40;
     stock.mail = 40;
 
-    // Place a completed L2 Barracks near the Keep
-    const bRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'barracks', x: keep.x + 16, z: keep.z + 10, yawRad: 0 });
+    // Place a completed L2 Barracks near the Keep (outside Keep L5 footprint)
+    const bRes = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'barracks', x: keep.x + 22, z: keep.z + 10, yawRad: 0 });
     expect(bRes.ok).toBe(true);
     const barracks = sim.state.buildings.find((b) => b.id === bRes.createdId)!;
     barracks.buildProgress = 1;

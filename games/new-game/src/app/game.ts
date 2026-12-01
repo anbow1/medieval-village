@@ -381,10 +381,26 @@ export class Game {
     world.surfaces.releaseCpuCopies();
     markStage('warmup');
 
-    // Render two real animation frames before declaring ready so TRAA history settles.
+    // Render two real animation frames before declaring ready so TRAA history settles (with background-tab fallback so hidden tabs never stall!).
     ui.setLoadingStage('first frames', 0.99);
     for (let i = 0; i < 2; i++) {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      await new Promise<void>((resolve) => {
+        if (document.hidden) {
+          window.setTimeout(resolve, 16);
+          return;
+        }
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const tid = window.setTimeout(finish, 250);
+        requestAnimationFrame(() => {
+          window.clearTimeout(tid);
+          finish();
+        });
+      });
       stage.render();
     }
     markStage('first-frames');

@@ -649,6 +649,13 @@ export interface BuildingRecipe {
   readonly cycleS: number;
 }
 
+export interface BuildingFootprintBox {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
 export interface BuildingDef {
   readonly id: BuildingTypeId;
   readonly branch: BuildingBranch;
@@ -693,6 +700,8 @@ export interface BuildingDef {
   readonly maxHp: number;
   readonly workers: number;
   readonly radiusM: number;
+  /** Exact local-space XZ bounds reserved for the building's maximum Level 5 geometry (including L4/L5 front machines & Keep bastions). */
+  readonly footprintL5: BuildingFootprintBox;
   readonly terrainReq: TerrainRequirement;
   readonly terrainReqDistM?: number;
   /** True if woodcutter/quarry/mine/watchtower can be placed anywhere >= 90 m from enemy keep. */
@@ -712,46 +721,164 @@ export interface BuildingDef {
 
 /** All 36 gameplay buildings + Gate, Ruin, Camp Tent (including Era 2-3 Gunsmith, Powder Mill & 3 Great Buildings). */
 export const BUILDING_DEFS: Record<BuildingTypeId, BuildingDef> = {
-  keep:        { id: 'keep',        branch: 'town',      modelKind: 'keep_l1',        cost: {}, maxHp: 1800, workers: 0, radiusM: 7.5, terrainReq: 'any', maxLevel: 5, buildable: false },
-  house:       { id: 'house',       branch: 'town',      modelKind: 'house_l1',       cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 0, radiusM: 4.5, terrainReq: 'any', maxLevel: 5, buildable: true },
-  storehouse:  { id: 'storehouse',  branch: 'town',      modelKind: 'storehouse_l1',  cost: { gold: 60, timber: 40, stone: 10 }, maxHp: 400, workers: 1, radiusM: 5.5, terrainReq: 'any', maxLevel: 5, buildable: true },
-  market:      { id: 'market',      branch: 'town',      modelKind: 'market_l1',      cost: { gold: 80, timber: 40, stone: 20 }, maxHp: 400, workers: 1, radiusM: 6.0, terrainReq: 'any', maxLevel: 5, buildable: true },
-  tavern:      { id: 'tavern',      branch: 'town',      modelKind: 'tavern_l1',      cost: { gold: 80, timber: 30, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { ale: 1 }, outputs: { gold: 2 }, cycleS: 5 } },
-  chapel:      { id: 'chapel',      branch: 'town',      modelKind: 'chapel_l1',      cost: { gold: 120, timber: 20, stone: 50 }, maxHp: 450, workers: 1, radiusM: 5.8, terrainReq: 'any', maxLevel: 5, buildable: true },
-  well:        { id: 'well',        branch: 'town',      modelKind: 'well_l1',        cost: { gold: 25, stone: 15 }, maxHp: 200, workers: 1, radiusM: 2.8, terrainReq: 'any', maxLevel: 5, buildable: true },
-  cathedral:   { id: 'cathedral',   branch: 'town',      modelKind: 'chapel_l1',      cost: { gold: 900, planks: 120, stone: 500 }, maxHp: 2400, workers: 0, radiusM: 7.2, terrainReq: 'any', keepLevel: 3, unique: true, buildBuilderS: 240, maxLevel: 1, buildable: true },
-  townHall:    { id: 'townHall',    branch: 'town',      modelKind: 'market_l1',      cost: { gold: 1500, planks: 200, stone: 500, iron: 40 }, maxHp: 2600, workers: 0, radiusM: 6.8, terrainReq: 'any', keepLevel: 4, unique: true, buildBuilderS: 240, maxLevel: 1, buildable: true },
-  manufactory: { id: 'manufactory', branch: 'town',      modelKind: 'smelter_l1',     cost: { gold: 2400, planks: 300, stone: 600, iron: 160 }, maxHp: 2800, workers: 0, radiusM: 7.2, terrainReq: 'any', keepLevel: 5, unique: true, buildBuilderS: 300, maxLevel: 1, buildable: true },
-  woodcutter:  { id: 'woodcutter',  branch: 'materials', modelKind: 'woodcutter_l1',  cost: { gold: 30 }, maxHp: 250, workers: 1, radiusM: 4.5, terrainReq: 'forest', terrainReqDistM: 26, anywhereOnMap: true, maxLevel: 5, buildable: true },
-  sawmill:     { id: 'sawmill',     branch: 'materials', modelKind: 'sawmill_l1',     cost: { gold: 60, timber: 30, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 2 }, outputs: { planks: 2 }, cycleS: 6 } },
-  forester:    { id: 'forester',    branch: 'materials', modelKind: 'forester_l1',    cost: { gold: 35, timber: 10 }, maxHp: 250, workers: 1, radiusM: 4.2, terrainReq: 'forest', terrainReqDistM: 26, maxLevel: 5, buildable: true },
-  hunter:      { id: 'hunter',      branch: 'food',      modelKind: 'hunter_l1',      cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 4.2, terrainReq: 'forest', terrainReqDistM: 26, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { meat: 1, hides: 1 }, cycleS: 14 } },
-  quarry:      { id: 'quarry',      branch: 'materials', modelKind: 'quarry_l1',      cost: { gold: 40, timber: 10 }, maxHp: 300, workers: 1, radiusM: 4.8, terrainReq: 'stone', terrainReqDistM: 15, anywhereOnMap: true, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { stone: 1 }, cycleS: 4.8 } },
-  farm:        { id: 'farm',        branch: 'food',      modelKind: 'farm_l1',        cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 5.2, terrainReq: 'openRear', farmReachBonus: true, maxLevel: 5, buildable: true },
-  fisher:      { id: 'fisher',      branch: 'food',      modelKind: 'fisher_l1',      cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 4.5, terrainReq: 'lake', terrainReqDistM: 16, maxLevel: 5, buildable: true },
-  windmill:    { id: 'windmill',    branch: 'food',      modelKind: 'windmill_l1',    cost: { gold: 70, timber: 30 }, maxHp: 300, workers: 1, radiusM: 4.6, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 2 }, outputs: { flour: 2 }, cycleS: 6 } },
-  bakery:      { id: 'bakery',      branch: 'food',      modelKind: 'bakery_l1',      cost: { gold: 50, timber: 15, stone: 5 }, maxHp: 300, workers: 1, radiusM: 4.8, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { flour: 1 }, outputs: { bread: 1 }, cycleS: 5 } },
-  brewery:     { id: 'brewery',     branch: 'food',      modelKind: 'brewery_l1',     cost: { gold: 60, timber: 25, stone: 10 }, maxHp: 300, workers: 1, radiusM: 4.8, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 2 }, outputs: { ale: 2 }, cycleS: 8 } },
-  pigFarm:     { id: 'pigFarm',     branch: 'food',      modelKind: 'pig_farm_l1',    cost: { gold: 60, timber: 20 }, maxHp: 250, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 1 }, outputs: { meat: 2, hides: 1 }, cycleS: 12 } },
-  butcher:     { id: 'butcher',     branch: 'food',      modelKind: 'butcher_l1',     cost: { gold: 60, timber: 15, stone: 10 }, maxHp: 300, workers: 1, radiusM: 4.6, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { meat: 1 }, outputs: { sausages: 1 }, cycleS: 5 } },
-  vineyard:    { id: 'vineyard',    branch: 'food',      modelKind: 'vineyard_l1',    cost: { gold: 70, timber: 20 }, maxHp: 250, workers: 1, radiusM: 5.2, terrainReq: 'openRear', farmReachBonus: true, maxLevel: 5, buildable: true },
-  winery:      { id: 'winery',      branch: 'food',      modelKind: 'winery_l1',      cost: { gold: 90, timber: 20, stone: 20 }, maxHp: 300, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grapes: 3 }, outputs: { wine: 2 }, cycleS: 12 } },
-  tannery:     { id: 'tannery',     branch: 'craft',     modelKind: 'tannery_l1',     cost: { gold: 60, timber: 15, stone: 10 }, maxHp: 300, workers: 1, radiusM: 4.8, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { hides: 1 }, outputs: { leatherArmour: 1 }, cycleS: 8 } },
-  ironMine:    { id: 'ironMine',    branch: 'materials', modelKind: 'iron_mine_l1',   cost: { gold: 80, timber: 25 }, maxHp: 300, workers: 1, radiusM: 4.8, terrainReq: 'ore', terrainReqDistM: 15, anywhereOnMap: true, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { ironOre: 1 }, cycleS: 6 } },
-  smelter:     { id: 'smelter',     branch: 'craft',     modelKind: 'smelter_l1',     cost: { gold: 90, timber: 20, stone: 30 }, maxHp: 350, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1, ironOre: 2 }, outputs: { iron: 2 }, cycleS: 9 } },
-  smithy:      { id: 'smithy',      branch: 'craft',     modelKind: 'smithy_l1',      cost: { gold: 80, timber: 20, stone: 20 }, maxHp: 350, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1, iron: 1 }, outputs: { weapons: 1 }, cycleS: 7 } },
-  armourer:    { id: 'armourer',    branch: 'craft',     modelKind: 'armourer_l1',    cost: { gold: 120, timber: 20, stone: 40 }, maxHp: 350, workers: 1, radiusM: 5.0, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { iron: 2 }, outputs: { mail: 1 }, cycleS: 12 } },
-  fletcher:    { id: 'fletcher',    branch: 'craft',     modelKind: 'fletcher_l1',    cost: { gold: 60, timber: 20 }, maxHp: 250, workers: 1, radiusM: 4.5, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1 }, outputs: { bows: 1 }, cycleS: 8 } },
-  stable:      { id: 'stable',      branch: 'craft',     modelKind: 'stable_l1',      cost: { gold: 100, timber: 40, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.8, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 3 }, outputs: { horses: 1 }, cycleS: 25 } },
-  gunsmith:    { id: 'gunsmith',    branch: 'craft',     modelKind: 'smithy_l1',      cost: { gold: 160, planks: 30, stone: 40 }, maxHp: 400, workers: 1, radiusM: 5.2, terrainReq: 'any', keepLevel: 4, buildBuilderS: 24, maxLevel: 5, buildable: true, recipe: { inputs: { iron: 1, timber: 1 }, outputs: { muskets: 1 }, cycleS: 10 } },
-  powderMill:  { id: 'powderMill',  branch: 'craft',     modelKind: 'windmill_l1',    cost: { gold: 140, planks: 30, stone: 30 }, maxHp: 300, workers: 1, radiusM: 5.2, terrainReq: 'any', keepLevel: 4, buildBuilderS: 22, maxLevel: 5, buildable: true, recipe: { inputs: { timber: 2, stone: 1 }, outputs: { powder: 2 }, cycleS: 9 } },
-  barracks:    { id: 'barracks',    branch: 'military',  modelKind: 'barracks_l1',    cost: { gold: 100, timber: 30, stone: 30 }, maxHp: 450, workers: 0, radiusM: 6.5, terrainReq: 'any', maxLevel: 5, buildable: true },
-  gunFoundry:  { id: 'gunFoundry',  branch: 'military',  modelKind: 'gun_foundry_l1', cost: { gold: 150, timber: 40, stone: 60 }, maxHp: 500, workers: 1, radiusM: 6.0, terrainReq: 'any', maxLevel: 5, buildable: true },
-  watchtower:  { id: 'watchtower',  branch: 'military',  modelKind: 'watchtower_l1',  cost: { gold: 40, timber: 15, stone: 60 }, maxHp: 900, workers: 0, radiusM: 3.4, terrainReq: 'any', anywhereOnMap: true, maxLevel: 5, buildable: true },
-  gate:        { id: 'gate',        branch: 'military',  modelKind: 'gate_l1',        cost: { timber: 20, stone: 12 }, maxHp: 400, workers: 0, radiusM: 3.2, terrainReq: 'any', anywhereOnMap: true, maxLevel: 1, buildable: true },
-  ruin:        { id: 'ruin',        branch: 'town',      modelKind: 'ruin_house',     cost: {}, maxHp: 150, workers: 0, radiusM: 4.5, terrainReq: 'any', maxLevel: 1, buildable: false },
-  campTent:    { id: 'campTent',    branch: 'military',  modelKind: 'camp_tent_l1',   cost: {}, maxHp: 220, workers: 0, radiusM: 3.8, terrainReq: 'any', maxLevel: 1, buildable: false },
+  keep:        { id: 'keep',        branch: 'town',      modelKind: 'keep_l1',        cost: {}, maxHp: 1800, workers: 0, radiusM: 11.5, footprintL5: { minX: -11.4, maxX: 11.4, minZ: -8.1, maxZ: 9.4 }, terrainReq: 'any', maxLevel: 5, buildable: false },
+  house:       { id: 'house',       branch: 'town',      modelKind: 'house_l1',       cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 0, radiusM: 5.0, footprintL5: { minX: -4.6, maxX: 5.4, minZ: -4.6, maxZ: 5.7 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  storehouse:  { id: 'storehouse',  branch: 'town',      modelKind: 'storehouse_l1',  cost: { gold: 60, timber: 40, stone: 10 }, maxHp: 400, workers: 1, radiusM: 6.0, footprintL5: { minX: -7.4, maxX: 6.0, minZ: -3.5, maxZ: 6.8 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  market:      { id: 'market',      branch: 'town',      modelKind: 'market_l1',      cost: { gold: 80, timber: 40, stone: 20 }, maxHp: 400, workers: 1, radiusM: 6.0, footprintL5: { minX: -4.2, maxX: 4.2, minZ: -5.2, maxZ: 5.8 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  tavern:      { id: 'tavern',      branch: 'town',      modelKind: 'tavern_l1',      cost: { gold: 80, timber: 30, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.6, footprintL5: { minX: -4.8, maxX: 6.5, minZ: -3.6, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { ale: 1 }, outputs: { gold: 2 }, cycleS: 5 } },
+  chapel:      { id: 'chapel',      branch: 'town',      modelKind: 'chapel_l1',      cost: { gold: 120, timber: 20, stone: 50 }, maxHp: 450, workers: 1, radiusM: 5.8, footprintL5: { minX: -5.4, maxX: 5.4, minZ: -5.4, maxZ: 5.8 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  well:        { id: 'well',        branch: 'town',      modelKind: 'well_l1',        cost: { gold: 25, stone: 15 }, maxHp: 200, workers: 1, radiusM: 3.4, footprintL5: { minX: -2.5, maxX: 2.5, minZ: -2.5, maxZ: 4.2 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  cathedral:   { id: 'cathedral',   branch: 'town',      modelKind: 'chapel_l1',      cost: { gold: 900, planks: 120, stone: 500 }, maxHp: 2400, workers: 0, radiusM: 7.2, footprintL5: { minX: -4.6, maxX: 4.6, minZ: -6.1, maxZ: 5.8 }, terrainReq: 'any', keepLevel: 3, unique: true, buildBuilderS: 240, maxLevel: 1, buildable: true },
+  townHall:    { id: 'townHall',    branch: 'town',      modelKind: 'market_l1',      cost: { gold: 1500, planks: 200, stone: 500, iron: 40 }, maxHp: 2600, workers: 0, radiusM: 6.8, footprintL5: { minX: -5.4, maxX: 5.4, minZ: -3.7, maxZ: 5.6 }, terrainReq: 'any', keepLevel: 4, unique: true, buildBuilderS: 240, maxLevel: 1, buildable: true },
+  manufactory: { id: 'manufactory', branch: 'town',      modelKind: 'smelter_l1',     cost: { gold: 2400, planks: 300, stone: 600, iron: 160 }, maxHp: 2800, workers: 0, radiusM: 7.2, footprintL5: { minX: -7.2, maxX: 5.9, minZ: -7.4, maxZ: 6.9 }, terrainReq: 'any', keepLevel: 5, unique: true, buildBuilderS: 300, maxLevel: 1, buildable: true },
+  woodcutter:  { id: 'woodcutter',  branch: 'materials', modelKind: 'woodcutter_l1',  cost: { gold: 30 }, maxHp: 250, workers: 1, radiusM: 5.2, footprintL5: { minX: -5.3, maxX: 5.2, minZ: -4.9, maxZ: 6.0 }, terrainReq: 'forest', terrainReqDistM: 26, anywhereOnMap: true, maxLevel: 5, buildable: true },
+  sawmill:     { id: 'sawmill',     branch: 'materials', modelKind: 'sawmill_l1',     cost: { gold: 60, timber: 30, stone: 10 }, maxHp: 300, workers: 1, radiusM: 6.0, footprintL5: { minX: -7.6, maxX: 4.8, minZ: -4.6, maxZ: 6.1 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 2 }, outputs: { planks: 2 }, cycleS: 6 } },
+  forester:    { id: 'forester',    branch: 'materials', modelKind: 'forester_l1',    cost: { gold: 35, timber: 10 }, maxHp: 250, workers: 1, radiusM: 5.2, footprintL5: { minX: -5.5, maxX: 5.0, minZ: -5.2, maxZ: 5.2 }, terrainReq: 'forest', terrainReqDistM: 26, maxLevel: 5, buildable: true },
+  hunter:      { id: 'hunter',      branch: 'food',      modelKind: 'hunter_l1',      cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 5.0, footprintL5: { minX: -5.3, maxX: 4.7, minZ: -5.3, maxZ: 4.5 }, terrainReq: 'forest', terrainReqDistM: 26, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { meat: 1, hides: 1 }, cycleS: 14 } },
+  quarry:      { id: 'quarry',      branch: 'materials', modelKind: 'quarry_l1',      cost: { gold: 40, timber: 10 }, maxHp: 300, workers: 1, radiusM: 5.6, footprintL5: { minX: -5.3, maxX: 5.4, minZ: -4.5, maxZ: 6.8 }, terrainReq: 'stone', terrainReqDistM: 15, anywhereOnMap: true, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { stone: 1 }, cycleS: 4.8 } },
+  farm:        { id: 'farm',        branch: 'food',      modelKind: 'farm_l1',        cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 5.8, footprintL5: { minX: -5.9, maxX: 5.7, minZ: -4.8, maxZ: 6.8 }, terrainReq: 'openRear', farmReachBonus: true, maxLevel: 5, buildable: true },
+  fisher:      { id: 'fisher',      branch: 'food',      modelKind: 'fisher_l1',      cost: { gold: 40, timber: 10 }, maxHp: 250, workers: 1, radiusM: 5.2, footprintL5: { minX: -5.2, maxX: 4.4, minZ: -5.1, maxZ: 5.8 }, terrainReq: 'lake', terrainReqDistM: 16, maxLevel: 5, buildable: true },
+  windmill:    { id: 'windmill',    branch: 'food',      modelKind: 'windmill_l1',    cost: { gold: 70, timber: 30 }, maxHp: 300, workers: 1, radiusM: 6.2, footprintL5: { minX: -7.8, maxX: 7.8, minZ: -5.9, maxZ: 6.4 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 2 }, outputs: { flour: 2 }, cycleS: 6 } },
+  bakery:      { id: 'bakery',      branch: 'food',      modelKind: 'bakery_l1',      cost: { gold: 50, timber: 15, stone: 5 }, maxHp: 300, workers: 1, radiusM: 5.4, footprintL5: { minX: -4.5, maxX: 6.8, minZ: -3.5, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { flour: 1 }, outputs: { bread: 1 }, cycleS: 5 } },
+  brewery:     { id: 'brewery',     branch: 'food',      modelKind: 'brewery_l1',     cost: { gold: 60, timber: 25, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.6, footprintL5: { minX: -5.6, maxX: 4.1, minZ: -4.6, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 2 }, outputs: { ale: 2 }, cycleS: 8 } },
+  pigFarm:     { id: 'pigFarm',     branch: 'food',      modelKind: 'pig_farm_l1',    cost: { gold: 60, timber: 20 }, maxHp: 250, workers: 1, radiusM: 5.8, footprintL5: { minX: -4.8, maxX: 4.8, minZ: -5.6, maxZ: 6.4 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 1 }, outputs: { meat: 2, hides: 1 }, cycleS: 12 } },
+  butcher:     { id: 'butcher',     branch: 'food',      modelKind: 'butcher_l1',     cost: { gold: 60, timber: 15, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.2, footprintL5: { minX: -3.7, maxX: 5.9, minZ: -3.1, maxZ: 6.6 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { meat: 1 }, outputs: { sausages: 1 }, cycleS: 5 } },
+  vineyard:    { id: 'vineyard',    branch: 'food',      modelKind: 'vineyard_l1',    cost: { gold: 70, timber: 20 }, maxHp: 250, workers: 1, radiusM: 5.2, footprintL5: { minX: -3.7, maxX: 4.1, minZ: -3.0, maxZ: 6.8 }, terrainReq: 'openRear', farmReachBonus: true, maxLevel: 5, buildable: true },
+  winery:      { id: 'winery',      branch: 'food',      modelKind: 'winery_l1',      cost: { gold: 90, timber: 20, stone: 20 }, maxHp: 300, workers: 1, radiusM: 5.8, footprintL5: { minX: -4.2, maxX: 7.3, minZ: -3.4, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grapes: 3 }, outputs: { wine: 2 }, cycleS: 12 } },
+  tannery:     { id: 'tannery',     branch: 'craft',     modelKind: 'tannery_l1',     cost: { gold: 60, timber: 15, stone: 10 }, maxHp: 300, workers: 1, radiusM: 5.2, footprintL5: { minX: -4.1, maxX: 5.1, minZ: -3.0, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { hides: 1 }, outputs: { leatherArmour: 1 }, cycleS: 8 } },
+  ironMine:    { id: 'ironMine',    branch: 'materials', modelKind: 'iron_mine_l1',   cost: { gold: 80, timber: 25 }, maxHp: 300, workers: 1, radiusM: 6.0, footprintL5: { minX: -5.5, maxX: 5.5, minZ: -5.6, maxZ: 6.8 }, terrainReq: 'ore', terrainReqDistM: 15, anywhereOnMap: true, maxLevel: 5, buildable: true, recipe: { inputs: {}, outputs: { ironOre: 1 }, cycleS: 6 } },
+  smelter:     { id: 'smelter',     branch: 'craft',     modelKind: 'smelter_l1',     cost: { gold: 90, timber: 20, stone: 30 }, maxHp: 350, workers: 1, radiusM: 6.0, footprintL5: { minX: -4.7, maxX: 5.0, minZ: -5.6, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1, ironOre: 2 }, outputs: { iron: 2 }, cycleS: 9 } },
+  smithy:      { id: 'smithy',      branch: 'craft',     modelKind: 'smithy_l1',      cost: { gold: 80, timber: 20, stone: 20 }, maxHp: 350, workers: 1, radiusM: 5.8, footprintL5: { minX: -4.8, maxX: 5.1, minZ: -5.9, maxZ: 6.5 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1, iron: 1 }, outputs: { weapons: 1 }, cycleS: 7 } },
+  armourer:    { id: 'armourer',    branch: 'craft',     modelKind: 'armourer_l1',    cost: { gold: 120, timber: 20, stone: 40 }, maxHp: 350, workers: 1, radiusM: 5.4, footprintL5: { minX: -4.2, maxX: 4.6, minZ: -3.6, maxZ: 6.8 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { iron: 2 }, outputs: { mail: 1 }, cycleS: 12 } },
+  fletcher:    { id: 'fletcher',    branch: 'craft',     modelKind: 'fletcher_l1',    cost: { gold: 60, timber: 20 }, maxHp: 250, workers: 1, radiusM: 5.2, footprintL5: { minX: -3.7, maxX: 4.7, minZ: -3.1, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { timber: 1 }, outputs: { bows: 1 }, cycleS: 8 } },
+  stable:      { id: 'stable',      branch: 'craft',     modelKind: 'stable_l1',      cost: { gold: 100, timber: 40, stone: 10 }, maxHp: 300, workers: 1, radiusM: 6.0, footprintL5: { minX: -4.6, maxX: 4.6, minZ: -5.6, maxZ: 6.8 }, terrainReq: 'any', maxLevel: 5, buildable: true, recipe: { inputs: { grain: 3 }, outputs: { horses: 1 }, cycleS: 25 } },
+  gunsmith:    { id: 'gunsmith',    branch: 'craft',     modelKind: 'smithy_l1',      cost: { gold: 160, planks: 30, stone: 40 }, maxHp: 400, workers: 1, radiusM: 5.6, footprintL5: { minX: -5.4, maxX: 4.5, minZ: -4.3, maxZ: 6.9 }, terrainReq: 'any', keepLevel: 4, buildBuilderS: 24, maxLevel: 5, buildable: true, recipe: { inputs: { iron: 1, timber: 1 }, outputs: { muskets: 1 }, cycleS: 10 } },
+  powderMill:  { id: 'powderMill',  branch: 'craft',     modelKind: 'windmill_l1',    cost: { gold: 140, planks: 30, stone: 30 }, maxHp: 300, workers: 1, radiusM: 6.4, footprintL5: { minX: -5.8, maxX: 4.9, minZ: -6.2, maxZ: 6.9 }, terrainReq: 'any', keepLevel: 4, buildBuilderS: 22, maxLevel: 5, buildable: true, recipe: { inputs: { timber: 2, stone: 1 }, outputs: { powder: 2 }, cycleS: 9 } },
+  barracks:    { id: 'barracks',    branch: 'military',  modelKind: 'barracks_l1',    cost: { gold: 100, timber: 30, stone: 30 }, maxHp: 450, workers: 0, radiusM: 6.5, footprintL5: { minX: -4.5, maxX: 5.4, minZ: -3.4, maxZ: 6.3 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  gunFoundry:  { id: 'gunFoundry',  branch: 'military',  modelKind: 'gun_foundry_l1', cost: { gold: 150, timber: 40, stone: 60 }, maxHp: 500, workers: 1, radiusM: 6.0, footprintL5: { minX: -3.8, maxX: 5.0, minZ: -4.5, maxZ: 6.9 }, terrainReq: 'any', maxLevel: 5, buildable: true },
+  watchtower:  { id: 'watchtower',  branch: 'military',  modelKind: 'watchtower_l1',  cost: { gold: 40, timber: 15, stone: 60 }, maxHp: 900, workers: 0, radiusM: 3.8, footprintL5: { minX: -3.1, maxX: 4.3, minZ: -3.1, maxZ: 3.9 }, terrainReq: 'any', anywhereOnMap: true, maxLevel: 5, buildable: true },
+  gate:        { id: 'gate',        branch: 'military',  modelKind: 'gate_l1',        cost: { timber: 20, stone: 12 }, maxHp: 400, workers: 0, radiusM: 3.2, footprintL5: { minX: -3.2, maxX: 3.2, minZ: -3.2, maxZ: 3.2 }, terrainReq: 'any', anywhereOnMap: true, maxLevel: 1, buildable: true },
+  ruin:        { id: 'ruin',        branch: 'town',      modelKind: 'ruin_house',     cost: {}, maxHp: 150, workers: 0, radiusM: 4.8, footprintL5: { minX: -4.6, maxX: 5.4, minZ: -4.6, maxZ: 5.7 }, terrainReq: 'any', maxLevel: 1, buildable: false },
+  campTent:    { id: 'campTent',    branch: 'military',  modelKind: 'camp_tent_l1',   cost: {}, maxHp: 220, workers: 0, radiusM: 3.8, footprintL5: { minX: -3.8, maxX: 3.8, minZ: -3.8, maxZ: 3.8 }, terrainReq: 'any', maxLevel: 1, buildable: false },
 };
+
+/** Returns the 4 world-space XZ corners of a building's reserved Level 5 bounding box (optionally padded outward by `padM`). */
+export function buildingFootprintL5Corners(
+  type: BuildingTypeId,
+  x: number,
+  z: number,
+  yawRad: number,
+  padM = 0,
+): readonly [readonly [number, number], readonly [number, number], readonly [number, number], readonly [number, number]] {
+  const fp = BUILDING_DEFS[type].footprintL5;
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  const minX = fp.minX - padM;
+  const maxX = fp.maxX + padM;
+  const minZ = fp.minZ - padM;
+  const maxZ = fp.maxZ + padM;
+  return [
+    [x + minX * c + minZ * s, z - minX * s + minZ * c],
+    [x + maxX * c + minZ * s, z - maxX * s + minZ * c],
+    [x + maxX * c + maxZ * s, z - maxX * s + maxZ * c],
+    [x + minX * c + maxZ * s, z - minX * s + maxZ * c],
+  ];
+}
+
+/** Returns the world-space center and circumradius of a building's reserved Level 5 bounding box. */
+export function buildingFootprintL5CenterAndRadius(
+  type: BuildingTypeId,
+  x: number,
+  z: number,
+  yawRad: number,
+): { readonly cx: number; readonly cz: number; readonly radiusM: number; readonly halfW: number; readonly halfD: number } {
+  const fp = BUILDING_DEFS[type].footprintL5;
+  const lx = (fp.minX + fp.maxX) * 0.5;
+  const lz = (fp.minZ + fp.maxZ) * 0.5;
+  const halfW = (fp.maxX - fp.minX) * 0.5;
+  const halfD = (fp.maxZ - fp.minZ) * 0.5;
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  return {
+    cx: x + lx * c + lz * s,
+    cz: z - lx * s + lz * c,
+    radiusM: Math.hypot(halfW, halfD),
+    halfW,
+    halfD,
+  };
+}
+
+/**
+ * Exact 2D Separating Axis Theorem (SAT) overlap test between two buildings' rotated maximum Level 5 footprints,
+ * padded by `clearanceM` so buildings placed at Level 1 can NEVER clip into each other when upgraded to Level 5
+ * at any rotation angle.
+ */
+export function buildingsOverlapAtMaxLevel(
+  typeA: BuildingTypeId,
+  ax: number,
+  az: number,
+  yawA: number,
+  typeB: BuildingTypeId,
+  bx: number,
+  bz: number,
+  yawB: number,
+  clearanceM: number = ECONOMY.minBuildingClearanceM,
+): boolean {
+  const halfPad = clearanceM * 0.5;
+  const ca = buildingFootprintL5Corners(typeA, ax, az, yawA, halfPad);
+  const cb = buildingFootprintL5Corners(typeB, bx, bz, yawB, halfPad);
+  const cosA = Math.cos(yawA);
+  const sinA = Math.sin(yawA);
+  const cosB = Math.cos(yawB);
+  const sinB = Math.sin(yawB);
+  const axes: readonly (readonly [number, number])[] = [
+    [cosA, -sinA],
+    [sinA, cosA],
+    [cosB, -sinB],
+    [sinB, cosB],
+  ];
+  for (let i = 0; i < 4; i++) {
+    const [nx, nz] = axes[i]!;
+    let aMin = Infinity;
+    let aMax = -Infinity;
+    for (let j = 0; j < 4; j++) {
+      const p = ca[j]!;
+      const d = p[0] * nx + p[1] * nz;
+      if (d < aMin) aMin = d;
+      if (d > aMax) aMax = d;
+    }
+    let bMin = Infinity;
+    let bMax = -Infinity;
+    for (let j = 0; j < 4; j++) {
+      const p = cb[j]!;
+      const d = p[0] * nx + p[1] * nz;
+      if (d < bMin) bMin = d;
+      if (d > bMax) bMax = d;
+    }
+    if (aMax <= bMin || bMax <= aMin) return false;
+  }
+  return true;
+}
+
+/** O(1) rotated local-space point-in-box check against a building's reserved Level 5 footprint padded by `padM`. */
+export function pointNearBuildingFootprintL5(
+  type: BuildingTypeId,
+  bx: number,
+  bz: number,
+  yawRad: number,
+  px: number,
+  pz: number,
+  padM = 0,
+): boolean {
+  const fp = BUILDING_DEFS[type].footprintL5;
+  const dx = px - bx;
+  const dz = pz - bz;
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  const lx = dx * c - dz * s;
+  const lz = dx * s + dz * c;
+  return lx >= fp.minX - padM && lx <= fp.maxX + padM && lz >= fp.minZ - padM && lz <= fp.maxZ + padM;
+}
 
 /** Military equipment goods produced by order-regulated armament workshops (started at 0 orders, ordered via Barracks). */
 export const EQUIPMENT_GOODS: readonly GoodId[] = [

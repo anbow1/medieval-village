@@ -59,7 +59,7 @@ describe('Marchland Street Network, Free Dirt Tracks & Head-On Cart Spacing', ()
       type: 'placeBuilding',
       side: 0,
       buildingType: 'watchtower',
-      x: keep.x + 56,
+      x: keep.x + 64,
       z: keep.z + 34,
       yawRad: Math.PI, // facing -Z toward road
     });
@@ -74,7 +74,7 @@ describe('Marchland Street Network, Free Dirt Tracks & Head-On Cart Spacing', ()
     const midZ = (track.z0 + track.z1) * 0.5;
     expect(sim.nav.speedMultiplierAt(midX, midZ)).toBeCloseTo(ECONOMY.trackSpeedMultiplier, 5);
     // Paved road keeps 1.4x speed even where the dirt track meets it
-    expect(sim.nav.speedMultiplierAt(keep.x + 56, keep.z)).toBeCloseTo(ECONOMY.roadSpeedMultiplier, 5);
+    expect(sim.nav.speedMultiplierAt(keep.x + 64, keep.z)).toBeCloseTo(ECONOMY.roadSpeedMultiplier, 5);
 
     // Place a Well right across the middle of the dirt track -> track is pruned cleanly!
     const cutRes = sim.execute({

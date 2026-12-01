@@ -56,7 +56,7 @@ describe('Three Lords (triangle) 860x860 m map & 3-way Skirmish rules', () => {
 
     // Give Side 1 a regiment and a house, then destroy Side 1's Keep
     spawnRegiment(sim.state, 1, 'swordsmen', k1.x + 15, k1.z, 0);
-    const hRes = sim.execute({ type: 'placeBuilding', side: 1, buildingType: 'house', x: k1.x - 18, z: k1.z, yawRad: 0 });
+    const hRes = sim.execute({ type: 'placeBuilding', side: 1, buildingType: 'house', x: k1.x - 22, z: k1.z, yawRad: 0 });
     expect(hRes.ok).toBe(true);
     const s1House = sim.state.buildings.find((b) => b.id === hRes.createdId)!;
     s1House.buildProgress = 1;

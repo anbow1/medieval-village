@@ -191,12 +191,12 @@ function findLegalSiteForBuilding(
     return null;
   }
 
-  // Grid-based town planner: leaves axial streets (|dx| < 8 or |dz| < 8) open, groups related buildings by sector,
-  // and aligns every building entrance orthogonally toward the nearest street!
-  const stepM = 12;
+  // Grid-based town planner: leaves axial streets (|dx| < 8 or |dz| < 8) open, spaces lots cleanly outside
+  // Keep L5's footprint for fast logistics, groups related buildings by sector, and faces doorways onto the street!
+  const stepM = 14;
   const isFarm = bType === 'farm' || bType === 'vineyard';
-  const minR = isFarm ? 24 : 12;
-  const maxR = isFarm ? 96 : 72;
+  const minR = isFarm ? 26 : 19;
+  const maxR = isFarm ? 104 : 84;
   const frontSign = keepX <= 0 ? 1 : -1;
 
   // Preferred sector direction per building branch so related chains cluster together

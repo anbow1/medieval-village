@@ -402,7 +402,7 @@ function expandDetailedOpenings(specs: readonly PartBox[]): PartBox[] {
     // 1. Windows: leaded glass panes + upper-floor warm tavern windows (skip long roof skylights)
     const isWindow =
       (baseMat === 'glass' && span <= 2.2) ||
-      (baseMat === 'ember' && s.y >= 1.8 && span <= 1.2 && s.h >= 0.75);
+      (baseMat === 'ember' && s.y >= 1.45 && span <= 1.2 && s.h >= 0.75);
     if (isWindow) {
       const frameMat = s.h >= 1.4 ? 'ashlar#d6cfc2' : 'beam#573f28';
       const sillMat = s.h >= 1.3 ? 'ashlar#ded8cb' : 'beam#4d3722';
@@ -2153,7 +2153,7 @@ export async function loadMarchlandBuildingLevels(
   let cursor = 0;
   let done = 0;
   const total = jobs.length;
-  const concurrency = quality === 'low' ? 3 : 6;
+  const concurrency = quality === 'low' ? 4 : 12;
   const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
     Promise.race([
       p,
@@ -2278,6 +2278,160 @@ export async function loadMarchlandBuildingLevels(
     }
   }
 
+  /** Enriches house_1..3 & house_1b..3b facades (side walls, back walls, upper storeys & gable attics) with mullioned, shuttered windows so towns look warm and residential instead of blank warehouses. */
+  const buildHouseExtraWindows = (key: MarchlandBuildingLevelKey): PartBox[] => {
+    const winZ = (x: number, y: number, z: number, w = 0.88, h = 1.0, warm = false): PartBox => ({
+      kind: 'box',
+      w,
+      h,
+      d: 0.16,
+      x,
+      y,
+      z,
+      mat: warm ? 'ember#d8903a' : 'glass#2c4154',
+    });
+    const winX = (x: number, y: number, z: number, d = 0.88, h = 1.0, warm = false): PartBox => ({
+      kind: 'box',
+      w: 0.16,
+      h,
+      d,
+      x,
+      y,
+      z,
+      mat: warm ? 'ember#d8903a' : 'glass#2c4154',
+    });
+    switch (key) {
+      case 'house_1':
+        return [
+          winX(-3.54, 1.75, -1.05, 0.84, 0.94),
+          winX(-3.54, 1.75, 1.05, 0.84, 0.94, true),
+          winX(3.54, 1.75, -1.05, 0.84, 0.94),
+          winX(3.54, 1.75, 1.05, 0.84, 0.94),
+          winX(-3.54, 3.85, 0.0, 0.78, 0.86),
+          winX(3.54, 3.85, 0.0, 0.78, 0.86, true),
+          winZ(-1.65, 1.75, -2.54, 0.86, 0.94),
+          winZ(0.0, 1.75, -2.54, 0.86, 0.94),
+          winZ(1.65, 1.75, -2.54, 0.86, 0.94),
+        ];
+      case 'house_2':
+        return [
+          winX(-3.86, 1.75, -1.15, 0.86, 0.98),
+          winX(-3.86, 1.75, 1.15, 0.86, 0.98),
+          winX(3.86, 1.75, -1.15, 0.86, 0.98),
+          winX(3.86, 1.75, 1.15, 0.86, 0.98, true),
+          winX(-3.86, 4.15, -0.82, 0.82, 0.94),
+          winX(-3.86, 4.15, 0.82, 0.82, 0.94, true),
+          winX(3.86, 4.15, -0.82, 0.82, 0.94),
+          winX(3.86, 4.15, 0.82, 0.82, 0.94),
+          winZ(-2.25, 1.75, -2.76, 0.86, 0.98),
+          winZ(0.0, 1.75, -2.76, 0.86, 0.98),
+          winZ(2.25, 1.75, -2.76, 0.86, 0.98),
+        ];
+      case 'house_3':
+        return [
+          // Side walls: ground + 2nd floor + tall gable attic
+          winX(-3.88, 1.80, -1.15, 0.88, 1.02),
+          winX(-3.88, 1.80, 1.15, 0.88, 1.02),
+          winX(3.88, 1.80, -1.15, 0.88, 1.02),
+          winX(3.88, 1.80, 1.15, 0.88, 1.02),
+          winX(-3.88, 4.25, -1.20, 0.90, 1.06, true),
+          winX(-3.88, 4.25, 1.20, 0.90, 1.06),
+          winX(3.88, 4.25, -1.20, 0.90, 1.06),
+          winX(3.88, 4.25, 1.20, 0.90, 1.06, true),
+          winX(-3.88, 6.45, -0.85, 0.82, 0.94),
+          winX(-3.88, 6.45, 0.85, 0.82, 0.94),
+          winX(3.88, 6.45, -0.85, 0.82, 0.94),
+          winX(3.88, 6.45, 0.85, 0.82, 0.94, true),
+          // Front right 2nd floor matching window + full rear facade
+          winZ(2.20, 4.25, 3.02, 0.90, 1.06, true),
+          winZ(-2.15, 1.80, -2.76, 0.88, 1.02),
+          winZ(0.0, 1.80, -2.76, 0.88, 1.02),
+          winZ(2.15, 1.80, -2.76, 0.88, 1.02),
+          winZ(-2.25, 4.25, -3.02, 0.90, 1.06),
+          winZ(0.0, 4.25, -3.02, 0.90, 1.06, true),
+          winZ(2.25, 4.25, -3.02, 0.90, 1.06),
+        ];
+      case 'house_1b':
+        return [
+          winZ(0.0, 3.75, 3.56, 0.80, 0.88, true),
+          winZ(-1.10, 1.65, -3.56, 0.84, 0.94),
+          winZ(1.10, 1.65, -3.56, 0.84, 0.94),
+          winZ(0.0, 3.75, -3.56, 0.80, 0.88),
+          winX(-2.64, 1.65, -2.05, 0.84, 0.94),
+          winX(-2.64, 1.65, 0.0, 0.84, 0.94, true),
+          winX(-2.64, 1.65, 2.05, 0.84, 0.94),
+          winX(2.64, 1.65, -2.05, 0.84, 0.94),
+          winX(2.64, 1.65, 0.0, 0.84, 0.94),
+          winX(2.64, 1.65, 2.05, 0.84, 0.94, true),
+        ];
+      case 'house_2b':
+        return [
+          winZ(-0.82, 6.35, 3.88, 0.80, 0.90, true),
+          winZ(0.82, 6.35, 3.88, 0.80, 0.90),
+          winZ(-1.25, 1.70, -3.88, 0.86, 0.98),
+          winZ(1.25, 1.70, -3.88, 0.86, 0.98),
+          winZ(-1.25, 4.15, -3.88, 0.88, 1.02, true),
+          winZ(1.25, 4.15, -3.88, 0.88, 1.02),
+          winZ(-0.82, 6.35, -3.88, 0.80, 0.90),
+          winZ(0.82, 6.35, -3.88, 0.80, 0.90),
+          // Long side walls: 3 ground + 3 upper-floor windows per side
+          forSide(-2.88, 1.70, -2.35),
+          forSide(-2.88, 1.70, 0.0),
+          forSide(-2.88, 1.70, 2.35),
+          forSide(2.88, 1.70, -2.35),
+          forSide(2.88, 1.70, 0.0),
+          forSide(2.88, 1.70, 2.35),
+          forSide(-2.88, 4.15, -2.35),
+          forSide(-2.88, 4.15, 0.0, true),
+          forSide(-2.88, 4.15, 2.35),
+          forSide(2.88, 4.15, -2.35),
+          forSide(2.88, 4.15, 0.0, true),
+          forSide(2.88, 4.15, 2.35),
+        ];
+      case 'house_3b':
+        return [
+          // Front 2nd floor right + 3rd floor twin windows + front gable attic twin windows
+          winZ(1.55, 4.15, 4.08, 0.88, 1.04, true),
+          winZ(-1.65, 6.20, 4.24, 0.90, 1.06),
+          winZ(1.65, 6.20, 4.24, 0.90, 1.06, true),
+          winZ(-0.90, 8.40, 4.34, 0.82, 0.94, true),
+          winZ(0.90, 8.40, 4.34, 0.82, 0.94),
+          // Back facade (all 3 storeys + attic)
+          winZ(-1.25, 1.65, -3.88, 0.86, 0.98),
+          winZ(1.25, 1.65, -3.88, 0.86, 0.98),
+          winZ(-1.35, 4.15, -3.88, 0.88, 1.02),
+          winZ(1.35, 4.15, -3.88, 0.88, 1.02, true),
+          winZ(-1.70, 6.20, -3.88, 0.88, 1.04),
+          winZ(0.0, 6.20, -3.88, 0.88, 1.04, true),
+          winZ(1.70, 6.20, -3.88, 0.88, 1.04),
+          winZ(0.0, 8.40, -3.88, 0.82, 0.94),
+          // Long side walls across ALL 3 storeys (breaks up the blank timber-framed warehouse look!)
+          winX(-2.88, 1.60, -2.40, 0.86, 0.96),
+          winX(-2.88, 1.60, 0.0, 0.86, 0.96),
+          winX(-2.88, 1.60, 2.40, 0.86, 0.96),
+          winX(2.88, 1.45, -2.05, 0.84, 0.84),
+          winX(2.88, 1.45, 0.55, 0.84, 0.84),
+          winX(-3.02, 4.15, -2.45, 0.88, 1.04),
+          winX(-3.02, 4.15, 0.0, 0.88, 1.04, true),
+          winX(-3.02, 4.15, 2.45, 0.88, 1.04),
+          winX(3.02, 4.15, -2.45, 0.88, 1.04, true),
+          winX(3.02, 4.15, 0.0, 0.88, 1.04),
+          winX(3.02, 4.15, 2.45, 0.88, 1.04, true),
+          winX(-3.22, 6.20, -2.45, 0.90, 1.06),
+          winX(-3.22, 6.20, 0.0, 0.90, 1.06),
+          winX(-3.22, 6.20, 2.45, 0.90, 1.06, true),
+          winX(3.22, 6.20, -2.45, 0.90, 1.06),
+          winX(3.22, 6.20, 0.0, 0.90, 1.06, true),
+          winX(3.22, 6.20, 2.45, 0.90, 1.06),
+        ];
+      default:
+        return [];
+    }
+    function forSide(x: number, y: number, z: number, warm = false): PartBox {
+      return winX(x, y, z, 0.88, 1.02, warm);
+    }
+  };
+
   const worker = async (): Promise<void> => {
     while (cursor < jobs.length) {
       const job = jobs[cursor++]!;
@@ -2292,6 +2446,10 @@ export async function loadMarchlandBuildingLevels(
           const yardParts = buildYardSignatureProps(job.bType, frontZ);
           if (yardParts.length > 0) {
             extras.push(buildProceduralBuildingGeometry(yardParts));
+          }
+          const houseWins = buildHouseExtraWindows(job.key);
+          if (houseWins.length > 0) {
+            extras.push(buildProceduralBuildingGeometry(houseWins));
           }
           extras.push(...buildArmyYardPropGeos(job.bType, frontZ, props));
           geo = mergeExtraGeometries(geo, extras);
@@ -2313,19 +2471,24 @@ export async function loadMarchlandBuildingLevels(
     }
   };
 
-  await Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
+  const basePoolPromise = Promise.all(Array.from({ length: Math.min(concurrency, jobs.length) }, () => worker()));
 
-  // Load second house variant (`house_1b..3b.glb` so alternating town cottages have varied silhouettes, Marchland e39a199)
+  // Load second house variant (`house_1b..3b.glb`) concurrently with base GLBs!
   const houseAltLevels: readonly (1 | 2 | 3)[] = quality === 'low' ? [1] : [1, 2, 3];
-  await Promise.all(
+  const houseAltPromise = Promise.all(
     houseAltLevels.map(async (lvl) => {
       try {
         const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/house_${lvl}b.glb`), 12000);
-        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+        let geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
         if (geo) {
+          const altKey = `house_${lvl}b` as MarchlandBuildingLevelKey;
+          const altWins = buildHouseExtraWindows(altKey);
+          if (altWins.length > 0) {
+            geo = mergeExtraGeometries(geo, [buildProceduralBuildingGeometry(altWins)]);
+          }
           geo.computeBoundingBox();
           geo.computeBoundingSphere();
-          result.set(`house_${lvl}b` as MarchlandBuildingLevelKey, geo);
+          result.set(altKey, geo);
         }
         gltf.scene.traverse((o) => {
           if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
@@ -2336,8 +2499,7 @@ export async function loadMarchlandBuildingLevels(
     }),
   );
 
-  // Load Era 2 & Era 3 front machine attachments (`*_4.glb` / `*_5.glb`: lanterns, cranes, pumps, steam engines)
-  // and merge them onto each building's L3 (or L1 on low) base so upgraded L4/L5 town buildings show era props!
+  // Download Era 2 & Era 3 front machine attachments (`*_4.glb` / `*_5.glb`) concurrently, then merge onto L3/L1 bases!
   const FRONT_SKIP = new Set<string>(['smithy', 'tower']);
   const LOW_FRONT_ALLOW = new Set<BuildingTypeId>([
     'house',
@@ -2356,12 +2518,11 @@ export async function loadMarchlandBuildingLevels(
     if (quality === 'low' && !LOW_FRONT_ALLOW.has(bType)) continue;
     frontJobs.push({ bType, prefix, lvl: 4 }, { bType, prefix, lvl: 5 });
   }
+  const frontGeos = new Map<string, { bType: BuildingTypeId; lvl: 4 | 5; geo: BufferGeometry }>();
   let fCursor = 0;
   const frontWorker = async (): Promise<void> => {
     while (fCursor < frontJobs.length) {
       const fj = frontJobs[fCursor++]!;
-      const base = result.get(`${fj.bType}_3` as MarchlandBuildingLevelKey) ?? result.get(`${fj.bType}_1` as MarchlandBuildingLevelKey);
-      if (!base) continue;
       try {
         const gltf = await withTimeout(loader.loadGlb(`assets/marchland/buildings/${fj.prefix}_${fj.lvl}.glb`), 12000);
         const frontGeo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
@@ -2369,71 +2530,52 @@ export async function loadMarchlandBuildingLevels(
           if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
         });
         if (frontGeo) {
-          const merged = mergeGeometries([base.clone(), frontGeo], false);
-          if (merged) {
-            merged.computeBoundingBox();
-            merged.computeBoundingSphere();
-            result.set(`${fj.bType}_${fj.lvl}` as MarchlandBuildingLevelKey, merged);
-          }
-          // Also compose alternate house L4b/L5b with the era front!
-          if (fj.bType === 'house') {
-            const altBase = result.get('house_3b') ?? result.get('house_1b');
-            if (altBase) {
-              const mergedAlt = mergeGeometries([altBase.clone(), frontGeo.clone()], false);
-              if (mergedAlt) {
-                mergedAlt.computeBoundingBox();
-                mergedAlt.computeBoundingSphere();
-                result.set(`house_${fj.lvl}b` as MarchlandBuildingLevelKey, mergedAlt);
-              }
-            }
-          }
-          frontGeo.dispose();
+          frontGeos.set(`${fj.bType}_${fj.lvl}`, { bType: fj.bType, lvl: fj.lvl, geo: frontGeo });
         }
       } catch {
         // Gracefully fall back to L3 base
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, frontJobs.length) }, () => frontWorker()));
+  const frontPoolPromise = Promise.all(
+    Array.from({ length: Math.min(Math.max(2, Math.floor(concurrency * 0.5)), frontJobs.length) }, () => frontWorker()),
+  );
 
-  // Load invader's palisaded war camp (`camp_1.glb`, 52 m ring for Campaign Missions 1-2, Marchland e39a199)
-  try {
-    const campGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/camp_1.glb'), 12000);
-    const campGeo = convertMarchlandGlbToBuildingGeometry(campGltf.scene, 'all');
-    if (campGeo) {
-      campGeo.computeBoundingBox();
-      campGeo.computeBoundingSphere();
-      result.set(INVADER_CAMP_KEY, campGeo);
+  // Download camp, wall, Keep L1..L5, and Fortress Donżon concurrently in the same wave!
+  const campPromise = (async () => {
+    try {
+      const campGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/camp_1.glb'), 12000);
+      const campGeo = convertMarchlandGlbToBuildingGeometry(campGltf.scene, 'all');
+      if (campGeo) {
+        campGeo.computeBoundingBox();
+        campGeo.computeBoundingSphere();
+        result.set(INVADER_CAMP_KEY, campGeo);
+      }
+      campGltf.scene.traverse((o) => {
+        if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+      });
+    } catch {
+      // Optional campaign camp prop
     }
-    campGltf.scene.traverse((o) => {
-      if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-    });
-  } catch {
-    // Optional campaign camp prop
-  }
+  })();
 
-  // Load sculpted stone curtain wall segment (LucasPresoto `wall.glb`, exact 2.08 m cell + 2 m slope plinth!)
-  try {
-    const wallGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/wall.glb'), 12000);
-    const wallGeo = convertMarchlandGlbToBuildingGeometry(wallGltf.scene, 'all');
-    if (wallGeo) {
-      wallGeo.computeBoundingBox();
-      wallGeo.computeBoundingSphere();
-      result.set(WALL_SEGMENT_KEY, wallGeo);
+  const wallPromise = (async () => {
+    try {
+      const wallGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/wall.glb'), 12000);
+      const wallGeo = convertMarchlandGlbToBuildingGeometry(wallGltf.scene, 'all');
+      if (wallGeo) {
+        wallGeo.computeBoundingBox();
+        wallGeo.computeBoundingSphere();
+        result.set(WALL_SEGMENT_KEY, wallGeo);
+      }
+      wallGltf.scene.traverse((o) => {
+        if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+      });
+    } catch {
+      // Fall back gracefully to base wall_segment_lod0.glb
     }
-    wallGltf.scene.traverse((o) => {
-      if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-    });
-  } catch {
-    // Fall back gracefully to base wall_segment_lod0.glb
-  }
+  })();
 
-  // Load Marchland Blender Keep progression across ALL presets:
-  //   - L1: keepkit_1.glb (timber gród on mound behind palisade)
-  //   - L2: keepkit_2.glb (stone tower keep inside rubble ring wall)
-  //   - L3: keep_1.glb (Buckstone Castle — inner stone castle)
-  //   - L4: keep_1.glb + keepkit_4.glb (inner castle wrapped in front by Early Modern gun towers & curtain wall)
-  //   - L5: keep_1.glb + keepkit_5.glb (inner castle ringed by 4-tower wall & 19th-century corner bastions)
   const KEEP_CASTLE_SCALE = 0.58;
   const loadNativeKeepGeo = async (file: string, scale: number): Promise<BufferGeometry | null> => {
     try {
@@ -2452,13 +2594,78 @@ export async function loadMarchlandBuildingLevels(
     }
   };
 
-  const [k1Geo, k2Geo, k3Geo, outer4Geo, outer5Geo] = await Promise.all([
+  const keepPromise = Promise.all([
     loadNativeKeepGeo('keepkit_1.glb', 0.74),
     loadNativeKeepGeo('keepkit_2.glb', 0.76),
     loadNativeKeepGeo('keep_1.glb', KEEP_CASTLE_SCALE),
     loadNativeKeepGeo('keepkit_4.glb', KEEP_CASTLE_SCALE),
     loadNativeKeepGeo('keepkit_5.glb', KEEP_CASTLE_SCALE),
   ]);
+
+  const fortressPromise =
+    quality === 'high'
+      ? (async () => {
+          try {
+            const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);
+            const fortGeo = convertMarchlandGlbToBuildingGeometry(fortGltf.scene, 'all');
+            if (fortGeo) {
+              const donjon = cutOutGeometryXZ(fortGeo, { minX: -19, maxX: 18, minZ: -46, maxZ: -8 });
+              fortGeo.dispose();
+              if (donjon) {
+                donjon.computeBoundingBox();
+                const bb = donjon.boundingBox!;
+                const cx = (bb.min.x + bb.max.x) * 0.5;
+                const cz = (bb.min.z + bb.max.z) * 0.5;
+                donjon.translate(-cx, -bb.min.y, -cz);
+                donjon.scale(0.52, 0.52, 0.52);
+                donjon.computeBoundingBox();
+                donjon.computeBoundingSphere();
+                result.set(FORTRESS_DONZON_KEY, donjon);
+              }
+            }
+            fortGltf.scene.traverse((o) => {
+              if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+            });
+          } catch {
+            // Keep base fortress_donzon_lod0.glb fallback
+          }
+        })()
+      : Promise.resolve();
+
+  const [, , , , , [k1Geo, k2Geo, k3Geo, outer4Geo, outer5Geo]] = await Promise.all([
+    basePoolPromise,
+    houseAltPromise,
+    frontPoolPromise,
+    campPromise,
+    wallPromise,
+    keepPromise,
+    fortressPromise,
+  ]);
+
+  // Compose Era 2 & Era 3 front attachments onto each building's L3 (or L1 on low) base
+  for (const { bType, lvl, geo: frontGeo } of frontGeos.values()) {
+    const base = result.get(`${bType}_3` as MarchlandBuildingLevelKey) ?? result.get(`${bType}_1` as MarchlandBuildingLevelKey);
+    if (base) {
+      const merged = mergeGeometries([base.clone(), frontGeo], false);
+      if (merged) {
+        merged.computeBoundingBox();
+        merged.computeBoundingSphere();
+        result.set(`${bType}_${lvl}` as MarchlandBuildingLevelKey, merged);
+      }
+      if (bType === 'house') {
+        const altBase = result.get('house_3b') ?? result.get('house_1b');
+        if (altBase) {
+          const mergedAlt = mergeGeometries([altBase.clone(), frontGeo.clone()], false);
+          if (mergedAlt) {
+            mergedAlt.computeBoundingBox();
+            mergedAlt.computeBoundingSphere();
+            result.set(`house_${lvl}b` as MarchlandBuildingLevelKey, mergedAlt);
+          }
+        }
+      }
+    }
+    frontGeo.dispose();
+  }
 
   if (k1Geo) result.set('keep_1', k1Geo);
   if (k2Geo) result.set('keep_2', k2Geo);
@@ -2487,34 +2694,6 @@ export async function loadMarchlandBuildingLevels(
     }
   } else if (outer5Geo) {
     result.set('keep_5', outer5Geo);
-  }
-
-  // On `high` quality, also load Medieval Castle Donżon (`fortress_1.glb`) for Mission 5–6!
-  if (quality === 'high') {
-    try {
-      const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);
-      const fortGeo = convertMarchlandGlbToBuildingGeometry(fortGltf.scene, 'all');
-      if (fortGeo) {
-        const donjon = cutOutGeometryXZ(fortGeo, { minX: -19, maxX: 18, minZ: -46, maxZ: -8 });
-        fortGeo.dispose();
-        if (donjon) {
-          donjon.computeBoundingBox();
-          const bb = donjon.boundingBox!;
-          const cx = (bb.min.x + bb.max.x) * 0.5;
-          const cz = (bb.min.z + bb.max.z) * 0.5;
-          donjon.translate(-cx, -bb.min.y, -cz);
-          donjon.scale(0.52, 0.52, 0.52);
-          donjon.computeBoundingBox();
-          donjon.computeBoundingSphere();
-          result.set(FORTRESS_DONZON_KEY, donjon);
-        }
-      }
-      fortGltf.scene.traverse((o) => {
-        if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
-      });
-    } catch {
-      // Keep base fortress_donzon_lod0.glb fallback
-    }
   }
 
   return result;

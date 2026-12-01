@@ -52,7 +52,7 @@ import {
 } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
-import { BUILDING_DEFS, COMBAT, GUNS, STANCES, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
+import { BUILDING_DEFS, buildingFootprintL5CenterAndRadius, COMBAT, GUNS, STANCES, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
 import type { FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
 import { computeFormationSlotOffset, countAliveSoldiers } from '../sim/combat.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
@@ -903,13 +903,19 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         for (const s of reg.soldiers) {
           if (!s.alive || cannonCount >= 24) continue;
           const y = heightAt(s.x, s.z);
+          const isMortar = reg.unitType === 'mortar';
+          const isModernGun = reg.unitType === 'fieldGuns' || reg.unitType === 'horseGuns';
           TEMP_POS.set(s.x, y, s.z);
-          TEMP_EULER.set(reg.unitType === 'mortar' ? -0.52 : -0.05, s.yawRad + limberFlip, 0, 'YXZ');
+          TEMP_EULER.set(isMortar ? -0.52 : -0.05, s.yawRad + limberFlip, 0, 'YXZ');
           TEMP_QUAT.setFromEuler(TEMP_EULER);
-          TEMP_SCALE.set(reg.unitType === 'mortar' ? 1.15 : 1.0, 1.0, reg.unitType === 'mortar' ? 0.72 : 1.0);
+          TEMP_SCALE.set(
+            isMortar ? 1.15 : isModernGun ? 0.92 : 1.0,
+            isModernGun ? 1.12 : 1.0,
+            isMortar ? 0.72 : isModernGun ? 1.24 : 1.0,
+          );
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           cannonMesh.setMatrixAt(cannonCount, TEMP_MAT);
-          cannonMesh.setColorAt(cannonCount, reg.unitType === 'mortar' ? COL_IRON : COL_BRONZE);
+          cannonMesh.setColorAt(cannonCount, isMortar || isModernGun ? COL_IRON : COL_BRONZE);
           cannonCount++;
         }
       }
@@ -1005,12 +1011,13 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       bannerCounts[bSide] = bIdx + 1;
     }
 
-    // Selected building ring
+    // Selected building ring (sized to full reserved Level 5 footprint so it never clips L5 walls/machines!)
     if (selectedBuildingId !== null && ringCount < 256) {
       const sb = state.buildings.find((b) => b.id === selectedBuildingId && b.hp > 0);
       if (sb) {
-        const rad = BUILDING_DEFS[sb.type].radiusM + 1.4;
-        TEMP_POS.set(sb.x, heightAt(sb.x, sb.z) + 0.14, sb.z);
+        const l5 = buildingFootprintL5CenterAndRadius(sb.type, sb.x, sb.z, sb.yawRad);
+        const rad = l5.radiusM + 0.55;
+        TEMP_POS.set(l5.cx, heightAt(l5.cx, l5.cz) + 0.14, l5.cz);
         TEMP_QUAT.identity();
         TEMP_SCALE.set(rad, 1, rad);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
@@ -1099,21 +1106,23 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
           ringCount++;
         }
       } else {
-        const rad = placementGhost.buildingType ? BUILDING_DEFS[placementGhost.buildingType].radiusM : 3.4;
-        TEMP_POS.set(placementGhost.x, heightAt(placementGhost.x, placementGhost.z) + 0.18, placementGhost.z);
+        const bType = placementGhost.buildingType ?? 'gate';
+        const l5 = buildingFootprintL5CenterAndRadius(bType, placementGhost.x, placementGhost.z, placementGhost.yawRad);
+        const fp = BUILDING_DEFS[bType].footprintL5;
+        TEMP_POS.set(l5.cx, heightAt(l5.cx, l5.cz) + 0.18, l5.cz);
         TEMP_QUAT.identity();
-        TEMP_SCALE.set(rad, 1, rad);
+        TEMP_SCALE.set(l5.radiusM, 1, l5.radiusM);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         ringMesh.setMatrixAt(ringCount, TEMP_MAT);
         ringMesh.setColorAt(ringCount, col);
         ringCount++;
 
-        // Front entrance / doorway apron ring pointing out the building's doorway direction (+Z local rotated by yawRad)!
+        // Front entrance / doorway apron ring pointing out beyond the building's Level 5 front edge (+Z local rotated by yawRad)!
         if (ringCount < 256) {
           const fx = Math.sin(placementGhost.yawRad);
           const fz = Math.cos(placementGhost.yawRad);
-          const ex = placementGhost.x + fx * (rad + 1.45);
-          const ez = placementGhost.z + fz * (rad + 1.45);
+          const ex = placementGhost.x + fx * (fp.maxZ + 1.45);
+          const ez = placementGhost.z + fz * (fp.maxZ + 1.45);
           TEMP_POS.set(ex, heightAt(ex, ez) + 0.20, ez);
           TEMP_QUAT.identity();
           TEMP_SCALE.set(1.25, 1, 1.25);
@@ -1175,7 +1184,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     }
 
     // Helper drawing a bold 4-piece 3D Entrance / Doorway Direction Arrow (threshold bar + shaft + twin chevron wings)
-    const pushEntranceDirectionArrow = (bx: number, bz: number, yawRad: number, radM: number, arrowCol: Color) => {
+    const pushEntranceDirectionArrow = (bx: number, bz: number, yawRad: number, frontEdgeM: number, arrowCol: Color) => {
       if (crateCount + 4 > 140) return;
       const fx = Math.sin(yawRad);
       const fz = Math.cos(yawRad);
@@ -1183,8 +1192,8 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       const rz = -Math.sin(yawRad);
 
       // 1) Wide doorway threshold bar right across the front entrance (+Z local)
-      const tx = bx + fx * (radM * 0.86);
-      const tz = bz + fz * (radM * 0.86);
+      const tx = bx + fx * (frontEdgeM * 0.92);
+      const tz = bz + fz * (frontEdgeM * 0.92);
       TEMP_POS.set(tx, heightAt(tx, tz) + 0.24, tz);
       TEMP_QUAT.setFromAxisAngle(UP, yawRad);
       TEMP_SCALE.set(5.4, 0.85, 1.35);
@@ -1194,8 +1203,8 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       crateCount++;
 
       // 2) Outward-pointing arrow shaft from doorway threshold into the front apron
-      const sx = bx + fx * (radM + 1.15);
-      const sz = bz + fz * (radM + 1.15);
+      const sx = bx + fx * (frontEdgeM + 1.15);
+      const sz = bz + fz * (frontEdgeM + 1.15);
       TEMP_POS.set(sx, heightAt(sx, sz) + 0.24, sz);
       TEMP_QUAT.setFromAxisAngle(UP, yawRad);
       TEMP_SCALE.set(1.55, 0.85, 6.2);
@@ -1204,10 +1213,10 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       crateMesh.setColorAt(crateCount, arrowCol);
       crateCount++;
 
-      // 3 & 4) Left & right chevron arrowhead wings meeting at (radM + 2.45 m)
+      // 3 & 4) Left & right chevron arrowhead wings meeting at (frontEdgeM + 2.45 m)
       for (const side of [-1, 1] as const) {
-        const wx = bx + fx * (radM + 1.95) + rx * (side * 0.62);
-        const wz = bz + fz * (radM + 1.95) + rz * (side * 0.62);
+        const wx = bx + fx * (frontEdgeM + 1.95) + rx * (side * 0.62);
+        const wz = bz + fz * (frontEdgeM + 1.95) + rz * (side * 0.62);
         TEMP_POS.set(wx, heightAt(wx, wz) + 0.26, wz);
         TEMP_QUAT.setFromAxisAngle(UP, yawRad - side * 0.62);
         TEMP_SCALE.set(1.35, 0.90, 4.2);
@@ -1223,25 +1232,28 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     }
 
     if (placementGhost && placementGhost.active && (placementGhost.mode === 'building' || placementGhost.mode === 'gate')) {
-      const rad = placementGhost.buildingType ? BUILDING_DEFS[placementGhost.buildingType].radiusM : 3.4;
+      const bType = placementGhost.buildingType ?? 'gate';
+      const fp = BUILDING_DEFS[bType].footprintL5;
       const col = placementGhost.valid ? COL_VALID : COL_INVALID;
       const doorCol = placementGhost.valid ? COL_GOLD : COL_INVALID;
-      pushEntranceDirectionArrow(placementGhost.x, placementGhost.z, placementGhost.yawRad, rad, doorCol);
+      pushEntranceDirectionArrow(placementGhost.x, placementGhost.z, placementGhost.yawRad, fp.maxZ, doorCol);
 
-      // Rotated building footprint square outline (Marchland 3ec35db — crisp bounds + yellow front door marker)
+      // Exact rotated maximum Level 5 reserved footprint rectangle (crisp bounds + bright yellow front L5 door edge!)
       const fx = Math.sin(placementGhost.yawRad);
       const fz = Math.cos(placementGhost.yawRad);
       const rx = fz;
       const rz = -fx;
-      const half = Math.max(1.8, rad * 0.92);
-      const barLenScale = (half * 2.0) / 0.28;
-      const edgeDefs: Array<[number, number, number, boolean]> = [
-        [0, half, placementGhost.yawRad + Math.PI * 0.5, true],   // front (door side — yellow)
-        [0, -half, placementGhost.yawRad + Math.PI * 0.5, false], // rear
-        [half, 0, placementGhost.yawRad, false],                  // right
-        [-half, 0, placementGhost.yawRad, false],                 // left
+      const midX = (fp.minX + fp.maxX) * 0.5;
+      const midZ = (fp.minZ + fp.maxZ) * 0.5;
+      const widthM = fp.maxX - fp.minX;
+      const depthM = fp.maxZ - fp.minZ;
+      const edgeDefs: Array<[number, number, number, number, boolean]> = [
+        [midX, fp.maxZ, placementGhost.yawRad + Math.PI * 0.5, widthM / 0.28, true],   // front L5 edge (door side — yellow)
+        [midX, fp.minZ, placementGhost.yawRad + Math.PI * 0.5, widthM / 0.28, false],  // rear L5 edge
+        [fp.maxX, midZ, placementGhost.yawRad, depthM / 0.28, false],                  // right L5 edge
+        [fp.minX, midZ, placementGhost.yawRad, depthM / 0.28, false],                  // left L5 edge
       ];
-      for (const [sideOff, fwdOff, edgeYaw, isDoorEdge] of edgeDefs) {
+      for (const [sideOff, fwdOff, edgeYaw, barLenScale, isDoorEdge] of edgeDefs) {
         if (crateCount >= 140) break;
         const ex = placementGhost.x + rx * sideOff + fx * fwdOff;
         const ez = placementGhost.z + rz * sideOff + fz * fwdOff;
@@ -1275,8 +1287,8 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     } else if (selectedBuildingId !== null) {
       const sb = state.buildings.find((b) => b.id === selectedBuildingId && b.hp > 0);
       if (sb && sb.type !== 'ruin') {
-        const rad = BUILDING_DEFS[sb.type].radiusM;
-        pushEntranceDirectionArrow(sb.x, sb.z, sb.yawRad, rad, COL_GOLD);
+        const frontM = BUILDING_DEFS[sb.type].footprintL5.maxZ;
+        pushEntranceDirectionArrow(sb.x, sb.z, sb.yawRad, frontM, COL_GOLD);
       }
     }
 

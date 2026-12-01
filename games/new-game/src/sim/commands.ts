@@ -4,6 +4,8 @@
 import {
   AI_AGES,
   BUILDING_DEFS,
+  buildingFootprintL5Corners,
+  buildingsOverlapAtMaxLevel,
   CAMPAIGN,
   COMBAT,
   ECONOMY,
@@ -13,6 +15,7 @@ import {
   isEquipmentWorkshop,
   isFirearmWorkshop,
   MEDIEVAL_MAX_LEVEL,
+  pointNearBuildingFootprintL5,
   REINFORCE,
   TRANSPORT_LEVELS,
   UNIT_DEFS,
@@ -213,16 +216,16 @@ export function validateBuildingPlacement(
   }
   if (sideCount >= ECONOMY.maxBuildingsPerSide) return 'maxBuildings';
 
-  // Water & impassable mountain check across footprint
-  const r = def.radiusM;
+  // Water & impassable mountain check across full reserved Level 5 footprint
   let minH = Infinity;
   let maxH = -Infinity;
+  const l5Corners = buildingFootprintL5Corners(buildingType, x, z, yawRad, 0);
   const samplePts: readonly (readonly [number, number])[] = [
     [x, z],
-    [x + r * 0.75, z],
-    [x - r * 0.75, z],
-    [x, z + r * 0.75],
-    [x, z - r * 0.75],
+    l5Corners[0],
+    l5Corners[1],
+    l5Corners[2],
+    l5Corners[3],
   ];
   for (const [sx, sz] of samplePts) {
     if (terrain.waterDepthAt(sx, sz) > 0.05) return 'water';
@@ -269,16 +272,27 @@ export function validateBuildingPlacement(
     if (!inReach) return 'outOfReach';
   }
 
-  // Clearance >= 1.5 m from existing buildings & cultivated farm/vineyard strips
+  // Reserve full maximum Level 5 footprint (+ 1.5 m clearance) against all existing buildings & cultivated strips
   for (const b of state.buildings) {
     if (b.hp <= 0 || b.id === ignoreBuildingId) continue;
-    const minD = r + BUILDING_DEFS[b.type].radiusM + ECONOMY.minBuildingClearanceM;
-    if (Math.hypot(x - b.x, z - b.z) < minD) return 'blocked';
+    if (buildingsOverlapAtMaxLevel(buildingType, x, z, yawRad, b.type, b.x, b.z, b.yawRad, ECONOMY.minBuildingClearanceM)) {
+      return 'blocked';
+    }
     if ((b.type === 'farm' || b.type === 'vineyard') && b.strips.length > 0) {
       const stripCheckCount = Math.min(b.strips.length, 4);
       for (let si = 0; si < stripCheckCount; si++) {
         const st = computeBuildingStripTransform(b, si);
-        if (Math.hypot(x - st.cx, z - st.cz) < r + 1.8) return 'blocked';
+        if (pointNearBuildingFootprintL5(buildingType, x, z, yawRad, st.cx, st.cz, 1.8)) return 'blocked';
+      }
+    }
+  }
+
+  // Reserve Level 5 footprint clearance from active walls (watchtowers & gates intentionally embed into walls)
+  if (buildingType !== 'watchtower' && buildingType !== 'gate') {
+    for (const w of state.walls) {
+      if (w.destroyed || w.hp <= 0) continue;
+      if (pointNearBuildingFootprintL5(buildingType, x, z, yawRad, w.x, w.z, 1.2)) {
+        return 'blocked';
       }
     }
   }
@@ -579,6 +593,12 @@ export function executeCommand(
         for (const ek of enemyKeeps) {
           if (Math.hypot(wx - ek.x, wz - ek.z) < ECONOMY.enemyKeepMinDistM) {
             return { ok: false, reason: 'tooCloseEnemyKeep' };
+          }
+        }
+        for (const b of state.buildings) {
+          if (b.hp <= 0 || b.type === 'watchtower' || b.type === 'gate') continue;
+          if (pointNearBuildingFootprintL5(b.type, b.x, b.z, b.yawRad, wx, wz, 0.8)) {
+            return { ok: false, reason: 'blocked' };
           }
         }
       }

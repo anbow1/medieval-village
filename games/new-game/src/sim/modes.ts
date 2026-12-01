@@ -3,6 +3,7 @@
 
 import {
   BUILDING_DEFS,
+  buildingsOverlapAtMaxLevel,
   CAMPAIGN,
   DIFFICULTY_SETTINGS,
   ECONOMY,
@@ -54,7 +55,7 @@ export function buildCampaignCarryOver(state: SimWorldState): CampaignCarryOver 
   };
 }
 
-/** Places a completed mission-specific building while guaranteeing >= minBuildingClearanceM from every existing building. */
+/** Places a completed mission-specific building while guaranteeing >= minBuildingClearanceM from every existing building's L5 footprint. */
 function placeMissionBuilding(
   state: SimWorldState,
   side: SideId,
@@ -65,12 +66,12 @@ function placeMissionBuilding(
   level: 1 | 2 | 3 | 4 | 5,
 ): BuildingEntity {
   const bDef = BUILDING_DEFS[bType];
-  const r = bDef.radiusM;
   const isClear = (cx: number, cz: number): boolean => {
     for (const b of state.buildings) {
       if (b.hp <= 0) continue;
-      const minD = r + BUILDING_DEFS[b.type].radiusM + ECONOMY.minBuildingClearanceM;
-      if (Math.hypot(cx - b.x, cz - b.z) < minD) return false;
+      if (buildingsOverlapAtMaxLevel(bType, cx, cz, yawRad, b.type, b.x, b.z, b.yawRad, ECONOMY.minBuildingClearanceM)) {
+        return false;
+      }
     }
     return true;
   };

@@ -1181,8 +1181,9 @@ export function buildSimWorldRenderer(opts: {
       // 9-point rotated footprint ground sampling (Marchland townView.ts groundUnder):
       // seat building at uphill max height so walls never bury into slopes, with stone plinth down to min height!
       const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
-      const keepPlinthMul = keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0;
-      const halfSpan = Math.max(2.6, BUILDING_DEFS[b.type].radiusM * 0.86 * keepPlinthMul);
+      const keepPlinthMul = keepTier ? (keepTier === 1 ? 0.64 : keepTier === 2 ? 0.68 : keepTier === 3 ? 0.72 : keepTier === 4 ? 0.86 : 0.96) : 1.0;
+      const levelPlinthMul = keepTier ? keepPlinthMul : b.level >= 4 ? 0.96 : b.level === 3 ? 0.90 : b.level === 2 ? 0.84 : 0.78;
+      const halfSpan = Math.max(2.4, BUILDING_DEFS[b.type].radiusM * levelPlinthMul);
       const centerY = terrain.heightAt(b.x, b.z);
       let minCornerH = centerY;
       let maxCornerH = centerY;
@@ -1205,7 +1206,7 @@ export function buildSimWorldRenderer(opts: {
       if (plinthCount < 160 && b.type !== 'fisher') {
         const drop = y - minCornerH;
         if (drop > 0.08) {
-          const span = halfSpan * 2.05;
+          const span = halfSpan * 2.02;
           TEMP_POS.set(b.x, y + 0.08, b.z);
           TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
           TEMP_SCALE.set(span, drop + 0.45, span);
@@ -1472,8 +1473,11 @@ export function buildSimWorldRenderer(opts: {
       if (b.hp <= 0 || b.type === 'ruin') continue;
       if (b.buildProgress >= 0.25 && bldContactCount < DYN_BLD_CONTACT_CAP && !matchStaticBuilding(b.x, b.z)) {
         const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
-        const rad = BUILDING_DEFS[b.type].radiusM * (keepTier ? KEEP_LEVEL_METRICS[keepTier].plinthRadiusMul : 1.0);
-        const span = Math.max(3.4, rad * 2.25);
+        const tierMul = keepTier
+          ? (keepTier === 1 ? 0.66 : keepTier === 2 ? 0.70 : keepTier === 3 ? 0.76 : keepTier === 4 ? 0.90 : 1.0)
+          : b.level >= 4 ? 1.0 : b.level === 3 ? 0.92 : b.level === 2 ? 0.86 : 0.80;
+        const rad = BUILDING_DEFS[b.type].radiusM * tierMul;
+        const span = Math.max(3.4, rad * 2.15);
         const y = terrain.heightAt(b.x, b.z);
         TEMP_POS.set(b.x, y + 0.035, b.z);
         TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);

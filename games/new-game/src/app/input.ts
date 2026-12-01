@@ -7,7 +7,14 @@
 // - Control groups (Ctrl+1..9 / 1..9 + double-tap center) and Camera bookmarks (Ctrl+F5..F8 / F5..F8)!
 
 import { Raycaster, Vector2, Vector3, type PerspectiveCamera } from 'three/webgpu';
-import { BUILDING_DEFS, UNIT_DEFS, isWatchtowerGarrisonUnit, type BuildingTypeId } from '../config.ts';
+import {
+  BUILDING_DEFS,
+  buildingFootprintL5CenterAndRadius,
+  isWatchtowerGarrisonUnit,
+  pointNearBuildingFootprintL5,
+  UNIT_DEFS,
+  type BuildingTypeId,
+} from '../config.ts';
 import type { FormationGhostPreview, FormationGhostUnitPreview, PlacementGhostPreview } from '../render/combatFx.ts';
 import { countAliveSoldiers } from '../sim/combat.ts';
 import { findKeep } from '../sim/economy.ts';
@@ -327,9 +334,11 @@ export class RtsInputController {
     const y = sim.terrain.heightAt(p.x, p.z);
     const center = this.worldToScreen(p.x, y, p.z);
     if (!center.visible) return null;
-    const rad = p.kind === 'building' ? BUILDING_DEFS[p.buildingType].radiusM : 3.4;
-    const rimX = this.worldToScreen(p.x + rad + 1.5, y, p.z);
-    const rimZ = this.worldToScreen(p.x, y, p.z + rad + 1.5);
+    const bType = p.kind === 'building' ? p.buildingType : 'gate';
+    const l5 = buildingFootprintL5CenterAndRadius(bType, p.x, p.z, this.placementYawRad);
+    const rad = l5.radiusM;
+    const rimX = this.worldToScreen(l5.cx + rad + 1.0, y, l5.cz);
+    const rimZ = this.worldToScreen(l5.cx, y, l5.cz + rad + 1.0);
     const pxRad = Math.max(
       rimX.visible ? Math.hypot(rimX.x - center.x, rimX.y - center.y) : 28,
       rimZ.visible ? Math.hypot(rimZ.x - center.x, rimZ.y - center.y) : 28,
@@ -573,9 +582,9 @@ export class RtsInputController {
       if (b.hp <= 0) continue;
       if (sideFilter === 0 && b.side !== 0) continue;
       if (sideFilter === 'enemy' && b.side === 0) continue;
-      const rad = BUILDING_DEFS[b.type].radiusM + 2.5;
+      const inBox = pointNearBuildingFootprintL5(b.type, b.x, b.z, b.yawRad, wx, wz, 1.6);
       const d = Math.hypot(b.x - wx, b.z - wz);
-      if (d <= rad && d < bestD) {
+      if ((inBox || d <= BUILDING_DEFS[b.type].radiusM + 1.8) && d < bestD) {
         bestD = d;
         bestId = b.id;
       }

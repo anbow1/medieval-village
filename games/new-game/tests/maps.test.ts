@@ -193,9 +193,9 @@ describe('Stage 5 full 560 x 560 m Campaign & Skirmish maps', () => {
     }
   });
 
-  it('never overlaps starting buildings with each other, walls, or trees across all 7 campaign missions and showcase maps', async () => {
+  it('never overlaps starting buildings with each other (including at Level 5), walls, or trees across all 7 campaign missions and showcase maps', async () => {
     const { SimEngine } = await import('../src/sim/engine.ts');
-    const { BUILDING_DEFS, ECONOMY } = await import('../src/config.ts');
+    const { BUILDING_DEFS, buildingsOverlapAtMaxLevel, ECONOMY } = await import('../src/config.ts');
     const campaignSpecs: readonly (readonly [1 | 2 | 3 | 4 | 5 | 6 | 7, typeof ALL_MAP_IDS[number]])[] = [
       [1, 'crossing'],
       [2, 'crossing'],
@@ -220,6 +220,10 @@ describe('Stage 5 full 560 x 560 m Campaign & Skirmish maps', () => {
             dist,
             `${label}: ${a.type}(${a.x},${a.z}) overlaps ${b.type}(${b.x},${b.z}) (${dist.toFixed(2)} < ${minD.toFixed(2)})`,
           ).toBeGreaterThanOrEqual(minD);
+          expect(
+            buildingsOverlapAtMaxLevel(a.type, a.x, a.z, a.yawRad, b.type, b.x, b.z, b.yawRad, ECONOMY.minBuildingClearanceM),
+            `${label}: ${a.type}(${a.x},${a.z}) L5 footprint overlaps ${b.type}(${b.x},${b.z})`,
+          ).toBe(false);
         }
         if (a.type !== 'watchtower') {
           for (const w of sim.state.walls) {

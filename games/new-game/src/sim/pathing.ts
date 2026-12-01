@@ -28,7 +28,7 @@ export const CELL_TRACK = 1 << 8;
  * and citizen collision resolution so A* never plots waypoints inside a building's solid push-out zone.
  */
 export function buildingSolidRadiusM(type: BuildingTypeId): number {
-  if (type === 'keep') return 7.0;
+  if (type === 'keep') return 9.0;
   if (type === 'well') return 1.85;
   if (type === 'gate' || type === 'ruin') return 0;
   return Math.max(2.75, BUILDING_DEFS[type].radiusM * 0.78);

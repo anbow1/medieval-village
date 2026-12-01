@@ -105,12 +105,21 @@ if (prevErrors) {
   document.body.appendChild(errBtn);
 }
 
-// 90 s loading watchdog: surfaces diagnostic report if boot stalls on a problematic driver.
-const loadWatch = window.setTimeout(() => {
-  if (!window.__ready) {
-    reportGraphics(document.body, 'loading timeout', bootLang, true);
+// 150 s visible-time loading watchdog: surfaces diagnostic report if boot genuinely stalls (never blames GPU while tab is hidden!).
+let loadWatchElapsedMs = 0;
+const loadWatch = window.setInterval(() => {
+  if (window.__ready) {
+    window.clearInterval(loadWatch);
+    return;
   }
-}, 90_000);
+  if (document.hidden) return;
+  loadWatchElapsedMs += 2000;
+  if (loadWatchElapsedMs >= 150_000) {
+    window.clearInterval(loadWatch);
+    const stageTxt = document.querySelector('#loading .loading-stage')?.textContent?.trim();
+    reportGraphics(document.body, stageTxt ? `loading timeout (${stageTxt})` : 'loading timeout', bootLang, true);
+  }
+}, 2000);
 
 Game.boot({
   container,
@@ -133,10 +142,10 @@ Game.boot({
   showcaseMode: !params.has('mode') || params.get('showcase') === '1',
 })
   .then(() => {
-    window.clearTimeout(loadWatch);
+    window.clearInterval(loadWatch);
   })
   .catch((err: unknown) => {
-    window.clearTimeout(loadWatch);
+    window.clearInterval(loadWatch);
     console.error('[boot] fatal error:', err);
     const msg = err instanceof Error ? err.message : String(err);
     const stageEl = document.querySelector('#loading .loading-stage');

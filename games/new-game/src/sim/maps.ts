@@ -277,24 +277,24 @@ function appendPlayerTown(
   const nYaw = Math.PI;
 
   buildings.push(
-    // 1. Keep, Central Depot & Forestry (West of West Cross Street x = ox - dir * 4, entrances facing East onto street)
+    // 1. Keep, Central Depot & Forestry (West of West Cross Street x = ox - dir * 4, entrances facing East onto street; full L5 Keep clearance!)
     { kind: 'keep_l1', x: ox - dir * 16, z: oz, yawRad: fYaw, yardRx: 11.5, yardRz: 9.5, team: 0 },
-    { kind: 'storehouse_l1', x: ox - dir * 14, z: oz - 16, yawRad: fYaw, yardRx: 7.5, yardRz: 6.2, team: 0 },
-    { kind: 'woodcutter_l1', x: ox - dir * 14, z: oz - 29, yawRad: fYaw, yardRx: 6.8, yardRz: 5.8, team: 0 },
+    { kind: 'storehouse_l1', x: ox - dir * 14, z: oz - 21, yawRad: fYaw, yardRx: 7.5, yardRz: 6.2, team: 0 },
+    { kind: 'woodcutter_l1', x: ox - dir * 14, z: oz - 34, yawRad: fYaw, yardRx: 6.8, yardRz: 5.8, team: 0 },
 
     // 2. Food Chain District (Farm -> Windmill -> Bakery grouped along South-West & Main Street)
-    { kind: 'farm_l1', x: ox - dir * 30, z: oz + 16, yawRad: fYaw, yardRx: 7.4, yardRz: 5.8, team: 0 },
-    { kind: 'windmill_l1', x: ox - dir * 14, z: oz + 16, yawRad: fYaw, yardRx: 6.2, yardRz: 6.2, team: 0 },
-    { kind: 'bakery_l1', x: ox + dir * 4, z: oz + 11, yawRad: nYaw, yardRx: 6.8, yardRz: 5.5, team: 0 },
+    { kind: 'farm_l1', x: ox - dir * 31, z: oz + 21, yawRad: fYaw, yardRx: 7.4, yardRz: 5.8, team: 0 },
+    { kind: 'windmill_l1', x: ox - dir * 13, z: oz + 21, yawRad: fYaw, yardRx: 6.2, yardRz: 6.2, team: 0 },
+    { kind: 'bakery_l1', x: ox + dir * 4, z: oz + 11.5, yawRad: nYaw, yardRx: 6.8, yardRz: 5.5, team: 0 },
 
     // 3. Civic & Residential Quarter (Central grid block between West Cross ox - 4 & East Cross ox + 26; all houses within 35 m of Well)
     { kind: 'market_l1', x: ox + dir * 4, z: oz - 11, yawRad: sYaw, yardRx: 8.5, yardRz: 7.5, team: 0 },
     { kind: 'well_l1', x: ox + dir * 16, z: oz - 9, yawRad: sYaw, yardRx: 3.4, yardRz: 3.4, team: 0 },
     { kind: 'chapel_l1', x: ox + dir * 4, z: oz - 26, yawRad: bYaw, yardRx: 7.5, yardRz: 9.5, team: 0 },
-    { kind: 'house_l1', x: ox + dir * 17, z: oz + 11, yawRad: nYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
+    { kind: 'house_l1', x: ox + dir * 17, z: oz + 11.5, yawRad: nYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
     { kind: 'house_l1', x: ox + dir * 18, z: oz - 22, yawRad: fYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
-    { kind: 'house_l1', x: ox + dir * 4, z: oz + 23, yawRad: bYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
-    { kind: 'house_l1', x: ox + dir * 17, z: oz + 23, yawRad: fYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
+    { kind: 'house_l1', x: ox + dir * 4, z: oz + 23.5, yawRad: bYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
+    { kind: 'house_l1', x: ox + dir * 17, z: oz + 23.5, yawRad: fYaw, yardRx: 6.0, yardRz: 5.6, team: 0 },
 
     // 4. Military & Armaments District (East block beyond East Cross Street ox + 26: Smithy & Barracks paired across Main High Street)
     { kind: 'smithy_l1', x: ox + dir * 34, z: oz - 11, yawRad: sYaw, yardRx: 6.8, yardRz: 5.8, team: 0 },
@@ -304,8 +304,8 @@ function appendPlayerTown(
   // Golden ripening wheat strips neatly aligned behind the Farm
   for (let i = 0; i < 4; i++) {
     farmStrips.push({
-      cx: ox - dir * 42,
-      cz: oz + 7 + i * 5.8,
+      cx: ox - dir * 44,
+      cz: oz + 12 + i * 5.8,
       lenM: 16.5,
       widM: 4.4,
       yawRad: 0.0,
@@ -714,10 +714,10 @@ function buildCrossingMap(): MapLayoutSpec {
     { kind: 'gate_l1', x: 78, z: 6, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.5, team: 1 },
     { kind: 'watchtower_l1', x: 78, z: -14, yawRad: -Math.PI * 0.5, yardRx: 4.5, yardRz: 4.5, team: 1 },
     { kind: 'watchtower_l1', x: 78, z: 26, yawRad: -Math.PI * 0.5, yardRx: 4.5, yardRz: 4.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 100, z: -10, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 114, z: -10, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 100, z: 22, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 114, z: 22, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 100, z: -12, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 114, z: -12, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 100, z: 24, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 114, z: 24, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
     { kind: 'camp_tent_l1', x: 124, z: 6, yawRad: -Math.PI * 0.5, yardRx: 6.2, yardRz: 6.2, team: 1 },
   );
   appendWallRun(walls, 78, -13.6, 78, 3.0, [], true);
@@ -904,11 +904,11 @@ function buildForestMap(): MapLayoutSpec {
     { kind: 'woodcutter_l1', x: -55, z: -24, yawRad: 0.0, yardRx: 6.5, yardRz: 6.0, team: 0 },
     { kind: 'fisher_l1', x: -12, z: -56, yawRad: 1.0, yardRx: 5.5, yardRz: 5.0, team: 0 },
     { kind: 'watchtower_l1', x: 0, z: -6, yawRad: 0.0, yardRx: 4.5, yardRz: 4.5, team: 1 },
-    // East bandit camp grid-aligned along z = 16 road with entrances facing the road (leaves Keep plaza clear at 112, 16)
-    { kind: 'camp_tent_l1', x: 98, z: 2, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 114, z: 2, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'camp_tent_l1', x: 106, z: 30, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
-    { kind: 'barracks_l1', x: 130, z: 16, yawRad: -Math.PI * 0.5, yardRx: 9.0, yardRz: 7.0, team: 1 },
+    // East bandit camp grid-aligned along z = 16 road with entrances facing the road (leaves full L5 Keep plaza clear at 112, 16)
+    { kind: 'camp_tent_l1', x: 98, z: -2, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 114, z: -2, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'camp_tent_l1', x: 106, z: 34, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
+    { kind: 'barracks_l1', x: 132, z: 16, yawRad: -Math.PI * 0.5, yardRx: 9.0, yardRz: 7.0, team: 1 },
   );
   props.push({ kind: 'pier', x: -5, z: -59, yawRad: 1.0, scale: 0.92 });
 
@@ -1001,19 +1001,19 @@ function buildValleyMap(): MapLayoutSpec {
   // Central Valley Village centered at (+118, 0) — EXACTLY 274 m from Player Keep (-156, 0)!
   // Grid-planned around the main valley road (z = 0) and cross street (x = 118), leaving generous plaza clearance for Mission 4's Keep at (118, 0)!
   buildings.push(
-    { kind: 'market_l1', x: 105, z: -13, yawRad: 0.0, yardRx: 8.5, yardRz: 7.5, team: 1 },
-    { kind: 'well_l1', x: 129, z: -11, yawRad: 0.0, yardRx: 3.4, yardRz: 3.4, team: 1 },
-    { kind: 'watchtower_l1', x: 91, z: -13, yawRad: 0.0, yardRx: 4.8, yardRz: 4.8, team: 1 },
-    { kind: 'house_l1', x: 107, z: 13, yawRad: Math.PI, yardRx: 6.2, yardRz: 5.8, team: 1 },
-    { kind: 'house_l1', x: 129, z: 13, yawRad: Math.PI, yardRx: 6.2, yardRz: 5.8, team: 1 },
-    { kind: 'house_l1', x: 107, z: 25, yawRad: Math.PI * 0.5, yardRx: 6.2, yardRz: 5.8, team: 1 },
+    { kind: 'market_l1', x: 105, z: -19, yawRad: 0.0, yardRx: 8.5, yardRz: 7.5, team: 1 },
+    { kind: 'well_l1', x: 129, z: -18, yawRad: 0.0, yardRx: 3.4, yardRz: 3.4, team: 1 },
+    { kind: 'watchtower_l1', x: 91, z: -19, yawRad: 0.0, yardRx: 4.8, yardRz: 4.8, team: 1 },
+    { kind: 'house_l1', x: 107, z: 19, yawRad: Math.PI, yardRx: 6.2, yardRz: 5.8, team: 1 },
+    { kind: 'house_l1', x: 129, z: 19, yawRad: Math.PI, yardRx: 6.2, yardRz: 5.8, team: 1 },
+    { kind: 'house_l1', x: 107, z: 32, yawRad: Math.PI * 0.5, yardRx: 6.2, yardRz: 5.8, team: 1 },
     // 6 Rebuildable Burned Cottage Ruins neatly aligned on the village street grid facing z = 0 and x = 118 (docs/CAMPAIGN.md M4!)
-    { kind: 'ruin_house', x: 94, z: 13, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.0, team: 1 },
-    { kind: 'ruin_house', x: 105, z: -27, yawRad: Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
-    { kind: 'ruin_house', x: 129, z: -24, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
-    { kind: 'ruin_house', x: 142, z: -13, yawRad: 0.0, yardRx: 5.5, yardRz: 5.0, team: 1 },
-    { kind: 'ruin_house', x: 142, z: 13, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.0, team: 1 },
-    { kind: 'ruin_house', x: 129, z: 25, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 94, z: 19, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 105, z: -33, yawRad: Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 129, z: -31, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 142, z: -19, yawRad: 0.0, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 142, z: 19, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.0, team: 1 },
+    { kind: 'ruin_house', x: 129, z: 32, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.0, team: 1 },
     // East pass enemy relief camp aligned along z = 0 road
     { kind: 'camp_tent_l1', x: 212, z: -11, yawRad: 0.0, yardRx: 5.5, yardRz: 5.5, team: 1 },
     { kind: 'camp_tent_l1', x: 212, z: 11, yawRad: Math.PI, yardRx: 5.5, yardRz: 5.5, team: 1 },
@@ -1187,11 +1187,11 @@ function buildFortressMap(): MapLayoutSpec {
 
   // 5. Player Siege Camp South of the River (grid-aligned along x = 0 approach road, grouped for logistics!)
   buildings.push(
-    { kind: 'barracks_l1', x: -16, z: 172, yawRad: Math.PI * 0.5, yardRx: 9.5, yardRz: 7.0, team: 0 },
-    { kind: 'smithy_l1', x: -16, z: 186, yawRad: Math.PI * 0.5, yardRx: 7.0, yardRz: 6.0, team: 0 },
-    { kind: 'storehouse_l1', x: 16, z: 178, yawRad: -Math.PI * 0.5, yardRx: 8.0, yardRz: 6.5, team: 0 },
-    { kind: 'camp_tent_l1', x: -32, z: 172, yawRad: Math.PI * 0.5, yardRx: 5.5, yardRz: 5.5, team: 0 },
-    { kind: 'camp_tent_l1', x: 32, z: 172, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.5, team: 0 },
+    { kind: 'barracks_l1', x: -21, z: 172, yawRad: Math.PI * 0.5, yardRx: 9.5, yardRz: 7.0, team: 0 },
+    { kind: 'smithy_l1', x: -21, z: 189, yawRad: Math.PI * 0.5, yardRx: 7.0, yardRz: 6.0, team: 0 },
+    { kind: 'storehouse_l1', x: 23, z: 178, yawRad: -Math.PI * 0.5, yardRx: 8.0, yardRz: 6.5, team: 0 },
+    { kind: 'camp_tent_l1', x: -36, z: 172, yawRad: Math.PI * 0.5, yardRx: 5.5, yardRz: 5.5, team: 0 },
+    { kind: 'camp_tent_l1', x: 38, z: 172, yawRad: -Math.PI * 0.5, yardRx: 5.5, yardRz: 5.5, team: 0 },
     { kind: 'watchtower_l1', x: -42, z: 156, yawRad: Math.PI, yardRx: 4.5, yardRz: 4.5, team: 0 },
     { kind: 'watchtower_l1', x: 42, z: 156, yawRad: Math.PI, yardRx: 4.5, yardRz: 4.5, team: 0 },
   );
@@ -1352,12 +1352,12 @@ function buildTriangleMap(): MapLayoutSpec {
 
     buildings.push(
       { kind: 'keep_l1', x: kx, z: kz, yawRad: yaw, yardRx: 11.5, yardRz: 9.5, team },
-      { kind: 'storehouse_l1', x: at(-16, 4)[0], z: at(-16, 4)[1], yawRad: yaw, yardRx: 7.5, yardRz: 6.2, team },
-      { kind: 'house_l1', x: at(16, 4)[0], z: at(16, 4)[1], yawRad: yaw, yardRx: 6.0, yardRz: 5.6, team },
-      { kind: 'house_l1', x: at(16, 18)[0], z: at(16, 18)[1], yawRad: yaw, yardRx: 6.0, yardRz: 5.6, team },
-      { kind: 'market_l1', x: at(-16, 20)[0], z: at(-16, 20)[1], yawRad: yaw, yardRx: 8.5, yardRz: 7.5, team },
+      { kind: 'storehouse_l1', x: at(-20, 4)[0], z: at(-20, 4)[1], yawRad: yaw, yardRx: 7.5, yardRz: 6.2, team },
+      { kind: 'house_l1', x: at(20, 4)[0], z: at(20, 4)[1], yawRad: yaw, yardRx: 6.0, yardRz: 5.6, team },
+      { kind: 'house_l1', x: at(20, 19)[0], z: at(20, 19)[1], yawRad: yaw, yardRx: 6.0, yardRz: 5.6, team },
+      { kind: 'market_l1', x: at(-20, 21)[0], z: at(-20, 21)[1], yawRad: yaw, yardRx: 8.5, yardRz: 7.5, team },
       { kind: 'barracks_l1', x: at(0, 32)[0], z: at(0, 32)[1], yawRad: yaw, yardRx: 9.5, yardRz: 7.2, team },
-      { kind: 'smithy_l1', x: at(18, 32)[0], z: at(18, 32)[1], yawRad: yaw, yardRx: 6.8, yardRz: 5.8, team },
+      { kind: 'smithy_l1', x: at(20, 34)[0], z: at(20, 34)[1], yawRad: yaw, yardRx: 6.8, yardRz: 5.8, team },
     );
 
     const [ax, az] = at(0, 62);

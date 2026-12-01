@@ -386,9 +386,9 @@ describe('Stage 6 living town economy & logistics', () => {
     side.stock.planks = 20;
 
     // Place two workshops: Sawmill (planks) closer to keep, Smelter (iron) slightly farther
-    const sawSp = findValidSpot(sim, 'sawmill', keep.x + 12, keep.z, 30);
-    const smSp = findValidSpot(sim, 'smelter', keep.x + 24, keep.z + 12, 45);
+    const sawSp = findValidSpot(sim, 'sawmill', keep.x + 12, keep.z, 35);
     const rSaw = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'sawmill', x: sawSp.x, z: sawSp.z, yawRad: 0 });
+    const smSp = findValidSpot(sim, 'smelter', keep.x + 24, keep.z + 12, 45);
     const rSm = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'smelter', x: smSp.x, z: smSp.z, yawRad: 0 });
     expect(rSaw.ok && rSm.ok).toBe(true);
     const saw = sim.state.buildings.find((b) => b.id === rSaw.createdId)!;
@@ -542,5 +542,133 @@ describe('Stage 6 living town economy & logistics', () => {
     const breadMade = (stock.bread ?? 0) + (bakery.yard.bread ?? 0) + inFlightBread - breadBefore;
     expect(flourUsed).toBeGreaterThanOrEqual(4);
     expect(breadMade).toBeGreaterThan(flourUsed);
+  });
+
+  it('reserves full maximum Level 5 footprints at placement time so buildings never overlap when upgraded to Level 5', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { buildingsOverlapAtMaxLevel } = await import('../src/config.ts');
+
+    // 1. Verify every GLB building's footprintL5 strictly encloses its actual Level 1..5 GLBs (including L4/L5 fronts & Keep L5!)
+    const glbDir = path.resolve(process.cwd(), 'public/assets/marchland/buildings');
+    const readGlbXZ = (file: string): { minX: number; maxX: number; minZ: number; maxZ: number } | null => {
+      const full = path.join(glbDir, file);
+      if (!fs.existsSync(full)) return null;
+      const buf = fs.readFileSync(full);
+      const jsonLen = buf.readUInt32LE(12);
+      const gltf = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen)) as {
+        nodes?: Array<{ children?: number[]; mesh?: number; matrix?: number[]; translation?: number[]; scale?: number[]; rotation?: number[] }>;
+        meshes?: Array<{ primitives: Array<{ attributes: { POSITION?: number } }> }>;
+        accessors?: Array<{ min?: number[]; max?: number[] }>;
+      };
+      const nodes = gltf.nodes ?? [];
+      const parents = new Array<number>(nodes.length).fill(-1);
+      nodes.forEach((n, i) => (n.children ?? []).forEach((c) => (parents[c] = i)));
+      const mulMat = (a: number[], b: number[]): number[] => {
+        const out = new Array<number>(16).fill(0);
+        for (let c = 0; c < 4; c++)
+          for (let r = 0; r < 4; r++)
+            for (let k = 0; k < 4; k++) out[c * 4 + r]! += a[k * 4 + r]! * b[c * 4 + k]!;
+        return out;
+      };
+      const localMat = (n: (typeof nodes)[number]): number[] => {
+        if (n.matrix) return n.matrix;
+        const t = n.translation ?? [0, 0, 0];
+        const s = n.scale ?? [1, 1, 1];
+        const [x, y, z, w] = n.rotation ?? [0, 0, 0, 1];
+        const x2 = x! + x!, y2 = y! + y!, z2 = z! + z!;
+        const xx = x! * x2, xy = x! * y2, xz = x! * z2, yy = y! * y2, yz = y! * z2, zz = z! * z2;
+        const wx = w! * x2, wy = w! * y2, wz = w! * z2;
+        return [
+          (1 - (yy + zz)) * s[0]!, (xy + wz) * s[0]!, (xz - wy) * s[0]!, 0,
+          (xy - wz) * s[1]!, (1 - (xx + zz)) * s[1]!, (yz + wx) * s[1]!, 0,
+          (xz + wy) * s[2]!, (yz - wx) * s[2]!, (1 - (xx + yy)) * s[2]!, 0,
+          t[0]!, t[1]!, t[2]!, 1,
+        ];
+      };
+      const worldMats: Array<number[] | undefined> = new Array(nodes.length);
+      const getWorld = (i: number): number[] => {
+        const cached = worldMats[i];
+        if (cached) return cached;
+        const lm = localMat(nodes[i]!);
+        const wm = parents[i]! >= 0 ? mulMat(getWorld(parents[i]!), lm) : lm;
+        worldMats[i] = wm;
+        return wm;
+      };
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      nodes.forEach((n, ni) => {
+        if (n.mesh === undefined) return;
+        const m = getWorld(ni);
+        for (const prim of gltf.meshes?.[n.mesh]?.primitives ?? []) {
+          const acc = prim.attributes.POSITION !== undefined ? gltf.accessors?.[prim.attributes.POSITION] : undefined;
+          if (!acc?.min || !acc.max) continue;
+          for (const px of [acc.min[0]!, acc.max[0]!])
+            for (const py of [acc.min[1]!, acc.max[1]!])
+              for (const pz of [acc.min[2]!, acc.max[2]!]) {
+                const wx = m[0]! * px + m[4]! * py + m[8]! * pz + m[12]!;
+                const wz = m[2]! * px + m[6]! * py + m[10]! * pz + m[14]!;
+                if (wx < minX) minX = wx;
+                if (wx > maxX) maxX = wx;
+                if (wz < minZ) minZ = wz;
+                if (wz > maxZ) maxZ = wz;
+              }
+        }
+      });
+      return { minX, maxX, minZ, maxZ };
+    };
+
+    const keep5 = readGlbXZ('keepkit_5.glb');
+    expect(keep5).not.toBeNull();
+    const kfp = BUILDING_DEFS.keep.footprintL5;
+    expect(kfp.minX).toBeLessThanOrEqual(keep5!.minX * 0.58 + 0.05);
+    expect(kfp.maxX).toBeGreaterThanOrEqual(keep5!.maxX * 0.58 - 0.05);
+    expect(kfp.minZ).toBeLessThanOrEqual(keep5!.minZ * 0.58 + 0.05);
+    expect(kfp.maxZ).toBeGreaterThanOrEqual(keep5!.maxZ * 0.58 - 0.05);
+
+    const checkList: readonly (readonly [BuildingTypeId, string])[] = [
+      ['house', 'house'],
+      ['storehouse', 'storehouse'],
+      ['bakery', 'bakery'],
+      ['tavern', 'tavern'],
+      ['sawmill', 'sawmill'],
+      ['manufactory', 'manufactory'],
+      ['barracks', 'barracks'],
+      ['gunFoundry', 'foundry'],
+    ];
+    for (const [bType, pref] of checkList) {
+      const fp = BUILDING_DEFS[bType].footprintL5;
+      for (const lvl of [1, 3, 5] as const) {
+        const bounds = readGlbXZ(`${pref}_${lvl}.glb`);
+        if (!bounds) continue;
+        expect(fp.minX, `${bType}_${lvl} minX`).toBeLessThanOrEqual(bounds.minX + 0.05);
+        expect(fp.maxX, `${bType}_${lvl} maxX`).toBeGreaterThanOrEqual(bounds.maxX - 0.05);
+        expect(fp.minZ, `${bType}_${lvl} minZ`).toBeLessThanOrEqual(bounds.minZ + 0.05);
+        expect(fp.maxZ, `${bType}_${lvl} maxZ`).toBeGreaterThanOrEqual(bounds.maxZ - 0.05);
+      }
+    }
+
+    // 2. Placement validation blocks two L1 bakeries placed face-to-face closer than their L5 front machines (+ 1.5 m clearance)
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 404 });
+    const side = sim.state.sides[0];
+    side.stock.gold = 2000;
+    side.stock.timber = 500;
+    side.stock.stone = 500;
+
+    // Pick a flat clear spot on openField (west-south plain)
+    const anchor = findValidSpot(sim, 'bakery', -80, 48, 30);
+    const p1 = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'bakery', x: anchor.x, z: anchor.z, yawRad: 0 });
+    expect(p1.ok).toBe(true);
+
+    // Facing each other front-to-front (+Z vs -Z): bakery L5 maxZ is 6.9 m -> needs >= 6.9 + 6.9 + 1.5 = 15.3 m!
+    // At 12.0 m (which used to pass under L1 radiusM=4.8!), placement MUST now be rejected!
+    expect(buildingsOverlapAtMaxLevel('bakery', anchor.x, anchor.z, 0, 'bakery', anchor.x, anchor.z + 12, Math.PI)).toBe(true);
+    const tooClose = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'bakery', x: anchor.x, z: anchor.z + 12, yawRad: Math.PI });
+    expect(tooClose.ok).toBe(false);
+    expect(tooClose.reason).toBe('blocked');
+
+    // At 16.0 m face-to-face, L5 fronts clear cleanly by 2.2 m -> placement succeeds!
+    expect(buildingsOverlapAtMaxLevel('bakery', anchor.x, anchor.z, 0, 'bakery', anchor.x, anchor.z + 16, Math.PI)).toBe(false);
+    const clearSpot = sim.execute({ type: 'placeBuilding', side: 0, buildingType: 'bakery', x: anchor.x, z: anchor.z + 16, yawRad: Math.PI });
+    expect(clearSpot.ok).toBe(true);
   });
 });
