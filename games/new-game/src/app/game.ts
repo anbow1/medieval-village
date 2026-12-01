@@ -203,7 +203,7 @@ export class Game {
       onSelectionChanged: () => {
         this.ui.setActiveTool(this.inputCtrl.placementTool);
         this.ui.setMultiSelectMode(this.inputCtrl.isMultiSelectMode());
-        this.ui.refreshInspector();
+        this.ui.setSelection(this.inputCtrl.selectedRegimentIds, this.inputCtrl.selectedBuildingId);
       },
       onPlacementHover: (reason, sx, sy) => this.ui.setPlacementHover(reason, sx, sy),
       onWorldHover: (text, sx, sy) => this.ui.setWorldHover(text, sx, sy),

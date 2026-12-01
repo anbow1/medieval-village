@@ -1306,7 +1306,7 @@ export class RtsInputController {
         this.formationGhost = null;
         this.rightFormationDrag = false;
 
-        // Short right-click (< 10 px drag -> not a camera orbit!) issues tactical context order
+        // Short right-click (< 10 px drag -> not a camera orbit!) issues tactical context order or closes building menu
         if (dragDist <= 10 && this.selectedRegimentIds.size > 0) {
           const pt = this.screenToGround(e.clientX, e.clientY);
           if (pt) {
@@ -1315,6 +1315,8 @@ export class RtsInputController {
             this.lastRightClickMs = now;
             this.issueContextOrderAt(pt.x, pt.z, e.shiftKey, doubleRight);
           }
+        } else if (dragDist <= 10 && this.selectedBuildingId !== null) {
+          this.selectBuilding(null);
         }
       }
     };
@@ -1512,6 +1514,8 @@ export class RtsInputController {
         this.cb.onPlayUiSound('uiClick');
       } else if (this.selectedRegimentIds.size > 0) {
         this.issueContextOrderAt(pt.x, pt.z, false, false);
+      } else if (this.selectedBuildingId !== null) {
+        this.selectBuilding(null);
       }
     };
 

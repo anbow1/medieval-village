@@ -386,45 +386,46 @@ export class GameHud {
     this.hudEl.id = 'hud';
     this.hudEl.className = 'hidden';
 
-    // Top bar: Resources | Objective | Speed & Pause & Menu
+    // Top bar: Row 1 = Resource bar flush at top; Row 2 = Objective/Era on left + Speed/Pause/Menu on right
     const topBar = document.createElement('div');
-    topBar.className = 'hud-top rts-top-bar';
+    topBar.className = 'rts-top-bar';
     this.resBarEl = document.createElement('div');
     this.resBarEl.className = 'rts-res-bar';
+    const topSubRow = document.createElement('div');
+    topSubRow.className = 'rts-top-sub';
     this.objStripEl = document.createElement('div');
     this.objStripEl.className = 'rts-obj-strip';
     this.pauseBadgeEl = document.createElement('span');
     this.pauseBadgeEl.className = 'pause-badge hidden';
     this.speedBarEl = document.createElement('div');
     this.speedBarEl.className = 'hud-group rts-speed-bar';
-    topBar.append(this.resBarEl, this.objStripEl, this.pauseBadgeEl, this.speedBarEl);
+    topSubRow.append(this.objStripEl, this.pauseBadgeEl, this.speedBarEl);
+    topBar.append(this.resBarEl, topSubRow);
 
-    // Middle row: Left Command Drawer + Right Alerts
+    // Middle row: Open battlefield view + Right Alerts
     const midRow = document.createElement('div');
     midRow.className = 'rts-mid-row';
 
-    this.drawerEl = document.createElement('div');
-    this.drawerEl.className = 'rts-drawer';
-    this.drawerBodyEl = document.createElement('div');
-    this.drawerBodyEl.className = 'rts-drawer-body';
-    this.drawerEl.appendChild(this.drawerBodyEl);
-
     this.alertsEl = document.createElement('div');
     this.alertsEl.className = 'rts-alerts';
+    midRow.append(this.alertsEl);
 
-    midRow.append(this.drawerEl, this.alertsEl);
-
-    // Bottom row: Inspector + Regiment Cards + Sunlit Minimap
+    // Bottom row: Regiment Cards + Inspector + Bottom-Left Command Menu + Bottom-Right Minimap
     const botRow = document.createElement('div');
     botRow.className = 'rts-bot-row';
 
     const botCenter = document.createElement('div');
     botCenter.className = 'rts-bot-center';
-    this.inspectorEl = document.createElement('div');
-    this.inspectorEl.className = 'rts-inspector hidden';
     this.regStripEl = document.createElement('div');
     this.regStripEl.className = 'rts-reg-strip';
-    botCenter.append(this.inspectorEl, this.regStripEl);
+    this.inspectorEl = document.createElement('div');
+    this.inspectorEl.className = 'rts-inspector hidden';
+    this.drawerEl = document.createElement('div');
+    this.drawerEl.className = 'rts-drawer';
+    this.drawerBodyEl = document.createElement('div');
+    this.drawerBodyEl.className = 'rts-drawer-body';
+    this.drawerEl.appendChild(this.drawerBodyEl);
+    botCenter.append(this.regStripEl, this.inspectorEl, this.drawerEl);
 
     const minimapWrap = document.createElement('div');
     minimapWrap.className = 'rts-minimap-wrap';
@@ -1392,7 +1393,7 @@ export class GameHud {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'rts-tab-btn rts-drawer-fold';
       foldBtn.setAttribute('data-fold-hud', '1');
-      foldBtn.textContent = this.hudCollapsed ? '▾' : '▴';
+      foldBtn.textContent = this.hudCollapsed ? '▴' : '▾';
       foldBtn.title = this.hudCollapsed ? s.unfoldHudTip : s.foldHudTip;
       foldBtn.addEventListener('click', () => this.setHudCollapsed(!this.hudCollapsed));
       tabBar.appendChild(foldBtn);
@@ -2020,10 +2021,21 @@ export class GameHud {
     }
   }
 
+  setSelection(selectedRegimentIds: ReadonlySet<number>, selectedBuildingId: number | null): void {
+    this.latestSelectedRegs = selectedRegimentIds;
+    this.latestSelectedBld = selectedBuildingId;
+    this.refreshInspector(true);
+  }
+
+  private setInspectorOpen(open: boolean): void {
+    this.inspectorEl.classList.toggle('hidden', !open);
+    this.drawerEl.classList.toggle('hidden', open);
+  }
+
   refreshInspector(force = true): void {
     const state = this.latestState;
     if (!state) {
-      this.inspectorEl.classList.add('hidden');
+      this.setInspectorOpen(false);
       this.lastInspectorSig = '';
       return;
     }
@@ -2037,11 +2049,11 @@ export class GameHud {
         if (r) regs.push(r);
       }
       if (regs.length === 0) {
-        this.inspectorEl.classList.add('hidden');
+        this.setInspectorOpen(false);
         this.lastInspectorSig = '';
         return;
       }
-      this.inspectorEl.classList.remove('hidden');
+      this.setInspectorOpen(true);
 
       const primary = regs[0]!;
       const def = UNIT_DEFS[primary.unitType];
@@ -2373,11 +2385,11 @@ export class GameHud {
     if (this.latestSelectedBld !== null) {
       const b: BuildingEntity | undefined = state.buildings.find((x) => x.id === this.latestSelectedBld && x.hp > 0);
       if (!b) {
-        this.inspectorEl.classList.add('hidden');
+        this.setInspectorOpen(false);
         this.lastInspectorSig = '';
         return;
       }
-      this.inspectorEl.classList.remove('hidden');
+      this.setInspectorOpen(true);
 
       const def = BUILDING_DEFS[b.type];
       const uCheck = inspectBuildingUpgrade(state, 0, b);
@@ -2958,7 +2970,7 @@ export class GameHud {
       return;
     }
 
-    this.inspectorEl.classList.add('hidden');
+    this.setInspectorOpen(false);
     this.lastInspectorSig = '';
   }
 
