@@ -1,6 +1,6 @@
 # Marchland — Medieval Village RTS
 
-**Play in browser / Zagraj w przeglądarce:** https://anbow1.github.io/mediveal-village/
+**Play in browser / Zagraj w przeglądarce:** https://anbow1.github.io/medieval-village/
 
 A medieval town-builder and tactical regiment RTS built with Three.js (WebGPU + TSL). Works on desktop and mobile/tablet browsers (with PWA installation support and 3 graphics presets: High, Low, Minimal).
 
