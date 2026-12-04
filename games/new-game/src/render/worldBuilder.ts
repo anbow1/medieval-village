@@ -20,6 +20,7 @@ import {
   DynamicDrawUsage,
   Euler,
   Float32BufferAttribute,
+  Frustum,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -33,6 +34,7 @@ import {
   Quaternion,
   SphereGeometry,
   Vector3,
+  type Camera,
   type Material,
   type Scene,
   type Texture,
@@ -189,6 +191,7 @@ export interface WorldHandles {
     formationGhost: FormationGhostPreview | null,
     placementGhost: PlacementGhostPreview | null,
     paused: boolean,
+    camera?: Camera,
   ) => void;
   readonly getLodSummary: () => Record<string, number>;
   readonly getWorldMetrics: () => {
@@ -1263,7 +1266,7 @@ export async function buildStage5World(
   );
   for (const gm of grass.meshes) scene.add(gm);
 
-  // Helper to load a 4-LOD static template
+  // Helper to load a 4-LOD static template (or single LOD on minimal/veryLow buildings to cut 99 GLB fetches -> 33!)
   const loadLodTemplate = async (
     basePath: string,
     opts?: {
@@ -1273,8 +1276,21 @@ export async function buildStage5World(
       impostorH?: number;
       impostorSink?: number;
       isFoliage?: boolean;
+      singleLod?: 1 | 2;
     },
   ): Promise<LodTemplate> => {
+    if (opts?.singleLod && opts.overrideMat) {
+      const gSingle = await loader.loadGlb(`${basePath}_lod${opts.singleLod}.glb`, tracker);
+      setVisibleMeshFlags(gSingle.scene, opts.overrideMat);
+      const dummyShadow = gSingle.scene.clone(false);
+      dummyShadow.visible = false;
+      return {
+        lod0: gSingle.scene,
+        lod1: gSingle.scene,
+        lod2: gSingle.scene,
+        shadow: dummyShadow,
+      };
+    }
     const [g0, g1, g2, gSh, impTex] = await Promise.all([
       loader.loadGlb(`${basePath}_lod0.glb`, tracker),
       loader.loadGlb(`${basePath}_lod1.glb`, tracker),
@@ -1345,16 +1361,20 @@ export async function buildStage5World(
   ];
   const usedBuildingKinds = Array.from(new Set([...layout.buildings.map((b) => b.kind), ...ALWAYS_BUILDABLE_KINDS]));
   const buildingTemplates = new Map<BuildingKind, LodTemplate>();
-  // Bounded concurrency (3 templates = up to 12 GLB fetches at once) prevents Safari/iPadOS connection stalls
+  const buildingSingleLod: 1 | 2 | undefined = isVeryLow ? 2 : quality === 'minimal' ? 1 : undefined;
+  // Concurrency 6 keeps HTTP/2 streams full on iPad Safari while cutting boot waterfall in half!
   let bldCursor = 0;
   const bldWorker = async (): Promise<void> => {
     while (bldCursor < usedBuildingKinds.length) {
       const kind = usedBuildingKinds[bldCursor++]!;
-      const tpl = await loadLodTemplate(`assets/buildings/${kind}`, { overrideMat: surfaces.buildingMaterial });
+      const tpl = await loadLodTemplate(`assets/buildings/${kind}`, {
+        overrideMat: surfaces.buildingMaterial,
+        singleLod: buildingSingleLod,
+      });
       buildingTemplates.set(kind, tpl);
     }
   };
-  await Promise.all(Array.from({ length: 3 }, () => bldWorker()));
+  await Promise.all(Array.from({ length: 6 }, () => bldWorker()));
 
   // Load wall_segment (always available for dynamic wall construction), 3 tree species, rocks, fern, cannon, and props in parallel!
   // On minimal/veryLow, skip high-poly Poly Haven ferns (379 x 879 = 333k tris); on veryLow also skip decorative barrels/crates/buckets.
@@ -1376,7 +1396,7 @@ export async function buildStage5World(
     stumpGltf,
     saplingGltf,
   ] = await Promise.all([
-    loadLodTemplate('assets/buildings/wall_segment', { overrideMat: surfaces.buildingMaterial }),
+    loadLodTemplate('assets/buildings/wall_segment', { overrideMat: surfaces.buildingMaterial, singleLod: buildingSingleLod }),
     loadLodTemplate('assets/trees/oak', { impostorUrl: 'assets/trees/oak_impostor.ktx2', impostorW: 11.8, impostorH: 11.8, impostorSink: 0.35, isFoliage: true }),
     loadLodTemplate('assets/trees/pine', { impostorUrl: 'assets/trees/pine_impostor.ktx2', impostorW: 13.0, impostorH: 13.0, impostorSink: 0.40, isFoliage: true }),
     loadLodTemplate('assets/trees/birch', { impostorUrl: 'assets/trees/birch_impostor.ktx2', impostorW: 11.2, impostorH: 11.2, impostorSink: 0.70, isFoliage: true }),
@@ -1908,7 +1928,9 @@ export async function buildStage5World(
     addStaticBatch(`Prop_${pKind}`, srcRoot, items, enableShadows && pKind === 'pier');
   }
 
-  // 9. GPU-Bone-Instanced MakeHuman CC0 Soldiers & Villagers (160-185 units in <= 12 draw calls!)
+  // 9. GPU-Bone-Instanced MakeHuman CC0 Soldiers & Villagers:
+  // Only download & CPU-bake the 6 MB unitInstancer GLBs on `veryLow` (or lazily if `marchlandUnits` fails to load),
+  // saving 12 GLB fetches, 6 MB RAM & 3 synchronous bone-bake passes on `minimal`/`low`/`high`!
   const unitSpawns: InstancedUnitSpawn[] = layout.units.map((u) => ({
     archetype: u.archetype,
     team: u.team,
@@ -1925,7 +1947,18 @@ export async function buildStage5World(
     patrolSpeedMs: 1.45,
     patrolProgress: u.phase01 * (u.patrol?.length ?? 1),
   }));
-  const unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality);
+  const noopUnitInstancer: UnitInstancerHandles = {
+    units: unitSpawns,
+    update: () => undefined,
+    syncFromSim: () => undefined,
+    getLodCounts: () => ({ lod0: 0, lod1: 0, lod2: 0 }),
+    getUnitCount: () => 0,
+    setVisible: () => undefined,
+    dispose: () => undefined,
+  };
+  let unitInstancer: UnitInstancerHandles = isVeryLow
+    ? await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality)
+    : noopUnitInstancer;
 
   // 10. Swaying Golden Wheat, Shoreline Reeds, Chimney Smoke, Capture Points, Contact Shadows & Calibration Rig
   const wheat = buildWheatField(terrain, [], quality);
@@ -2159,6 +2192,9 @@ export async function buildStage5World(
       onStage?.(`buildings ${done}/${total}`, 0.88 + (done / Math.max(1, total)) * 0.06);
     });
   }
+  if (!isVeryLow && !marchlandUnits) {
+    unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality);
+  }
   onStage?.('preparing world…', 0.94);
   const combatFx = buildCombatFx(scene);
   const simRenderer = buildSimWorldRenderer({
@@ -2183,6 +2219,9 @@ export async function buildStage5World(
     treeHooks,
   });
 
+  const cullProjView = new Matrix4();
+  const cullFrustum = new Frustum();
+
   const syncSimWorld: WorldHandles['syncSimWorld'] = (
     dtS,
     state,
@@ -2193,6 +2232,7 @@ export async function buildStage5World(
     formationGhost,
     placementGhost,
     paused,
+    camera,
   ) => {
     simDrivenUnits = true;
     const hAt = (x: number, z: number): number => terrain.heightAt(x, z);
@@ -2200,7 +2240,14 @@ export async function buildStage5World(
     clearings.sync(state);
     if (marchlandUnits) {
       unitInstancer.setVisible(false);
-      marchlandUnits.syncFromSim(state, hAt, state.timeS);
+      let activeFrustum: Frustum | null = null;
+      if (!enableShadows && camera) {
+        camera.updateMatrixWorld();
+        cullProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        cullFrustum.setFromProjectionMatrix(cullProjView);
+        activeFrustum = cullFrustum;
+      }
+      marchlandUnits.syncFromSim(state, hAt, state.timeS, activeFrustum);
     } else {
       unitInstancer.setVisible(true);
       unitInstancer.syncFromSim(state, cameraPos, hAt, state.timeS);

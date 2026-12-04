@@ -424,13 +424,13 @@ export async function buildUnitInstancer(
       loader.loadGlb(`assets/units/${archetype}_lod0.glb`, tracker),
       loader.loadGlb(`assets/units/${archetype}_lod1.glb`, tracker),
       loader.loadGlb(`assets/units/${archetype}_lod2.glb`, tracker),
-      loader.loadGlb(`assets/units/${archetype}_shadow.glb`, tracker),
+      enableShadows ? loader.loadGlb(`assets/units/${archetype}_shadow.glb`, tracker) : Promise.resolve(null),
     ]);
 
     const mesh0 = findPrimaryMesh(g0.scene);
     const mesh1 = findPrimaryMesh(g1.scene);
     const mesh2 = findPrimaryMesh(g2.scene);
-    const meshSh = findPrimaryMesh(gSh.scene);
+    const meshSh = gSh ? findPrimaryMesh(gSh.scene) : mesh2;
 
     if (!(mesh0 instanceof SkinnedMesh)) {
       throw new Error(`Expected SkinnedMesh in ${archetype}_lod0.glb`);
@@ -445,9 +445,11 @@ export async function buildUnitInstancer(
     const geo0 = dequantizeSkinnedGeometry(mesh0.geometry as BufferGeometry);
     const geo1 = dequantizeSkinnedGeometry(mesh1.geometry as BufferGeometry);
     const geo2 = dequantizeSkinnedGeometry(mesh2.geometry as BufferGeometry);
-    const geoSh = dequantizeSkinnedGeometry(meshSh.geometry as BufferGeometry);
-    meshSh.updateMatrixWorld(true);
-    geoSh.applyMatrix4(meshSh.matrixWorld);
+    const geoSh = gSh ? dequantizeSkinnedGeometry(meshSh.geometry as BufferGeometry) : geo2.clone();
+    if (gSh) {
+      meshSh.updateMatrixWorld(true);
+      geoSh.applyMatrix4(meshSh.matrixWorld);
+    }
 
     // One shared TSL material per LOD? Wait: `instancedBufferAttribute(attr)` binds a specific
     // InstancedBufferAttribute reference per mesh, so each LOD gets its own thin material wrapper

@@ -114,21 +114,33 @@ if (prevErrors) {
   document.body.appendChild(errBtn);
 }
 
-// 150 s visible-time loading watchdog: surfaces diagnostic report if boot genuinely stalls (never blames GPU while tab is hidden!).
-let loadWatchElapsedMs = 0;
-const loadWatch = window.setInterval(() => {
-  if (window.__ready) {
+// 150 s visible-time loading watchdog: starts only when actual 3D boot begins (never fires while browsing Start Menu!).
+let activeBootQuality: QualityPreset = bootQuality;
+let loadWatch: number | null = null;
+const clearLoadWatch = (): void => {
+  if (loadWatch !== null) {
     window.clearInterval(loadWatch);
-    return;
+    loadWatch = null;
   }
-  if (document.hidden) return;
-  loadWatchElapsedMs += 2000;
-  if (loadWatchElapsedMs >= 150_000) {
-    window.clearInterval(loadWatch);
-    const stageTxt = document.querySelector('#loading .loading-stage')?.textContent?.trim();
-    reportGraphics(document.body, stageTxt ? `loading timeout (${stageTxt})` : 'loading timeout', bootLang, true);
-  }
-}, 2000);
+};
+const startLoadWatch = (q: QualityPreset): void => {
+  activeBootQuality = q;
+  clearLoadWatch();
+  let loadWatchElapsedMs = 0;
+  loadWatch = window.setInterval(() => {
+    if (window.__ready) {
+      clearLoadWatch();
+      return;
+    }
+    if (document.hidden) return;
+    loadWatchElapsedMs += 2000;
+    if (loadWatchElapsedMs >= 150_000) {
+      clearLoadWatch();
+      const stageTxt = document.querySelector('#loading .loading-stage')?.textContent?.trim();
+      reportGraphics(document.body, stageTxt ? `loading timeout (${stageTxt})` : 'loading timeout', bootLang, true);
+    }
+  }, 2000);
+};
 
 Game.boot({
   container,
@@ -149,22 +161,23 @@ Game.boot({
   startAge: parseStartAge(params.get('age')),
   fastAges: params.get('fastAges') === '1' || params.has('fastages'),
   showcaseMode: !params.has('mode') || params.get('showcase') === '1',
+  onStartBoot: startLoadWatch,
 })
   .then(() => {
-    window.clearInterval(loadWatch);
+    clearLoadWatch();
   })
   .catch((err: unknown) => {
-    window.clearInterval(loadWatch);
+    clearLoadWatch();
     console.error('[boot] fatal error:', err);
     const msg = err instanceof Error ? err.message : String(err);
     const stageEl = document.querySelector('#loading .loading-stage');
     if (stageEl) {
-      stageEl.textContent = `Boot failed (${bootQuality}): ${msg}`;
+      stageEl.textContent = `Boot failed (${activeBootQuality}): ${msg}`;
       (stageEl as HTMLElement).style.color = '#e67c73';
     }
     reportGraphics(document.body, 'boot failed', bootLang, true);
-    if (bootQuality !== 'veryLow') {
-      const nextFallback: QualityPreset = bootQuality === 'minimal' ? 'veryLow' : 'minimal';
+    if (activeBootQuality !== 'veryLow') {
+      const nextFallback: QualityPreset = activeBootQuality === 'minimal' ? 'veryLow' : 'minimal';
       // Prevent trapping low-RAM tablets in a boot crash loop after picking a heavier preset!
       try {
         localStorage.setItem('marchland.quality', nextFallback);

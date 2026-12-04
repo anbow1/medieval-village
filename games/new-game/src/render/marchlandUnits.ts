@@ -17,6 +17,7 @@ import {
   Euler,
   Float32BufferAttribute,
   FloatType,
+  Frustum,
   InstancedBufferAttribute,
   InstancedMesh,
   InterleavedBuffer,
@@ -26,6 +27,7 @@ import {
   NearestFilter,
   Quaternion,
   RGBAFormat,
+  Sphere,
   Vector3,
   type Node,
   type Scene,
@@ -142,7 +144,12 @@ interface FolkPool {
 }
 
 export interface MarchlandUnitsHandles {
-  readonly syncFromSim: (state: SimWorldState, heightAt: (x: number, z: number) => number, simClockS: number) => void;
+  readonly syncFromSim: (
+    state: SimWorldState,
+    heightAt: (x: number, z: number) => number,
+    simClockS: number,
+    cullFrustum?: Frustum | null,
+  ) => void;
   readonly dispose: () => void;
 }
 
@@ -1914,7 +1921,7 @@ export async function buildMarchlandUnits(
     ['riflemen', 'rifleman.json', false],
   ];
 
-  const unitConcurrency = quality === 'high' ? 6 : 2;
+  const unitConcurrency = quality === 'high' ? 6 : 4;
   await runLimited(footSpecs, unitConcurrency, async ([kind, file, largeShield]) => {
     const m = await fetchJson<RiggedModel>(`${base}/soldiers/${file}`);
     if (m) {
@@ -2191,7 +2198,20 @@ export async function buildMarchlandUnits(
     return pool.shield ? pool.guard : pool.reach;
   };
 
-  const syncFromSim = (state: SimWorldState, heightAt: (x: number, z: number) => number, simClockS: number): void => {
+  const cullSphere = new Sphere();
+  const isVisibleAt = (cullFrustum: Frustum | null | undefined, x: number, y: number, z: number, radiusM: number): boolean => {
+    if (!cullFrustum) return true;
+    cullSphere.center.set(x, y + 1.0, z);
+    cullSphere.radius = radiusM;
+    return cullFrustum.intersectsSphere(cullSphere);
+  };
+
+  const syncFromSim = (
+    state: SimWorldState,
+    heightAt: (x: number, z: number) => number,
+    simClockS: number,
+    cullFrustum?: Frustum | null,
+  ): void => {
     // Reset motion trackers cleanly if a new match/snapshot loaded (clock jumped backwards)
     if (simClockS < lastSyncClockS - 0.5) {
       soldierMotion.clear();
@@ -2224,6 +2244,7 @@ export async function buildMarchlandUnits(
 
     for (const reg of state.regiments) {
       if (reg.garrisonedInBuildingId !== null) continue;
+      if (cullFrustum && !isVisibleAt(cullFrustum, reg.x, heightAt(reg.x, reg.z), reg.z, 24.0)) continue;
       const def = UNIT_DEFS[reg.unitType];
 
       if (def.unitClass === 'siege') {
@@ -2256,8 +2277,10 @@ export async function buildMarchlandUnits(
           }
           const gx = s.x - Math.sin(s.yawRad) * back;
           const gz = s.z - Math.cos(s.yawRad) * back;
+          const gy = heightAt(gx, gz);
+          if (cullFrustum && !isVisibleAt(cullFrustum, gx, gy, gz, 5.5)) continue;
           pArr[idx * 4] = gx;
-          pArr[idx * 4 + 1] = heightAt(gx, gz);
+          pArr[idx * 4 + 1] = gy;
           pArr[idx * 4 + 2] = gz;
           pArr[idx * 4 + 3] = s.yawRad + limberYawOff;
           sArr[idx] = reg.side;
@@ -2283,6 +2306,7 @@ export async function buildMarchlandUnits(
         if (idx >= UNIT_CAP) break;
 
         let y = heightAt(s.x, s.z);
+        if (cullFrustum && !isVisibleAt(cullFrustum, s.x, y, s.z, 4.5)) continue;
         let fall = 0;
         if (!s.alive) {
           if (pool.deaths.length === 0) fall = Math.min(1, deadS / FALL_S) * (Math.PI * 0.5);
@@ -2468,6 +2492,7 @@ export async function buildMarchlandUnits(
       if (idx >= FOLK_CAP) continue;
 
       const y = heightAt(c.x, c.z);
+      if (cullFrustum && !isVisibleAt(cullFrustum, c.x, y, c.z, 4.5)) continue;
       const pArr = fp.place.array as Float32Array;
       const sArr = fp.side.array as Float32Array;
       const fArr = fp.frame.array as Float32Array;

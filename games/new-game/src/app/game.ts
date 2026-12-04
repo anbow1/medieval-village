@@ -79,6 +79,8 @@ export interface BootOptions {
   readonly startAge?: EraNumber;
   readonly fastAges?: boolean;
   readonly showcaseMode?: boolean;
+  /** Called right when heavy 3D renderer + asset boot actually begins (after instant Start Menu). */
+  readonly onStartBoot?: (quality: QualityPreset) => void;
 }
 
 interface DebugApi {
@@ -231,7 +233,7 @@ export class Game {
   }
 
   static async boot(opts: BootOptions): Promise<Game> {
-    const tBoot = performance.now();
+    let tBoot = performance.now();
     let tPrev = tBoot;
     const markStage = (name: string): number => {
       const now = performance.now();
@@ -244,9 +246,46 @@ export class Game {
     const bindings = new InputBindings();
     const sound = new SoundEngine();
     let gameRef: Game | null = null;
+    let bootStarted = false;
+    let activeQuality: QualityPreset = opts.quality;
+    let activeLang: LangCode = opts.lang;
+    let activeMapId: MapLayoutId = opts.mapId;
+    let activeMode: GameMode | undefined = opts.mode;
+    let activeMissionId: CampaignMissionId | undefined = opts.missionId;
+    let activeDifficulty: Difficulty | undefined = opts.difficulty;
+    let activeAiPersonality: AiPersonality | undefined = opts.aiPersonality;
+    let activeStartAge: EraNumber | undefined = opts.startAge;
+    let activeFastAges: boolean | undefined = opts.fastAges;
+    let activeShowcaseMode: boolean | undefined = opts.showcaseMode;
+    let activeAutostart = opts.autostart;
 
-    const ui = new GameHud(opts.container, opts.lang, opts.quality, opts.lighting, opts.mapId, sound.getVolume(), {
-      onLaunchGame: (cfg) => gameRef?.launchMatch(cfg),
+    let resolvePreBoot: (() => void) | null = null;
+    const instantMenu = !opts.autostart && !opts.autoBench && !opts.initialSpot;
+    const preBootPromise = instantMenu
+      ? new Promise<void>((resolve) => {
+          resolvePreBoot = resolve;
+        })
+      : null;
+
+    const ui = new GameHud(opts.container, activeLang, activeQuality, opts.lighting, activeMapId, sound.getVolume(), {
+      onLaunchGame: (cfg) => {
+        if (!bootStarted && resolvePreBoot) {
+          sound.unlock();
+          activeMapId = cfg.mapId;
+          activeMode = cfg.mode;
+          activeDifficulty = cfg.difficulty;
+          activeAiPersonality = cfg.aiPersonality;
+          activeMissionId = cfg.missionId;
+          activeStartAge = cfg.startAge;
+          activeFastAges = cfg.fastAges;
+          activeShowcaseMode = cfg.showcaseMode ?? false;
+          activeAutostart = true;
+          resolvePreBoot();
+          resolvePreBoot = null;
+          return;
+        }
+        gameRef?.launchMatch(cfg);
+      },
       onResume: () => gameRef?.resumeFromPauseMenu(),
       onRestart: () => gameRef?.restartCurrentMatch(),
       onTogglePause: () => gameRef?.toggleActivePause(),
@@ -266,9 +305,18 @@ export class Game {
         }
         const url = new URL(window.location.href);
         url.searchParams.set('q', q);
+        if (!bootStarted) {
+          activeQuality = q;
+          window.history.replaceState(null, '', url.toString());
+          ui.setQuality(q);
+          return;
+        }
         window.location.href = url.toString();
       },
-      onChangeLang: (lang) => ui.setLang(lang),
+      onChangeLang: (lang) => {
+        activeLang = lang;
+        ui.setLang(lang);
+      },
       onChangeVolume: (vol) => sound.setVolume(vol),
       onExecute: (cmd) => gameRef?.executeSimCommand(cmd) ?? false,
       onSelectTool: (tool) => gameRef?.inputCtrl.setPlacementTool(tool),
@@ -296,35 +344,63 @@ export class Game {
       onNextMission: () => gameRef?.launchNextCampaignMission(),
     });
 
+    // Show Start Menu immediately (< 100 ms) so players can pick mode/map/quality without waiting for a full 3D boot or double-reloading!
+    if (preBootPromise) {
+      ui.hideLoading(0);
+      ui.showStartMenu();
+      await preBootPromise;
+      ui.showLoading(activeQuality);
+      tBoot = performance.now();
+      tPrev = tBoot;
+    }
+
+    bootStarted = true;
+    opts.onStartBoot?.(activeQuality);
+
+    const resolvedOpts: BootOptions = {
+      ...opts,
+      quality: activeQuality,
+      lang: activeLang,
+      mapId: activeMapId,
+      mode: activeMode,
+      missionId: activeMissionId,
+      difficulty: activeDifficulty,
+      aiPersonality: activeAiPersonality,
+      startAge: activeStartAge,
+      fastAges: activeFastAges,
+      showcaseMode: activeShowcaseMode,
+      autostart: activeAutostart,
+    };
+
     ui.setLoadingStage('init renderer', 0.04);
     const stage = await RenderStage.create({
-      container: opts.container,
-      quality: opts.quality,
-      toneMapping: opts.toneMapping,
+      container: resolvedOpts.container,
+      quality: resolvedOpts.quality,
+      toneMapping: resolvedOpts.toneMapping,
     });
     markStage('renderer');
 
     ui.setLoadingStage('sky reflection probe', 0.08);
-    const lighting = new LightingRig(stage.scene, QUALITY_PRESETS[opts.quality], opts.lighting);
+    const lighting = new LightingRig(stage.scene, QUALITY_PRESETS[resolvedOpts.quality], resolvedOpts.lighting);
     await lighting.initSkyProbe(stage.renderer);
     markStage('sky-probe');
 
     // Construct AssetLoader strictly AFTER `await renderer.init()` so KTX2Loader detects live GPU block support.
-    const assetLoader = new AssetLoader(stage.renderer, opts.quality === 'minimal' || opts.quality === 'veryLow');
+    const assetLoader = new AssetLoader(stage.renderer, resolvedOpts.quality === 'minimal' || resolvedOpts.quality === 'veryLow');
     const maxAniso =
       typeof (stage.renderer as unknown as { getMaxAnisotropy?: () => number }).getMaxAnisotropy === 'function'
         ? (stage.renderer as unknown as { getMaxAnisotropy: () => number }).getMaxAnisotropy()
         : 8;
-    const targetAniso = opts.quality === 'high' ? 8 : opts.quality === 'low' ? 4 : 1;
+    const targetAniso = resolvedOpts.quality === 'high' ? 8 : resolvedOpts.quality === 'low' ? 4 : 1;
     const anisotropy = Math.min(targetAniso, maxAniso);
 
     const world = await buildStage5World(
       stage.scene,
       assetLoader,
-      opts.quality,
+      resolvedOpts.quality,
       anisotropy,
       lighting.skyUniforms,
-      opts.mapId,
+      resolvedOpts.mapId,
       (loadedBytes, totalBytes) => {
         ui.setLoadingProgress(loadedBytes, totalBytes);
       },
@@ -337,18 +413,18 @@ export class Game {
     // Create deterministic Stage 6 SimEngine matching active map & mode!
     const campProg = loadCampaignProgress();
     const carryOver =
-      opts.mode === 'campaign' && opts.missionId && opts.missionId > 1
-        ? campProg.carryOverByMission[opts.missionId]
+      resolvedOpts.mode === 'campaign' && resolvedOpts.missionId && resolvedOpts.missionId > 1
+        ? campProg.carryOverByMission[resolvedOpts.missionId]
         : undefined;
     const sim = new SimEngine({
-      mapId: opts.mapId,
-      mode: opts.mode ?? 'skirmish',
-      missionId: opts.missionId,
-      difficulty: opts.difficulty ?? 'normal',
-      aiPersonality: opts.aiPersonality ?? 'raider',
-      startAge: opts.startAge ?? 1,
-      fastAges: Boolean(opts.fastAges),
-      showcaseMode: opts.showcaseMode ?? true,
+      mapId: resolvedOpts.mapId,
+      mode: resolvedOpts.mode ?? 'skirmish',
+      missionId: resolvedOpts.missionId,
+      difficulty: resolvedOpts.difficulty ?? 'normal',
+      aiPersonality: resolvedOpts.aiPersonality ?? 'raider',
+      startAge: resolvedOpts.startAge ?? 1,
+      fastAges: Boolean(resolvedOpts.fastAges),
+      showcaseMode: resolvedOpts.showcaseMode ?? true,
       carryOver,
     });
 
@@ -360,9 +436,9 @@ export class Game {
       (x, z) => world.terrain.heightAt(x, z),
       world.terrain.halfSizeM,
     );
-    const startSpot = opts.initialSpot && benchSpots.some((s) => s.name === opts.initialSpot) ? opts.initialSpot : 'showcase';
+    const startSpot = resolvedOpts.initialSpot && benchSpots.some((s) => s.name === resolvedOpts.initialSpot) ? resolvedOpts.initialSpot : 'showcase';
     camCtrl.applySpotCamera(findBenchSpot(startSpot, benchSpots).camera);
-    if (!opts.initialSpot && opts.autostart && (opts.mode === 'campaign' || opts.mode === 'defence' || opts.mode === 'tutorial' || opts.showcaseMode === false)) {
+    if (!resolvedOpts.initialSpot && resolvedOpts.autostart && (resolvedOpts.mode === 'campaign' || resolvedOpts.mode === 'defence' || resolvedOpts.mode === 'tutorial' || resolvedOpts.showcaseMode === false)) {
       const startKeep = findKeep(sim.state, 0);
       if (startKeep) camCtrl.jumpTo(startKeep.x, startKeep.z, true);
     }
@@ -371,7 +447,7 @@ export class Game {
     lighting.followCamera(stage.camera.position);
 
     // Sync live SimWorld once BEFORE warmUp() so every dynamic mesh & VFX compiles during warmUp() (0 mid-play pipelines!)
-    world.syncSimWorld(0, sim.state, stage.camera.position, initDir, new Set(), null, null, null, true);
+    world.syncSimWorld(0, sim.state, stage.camera.position, initDir, new Set(), null, null, null, true, stage.camera);
     stage.updateSunShafts(lighting.state.sunDirection, lighting.state.config.sunShaftStrength, lighting.state.sunRgb);
     markStage('scene');
 
@@ -407,10 +483,10 @@ export class Game {
 
     // Check for silent WebGPU pipeline failures after first frames -> auto-fallback to WebGL2 once, or show diagnostic box.
     const backendLabel = stage.backendName;
-    if (!opts.autoBench) {
+    if (!resolvedOpts.autoBench) {
       window.setTimeout(() => {
         if (fallBackToWebGL(backendLabel)) return;
-        reportGraphics(document.body, backendLabel, opts.lang);
+        reportGraphics(document.body, backendLabel, resolvedOpts.lang);
       }, 3500);
       window.setTimeout(() => {
         if (!errorsThisRun()) clearLastErrors();
@@ -420,13 +496,13 @@ export class Game {
     const totalS = (performance.now() - tBoot) / 1000;
     console.log(`[load] total: ${totalS.toFixed(3)} s`);
 
-    const game = new Game(stage, lighting, assetLoader, world, sim, benchSpots, ui, bindings, camCtrl, sound, opts);
+    const game = new Game(stage, lighting, assetLoader, world, sim, benchSpots, ui, bindings, camCtrl, sound, resolvedOpts);
     gameRef = game;
     game.loadTotalS = totalS;
     ui.hideLoading(totalS);
 
     // Auto-pause simulation when the player switches browser tabs / minimizes app (except in benchmark runs).
-    if (!opts.autoBench) {
+    if (!resolvedOpts.autoBench) {
       document.addEventListener('visibilitychange', () => {
         if (document.hidden && game.playing && !game.loop.paused) {
           game.loop.paused = true;
@@ -436,14 +512,14 @@ export class Game {
       });
     }
 
-    if (opts.debug) {
+    if (resolvedOpts.debug) {
       game.exposeDebugApi();
     }
 
-    if (opts.autostart || opts.autoBench) {
+    if (resolvedOpts.autostart || resolvedOpts.autoBench) {
       game.enterPlay();
-      if (opts.autoBench) {
-        game.startBenchmark(opts.fastBench);
+      if (resolvedOpts.autoBench) {
+        game.startBenchmark(resolvedOpts.fastBench);
       }
     } else {
       ui.showStartMenu();
@@ -451,8 +527,8 @@ export class Game {
 
     window.__ready = true;
     game.startRaf();
-    if (!opts.autoBench) {
-      offlineManager.scheduleAutoDownload(opts.quality);
+    if (!resolvedOpts.autoBench) {
+      offlineManager.scheduleAutoDownload(resolvedOpts.quality);
     }
     return game;
   }
@@ -1009,6 +1085,7 @@ export class Game {
       this.inputCtrl.getFormationGhost(),
       this.inputCtrl.getPlacementGhost(),
       paused,
+      this.stage.camera,
     );
     this.ui.updateTouchPlacementOverlay(this.inputCtrl.getTouchPendingPlacement());
 

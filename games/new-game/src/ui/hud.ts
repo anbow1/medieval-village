@@ -870,6 +870,23 @@ export class GameHud {
     this.loadingStageEl.textContent = `assets ${pct}% · ${loadedMb} / ${totalMb} MB`;
   }
 
+  private updateLoadingSubtitle(): void {
+    const sub = this.loadingEl.querySelector('.subtitle');
+    if (sub) {
+      sub.textContent = `${this.str.loading} (${this.str.qualityLabel}: ${qualityLabel(this.str, this.quality)})`;
+    }
+  }
+
+  showLoading(quality?: QualityPreset): void {
+    if (quality) this.quality = quality;
+    this.updateLoadingSubtitle();
+    this.loadingBarFillEl.style.width = '2%';
+    this.loadingStageEl.textContent = '';
+    this.startMenuEl.classList.add('hidden');
+    this.pauseMenuEl.classList.add('hidden');
+    this.loadingEl.classList.remove('hidden');
+  }
+
   hideLoading(totalLoadSeconds: number): void {
     this.totalLoadS = totalLoadSeconds;
     this.loadingBarFillEl.style.width = '100%';
@@ -1262,8 +1279,16 @@ export class GameHud {
     this.rebuildMenus();
   }
 
+  setQuality(quality: QualityPreset): void {
+    this.quality = quality;
+    this.updateLoadingSubtitle();
+    this.rebuildMenus();
+    offlineManager.refresh(quality).catch(() => undefined);
+  }
+
   setLang(lang: LangCode): void {
     this.lang = lang;
+    this.updateLoadingSubtitle();
     this.rebuildTopControls();
     this.rebuildDrawer();
     this.rebuildMenus();
