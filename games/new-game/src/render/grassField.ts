@@ -207,7 +207,7 @@ export function buildGrassField(
   quality: QualityPreset,
   skyUniforms?: PhysicalSkyUniforms,
 ): GrassFieldHandles {
-  if (quality === 'minimal') {
+  if (quality === 'minimal' || quality === 'veryLow') {
     return {
       meshes: [],
       totalBlades: 0,

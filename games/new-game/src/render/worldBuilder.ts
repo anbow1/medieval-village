@@ -63,7 +63,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import { CALIBRATION, type QualityPreset } from '../config.ts';
+import { CALIBRATION, QUALITY_PRESETS, type QualityPreset } from '../config.ts';
 import { GroundWorksMap } from '../sim/groundWorks.ts';
 import {
   PROP_LOD_THRESHOLDS,
@@ -478,7 +478,7 @@ function buildWheatField(
   const sway = sin(uWindTime.mul(1.85).add(positionLocal.x.mul(2.5))).mul(0.065).mul(bend).mul(bend);
   mat.positionNode = positionLocal.add(vec3(sway, float(0.0), sway.mul(0.55)));
 
-  const spacingM = quality === 'high' ? 0.56 : quality === 'low' ? 0.78 : 1.15;
+  const spacingM = quality === 'high' ? 0.56 : quality === 'low' ? 0.78 : quality === 'veryLow' ? 1.65 : 1.15;
   const maxC = 2400;
   const mesh = new InstancedMesh(geo, mat, maxC);
   mesh.name = 'MarchlandWheatClusters';
@@ -636,7 +636,7 @@ function buildShorelineReeds(
     return seed / 4294967296;
   };
 
-  const target = quality === 'high' ? 190 : quality === 'low' ? 105 : 40;
+  const target = quality === 'high' ? 190 : quality === 'low' ? 105 : quality === 'veryLow' ? 0 : 40;
   const wl = terrain.config.river?.waterLevelM ?? terrain.config.lake.waterLevelM;
   for (let attempt = 0; attempt < target * 45 && matrices.length < target; attempt++) {
     const x = (rand() - 0.5) * 440;
@@ -661,6 +661,7 @@ function buildShorelineReeds(
   if (matrices.length === 0) {
     mesh.setMatrixAt(0, ZERO_MATRIX);
     mesh.count = 1;
+    mesh.visible = false;
   } else {
     for (let i = 0; i < matrices.length; i++) mesh.setMatrixAt(i, matrices[i]!);
     mesh.count = matrices.length;
@@ -815,6 +816,7 @@ function createMultiLodBatch(
   shadowMat: Material,
   materialOverride: Material | undefined,
   shadowDistanceM: number,
+  enableShadows = true,
 ): MultiLodInstancedBatch {
   const maxC = Math.max(1, placements.length);
   const lodParts = [
@@ -822,7 +824,7 @@ function createMultiLodBatch(
     extractStaticParts(tpl.lod1, materialOverride),
     extractStaticParts(tpl.lod2, materialOverride),
   ] as const;
-  const shadowParts = extractStaticParts(tpl.shadow, shadowMat);
+  const shadowParts = enableShadows ? extractStaticParts(tpl.shadow, shadowMat) : [];
 
   const lodBuckets: [InstancedMesh[], InstancedMesh[], InstancedMesh[]] = [[], [], []];
   for (let li = 0; li < 3; li++) {
@@ -1001,7 +1003,7 @@ function buildForestUndergrowthBushes(
   disposableMats: Material[],
   disposableGeos: BufferGeometry[],
 ): { meshes: InstancedMesh[]; texture: Texture | null } {
-  if (quality === 'minimal' || layout.trees.length === 0) return { meshes: [], texture: null };
+  if (quality === 'minimal' || quality === 'veryLow' || layout.trees.length === 0) return { meshes: [], texture: null };
 
   const bushGeo = buildLeafyBushGeometry(quality === 'high' ? 18 : 12, 0.85, 0.94, 41);
   disposableGeos.push(bushGeo);
@@ -1205,8 +1207,12 @@ export async function buildStage5World(
   const layout = buildMapLayout(mapId);
   const terrain = new TerrainField(layout.terrainConfig);
 
+  const isVeryLow = quality === 'veryLow';
+  const isMinimalOrLower = quality === 'minimal' || isVeryLow;
+  const enableShadows = QUALITY_PRESETS[quality].shadowCascades > 0;
+
   // Dynamic GroundWorksMap: 1024x1024 (~0.84 m/texel) on 860 m Three Lords maps (non-minimal), 512x512 (~1.09 m) on 560 m maps!
-  const groundWorksRes = layout.terrainConfig.sizeM > 600 && quality !== 'minimal' ? 1024 : 512;
+  const groundWorksRes = layout.terrainConfig.sizeM > 600 && !isMinimalOrLower ? 1024 : 512;
   const groundWorks = new GroundWorksMap(groundWorksRes, layout.terrainConfig.sizeM);
   for (const road of layout.roads) {
     groundWorks.stampRoadPolyline(road, 2.0, 1.8);
@@ -1245,6 +1251,7 @@ export async function buildStage5World(
   const clearings = new DynamicClearings();
   for (const bm of bushHandles.meshes) clearings.add(bm, 1.1);
   const ambientBirds = buildAmbientBirds(scene, terrain, layout, skyUniforms, disposableMats, disposableGeos);
+  if (isVeryLow) ambientBirds.mesh.visible = false;
 
   const grass = buildGrassField(
     terrain,
@@ -1272,7 +1279,7 @@ export async function buildStage5World(
       loader.loadGlb(`${basePath}_lod0.glb`, tracker),
       loader.loadGlb(`${basePath}_lod1.glb`, tracker),
       loader.loadGlb(`${basePath}_lod2.glb`, tracker),
-      loader.loadGlb(`${basePath}_shadow.glb`, tracker),
+      enableShadows ? loader.loadGlb(`${basePath}_shadow.glb`, tracker) : Promise.resolve(null),
       opts?.impostorUrl ? loader.loadKtx2(opts.impostorUrl, true, tracker) : Promise.resolve(undefined),
     ]);
     if (opts?.overrideMat) {
@@ -1286,12 +1293,14 @@ export async function buildStage5World(
       setVisibleMeshFlags(g1.scene);
       setVisibleMeshFlags(g2.scene);
     }
-    setShadowProxyFlags(gSh.scene, shadowProxyMat);
+    const shadowScene = gSh ? gSh.scene : g2.scene.clone(false);
+    if (gSh) setShadowProxyFlags(shadowScene, shadowProxyMat);
+    else shadowScene.visible = false;
     return {
       lod0: g0.scene,
       lod1: g1.scene,
       lod2: g2.scene,
-      shadow: gSh.scene,
+      shadow: shadowScene,
       impostorTex: impTex,
       impostorWidthM: opts?.impostorW,
       impostorHeightM: opts?.impostorH,
@@ -1348,6 +1357,7 @@ export async function buildStage5World(
   await Promise.all(Array.from({ length: 3 }, () => bldWorker()));
 
   // Load wall_segment (always available for dynamic wall construction), 3 tree species, rocks, fern, cannon, and props in parallel!
+  // On minimal/veryLow, skip high-poly Poly Haven ferns (379 x 879 = 333k tris); on veryLow also skip decorative barrels/crates/buckets.
   const hasCannons = layout.props.some((p) => p.kind === 'cannon');
   const [
     wallTpl,
@@ -1374,17 +1384,17 @@ export async function buildStage5World(
     loadLodTemplate('assets/nature/rock_moss_b'),
     loadLodTemplate('assets/nature/boulder'),
     hasCannons ? loadLodTemplate('assets/units/cannon') : Promise.resolve(null),
-    loader.loadGlb('assets/nature/fern_lod0.glb', tracker),
-    loader.loadGlb('assets/props/barrel_lod0.glb', tracker),
-    loader.loadGlb('assets/props/crate_lod0.glb', tracker),
-    loader.loadGlb('assets/props/bucket_lod0.glb', tracker),
+    isMinimalOrLower ? Promise.resolve(null) : loader.loadGlb('assets/nature/fern_lod0.glb', tracker),
+    isVeryLow ? Promise.resolve(null) : loader.loadGlb(quality === 'minimal' ? 'assets/props/barrel_lod2.glb' : 'assets/props/barrel_lod0.glb', tracker),
+    isVeryLow ? Promise.resolve(null) : loader.loadGlb('assets/props/crate_lod0.glb', tracker),
+    isVeryLow ? Promise.resolve(null) : loader.loadGlb('assets/props/bucket_lod0.glb', tracker),
     loader.loadGlb('assets/props/pier_lod0.glb', tracker),
     loader.loadGlb('assets/trees/stump_lod0.glb', tracker),
     loader.loadGlb('assets/trees/sapling_lod0.glb', tracker),
   ]);
 
   // Upgrade Poly Haven fern foliage with backlit subsurface translucency!
-  fernGltf.scene.traverse((o: Object3D) => {
+  fernGltf?.scene.traverse((o: Object3D) => {
     if (!(o instanceof Mesh)) return;
     const m = Array.isArray(o.material) ? o.material[0] : o.material;
     if (m) o.material = upgradeFoliageTranslucency(m, skyUniforms, disposableMats, 0.32);
@@ -1504,7 +1514,19 @@ export async function buildStage5World(
     }
   }
 
-  // 5. Batched 3-Species Forest (`oak`, `pine`, `birch`, 420-540 trees in <= 24 draw calls total!)
+  // 5. Batched 3-Species Forest (`oak`, `pine`, `birch`, 420-540+ trees in <= 24 draw calls total!)
+  // Tighten LOD distances on minimal/veryLow so Adreno 510 / 3 GB tablets spend GPU budget on silhouettes & gameplay.
+  const treeLodThresholds: LodThresholds = isVeryLow
+    ? { lod1M: 0, lod2M: 14, impostorM: 42, hysteresisM: 2.5 }
+    : quality === 'minimal'
+      ? { lod1M: 18, lod2M: 42, impostorM: 76, hysteresisM: 3.0 }
+      : TREE_LOD_THRESHOLDS;
+  const propLodThresholds: LodThresholds = isVeryLow
+    ? { lod1M: 0, lod2M: 0, hysteresisM: 2.0 }
+    : quality === 'minimal'
+      ? { lod1M: 12, lod2M: 28, hysteresisM: 2.0 }
+      : PROP_LOD_THRESHOLDS;
+
   const treeTpls: Record<'oak' | 'pine' | 'birch', LodTemplate> = {
     oak: oakTpl,
     pine: pineTpl,
@@ -1525,10 +1547,11 @@ export async function buildStage5World(
       `Trees_${sp}`,
       treeTpls[sp],
       placements,
-      TREE_LOD_THRESHOLDS,
+      treeLodThresholds,
       shadowProxyMat,
       undefined,
       145,
+      enableShadows,
     );
     multiLodBatches.push(tBatch);
     treeHooks.push({
@@ -1575,7 +1598,7 @@ export async function buildStage5World(
   });
   for (const rk of ['rock_moss_a', 'rock_moss_b', 'boulder'] as const) {
     const list = [
-      ...layout.rocks.filter((r) => r.kind === rk),
+      ...(isVeryLow ? [] : layout.rocks.filter((r) => r.kind === rk)),
       ...outcropBoulders.filter((r) => r.kind === rk),
     ];
     if (list.length === 0) continue;
@@ -1592,10 +1615,11 @@ export async function buildStage5World(
         `Nature_${rk}`,
         rockTpls[rk],
         placements,
-        PROP_LOD_THRESHOLDS,
+        propLodThresholds,
         shadowProxyMat,
         undefined,
         115,
+        enableShadows,
       ),
     );
   }
@@ -1814,10 +1838,11 @@ export async function buildStage5World(
           'SiegeCannons',
           cannonTpl,
           placements,
-          PROP_LOD_THRESHOLDS,
+          propLodThresholds,
           shadowProxyMat,
           undefined,
           135,
+          enableShadows,
         ),
       );
     }
@@ -1852,21 +1877,24 @@ export async function buildStage5World(
     }
   };
 
-  const fernsBefore = staticInstancedMeshes.length;
-  addStaticBatch('PolyHavenFerns', fernGltf.scene, layout.ferns, false);
-  for (let fi = fernsBefore; fi < staticInstancedMeshes.length; fi++) {
-    clearings.add(staticInstancedMeshes[fi]!, 0.85);
+  if (fernGltf) {
+    const fernsBefore = staticInstancedMeshes.length;
+    addStaticBatch('PolyHavenFerns', fernGltf.scene, layout.ferns, false);
+    for (let fi = fernsBefore; fi < staticInstancedMeshes.length; fi++) {
+      clearings.add(staticInstancedMeshes[fi]!, 0.85);
+    }
   }
-  const propSources: Record<string, Object3D> = {
-    barrel: barrelGltf.scene,
-    crate: crateGltf.scene,
-    bucket: bucketGltf.scene,
+  const propSources: Record<string, Object3D | undefined> = {
+    barrel: barrelGltf?.scene,
+    crate: crateGltf?.scene,
+    bucket: bucketGltf?.scene,
     pier: pierGltf.scene,
     stump: stumpGltf.scene,
     sapling: saplingGltf.scene,
   };
   const wl = terrain.config.river?.waterLevelM ?? terrain.config.lake.waterLevelM;
   for (const [pKind, srcRoot] of Object.entries(propSources)) {
+    if (!srcRoot) continue;
     const items = layout.props
       .filter((p) => p.kind === pKind)
       .map((p) => ({
@@ -1877,7 +1905,7 @@ export async function buildStage5World(
         // Seat wooden pier cleanly just above water level (`wl - 0.15 m`) so its pilings sit submerged!
         yOverride: pKind === 'pier' ? wl - 0.15 : undefined,
       }));
-    addStaticBatch(`Prop_${pKind}`, srcRoot, items, pKind === 'pier');
+    addStaticBatch(`Prop_${pKind}`, srcRoot, items, enableShadows && pKind === 'pier');
   }
 
   // 9. GPU-Bone-Instanced MakeHuman CC0 Soldiers & Villagers (160-185 units in <= 12 draw calls!)
@@ -1897,7 +1925,7 @@ export async function buildStage5World(
     patrolSpeedMs: 1.45,
     patrolProgress: u.phase01 * (u.patrol?.length ?? 1),
   }));
-  const unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker);
+  const unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality);
 
   // 10. Swaying Golden Wheat, Shoreline Reeds, Chimney Smoke, Capture Points, Contact Shadows & Calibration Rig
   const wheat = buildWheatField(terrain, [], quality);
@@ -1906,7 +1934,8 @@ export async function buildStage5World(
   const reeds = buildShorelineReeds(terrain, quality);
   scene.add(reeds.mesh);
 
-  const smokeHandles: ChimneySmokeHandles = buildChimneySmoke(smokePositions, skyUniforms);
+  const smokeHandles: ChimneySmokeHandles = buildChimneySmoke(isVeryLow ? [] : smokePositions, skyUniforms);
+  if (isVeryLow) smokeHandles.mesh.visible = false;
   scene.add(smokeHandles.mesh);
 
   const captureMarkers = buildCapturePointMarkers(terrain, layout, surfaces.buildingMaterial);
@@ -1951,7 +1980,7 @@ export async function buildStage5World(
       }
       wheat.uWindTime.value = simTimeS;
       reeds.uWindTime.value = simTimeS;
-      smokeHandles.update(simTimeS, cameraPos);
+      if (!isVeryLow) smokeHandles.update(simTimeS, cameraPos);
     }
 
     // Center 3-ring grass field on camera's ground look-target (clamped cleanly within 560 m map)
@@ -2045,8 +2074,10 @@ export async function buildStage5World(
             if (c[li]! === 0) {
               m.setMatrixAt(0, ZERO_MATRIX);
               m.count = 1;
+              m.visible = false;
             } else {
               m.count = c[li]!;
+              m.visible = true;
             }
             m.instanceMatrix.needsUpdate = true;
           }
@@ -2055,8 +2086,10 @@ export async function buildStage5World(
           if (impCount === 0) {
             batch.impostorMesh.setMatrixAt(0, ZERO_MATRIX);
             batch.impostorMesh.count = 1;
+            batch.impostorMesh.visible = false;
           } else {
             batch.impostorMesh.count = impCount;
+            batch.impostorMesh.visible = true;
           }
           batch.impostorMesh.instanceMatrix.needsUpdate = true;
         }
@@ -2064,8 +2097,10 @@ export async function buildStage5World(
           if (shCount === 0) {
             batch.shadowMesh.setMatrixAt(0, ZERO_MATRIX);
             batch.shadowMesh.count = 1;
+            batch.shadowMesh.visible = false;
           } else {
             batch.shadowMesh.count = shCount;
+            batch.shadowMesh.visible = true;
           }
           batch.shadowMesh.instanceMatrix.needsUpdate = true;
         }
@@ -2086,6 +2121,7 @@ export async function buildStage5World(
 
   // Stage 6 Pre-warmed Combat VFX, High-Detail FPS/Marchland Units & Buildings, and Live Dynamic Sim World Synchronizer (all added BEFORE warmUp!)
   // On desktop `high`, overlap unit JSON & building GLB downloads concurrently; on mobile `low`/`minimal`, load sequentially for tight peak RAM.
+  // On `veryLow`, skip multi-thousand-tri Marchland soldier JSONs completely and render via ultra-lean LOD2 `unitInstancer` + `combatFx`!
   let marchlandUnits: MarchlandUnitsHandles | null = null;
   let marchlandBuildingLevels: Awaited<ReturnType<typeof loadMarchlandBuildingLevels>>;
   if (quality === 'high') {
@@ -2107,6 +2143,9 @@ export async function buildStage5World(
     ]);
     marchlandUnits = uRes;
     marchlandBuildingLevels = bRes;
+  } else if (isVeryLow) {
+    marchlandUnits = null;
+    marchlandBuildingLevels = await loadMarchlandBuildingLevels(loader, quality);
   } else {
     onStage?.('units & troops…', 0.80);
     marchlandUnits = await buildMarchlandUnits(scene, quality, (done, total) => {
@@ -2128,7 +2167,7 @@ export async function buildStage5World(
     groundWorks,
     syncGroundWorks: () => terrainHandles.syncGroundWorks(),
     syncDynamicFarms: (blds) => wheat.syncDynamicFarms(blds),
-    syncDynamicChimneys: (pts) => smokeHandles.setDynamicEmitters(pts),
+    syncDynamicChimneys: isVeryLow ? undefined : (pts) => smokeHandles.setDynamicEmitters(pts),
     skyUniforms,
     quality,
     buildingMaterial: surfaces.buildingMaterial,
@@ -2184,7 +2223,7 @@ export async function buildStage5World(
   // Seed initial LOD matrices & smoke immediately BEFORE renderer.warmUp() so every pipeline compiles at load!
   const initPos = new Vector3(layout.playerKeepXZ[0] + 24, 24, layout.playerKeepXZ[1] + 44);
   const initDir = new Vector3(-0.35, -0.45, -0.82).normalize();
-  smokeHandles.update(0, initPos);
+  if (!isVeryLow) smokeHandles.update(0, initPos);
   update(0, initPos, initDir, true);
 
   return {

@@ -22,11 +22,20 @@ import { Game } from './app/game.ts';
 // Install graphics & WebGL2 shader-link diagnostics before renderer creation.
 watchGraphics();
 
+function normalizeQuality(raw: string | null): QualityPreset | null {
+  if (!raw) return null;
+  const low = raw.trim().toLowerCase();
+  if (low === 'verylow' || low === 'very-low' || low === 'very_low') return 'veryLow';
+  if (low === 'minimal' || low === 'low' || low === 'high') return low;
+  return null;
+}
+
 function parseQuality(raw: string | null): QualityPreset {
-  if (raw === 'minimal' || raw === 'low' || raw === 'high') return raw;
+  const fromArg = normalizeQuality(raw);
+  if (fromArg) return fromArg;
   try {
-    const saved = localStorage.getItem('marchland.quality');
-    if (saved === 'minimal' || saved === 'low' || saved === 'high') return saved;
+    const saved = normalizeQuality(localStorage.getItem('marchland.quality'));
+    if (saved) return saved;
   } catch {
     // Ignore storage restrictions
   }
@@ -154,10 +163,11 @@ Game.boot({
       (stageEl as HTMLElement).style.color = '#e67c73';
     }
     reportGraphics(document.body, 'boot failed', bootLang, true);
-    if (bootQuality !== 'minimal') {
-      // Prevent trapping low-RAM tablets in a boot crash loop after picking High/Low!
+    if (bootQuality !== 'veryLow') {
+      const nextFallback: QualityPreset = bootQuality === 'minimal' ? 'veryLow' : 'minimal';
+      // Prevent trapping low-RAM tablets in a boot crash loop after picking a heavier preset!
       try {
-        localStorage.setItem('marchland.quality', 'minimal');
+        localStorage.setItem('marchland.quality', nextFallback);
       } catch {
         // Ignore storage restrictions
       }
@@ -167,10 +177,16 @@ Game.boot({
         btn.className = 'btn btn-primary boot-recover-btn';
         btn.style.marginTop = '12px';
         btn.textContent =
-          bootLang === 'pl' ? 'Uruchom w trybie: Minimalna' : 'Retry in Minimal Graphics';
+          nextFallback === 'veryLow'
+            ? bootLang === 'pl'
+              ? 'Uruchom w trybie: Bardzo niska'
+              : 'Retry in Very Low Graphics'
+            : bootLang === 'pl'
+              ? 'Uruchom w trybie: Minimalna'
+              : 'Retry in Minimal Graphics';
         btn.addEventListener('click', () => {
           const url = new URL(window.location.href);
-          url.searchParams.set('q', 'minimal');
+          url.searchParams.set('q', nextFallback);
           window.location.href = url.toString();
         });
         panel.appendChild(btn);

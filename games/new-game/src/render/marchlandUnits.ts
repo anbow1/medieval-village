@@ -1866,7 +1866,7 @@ export async function buildMarchlandUnits(
   // Tier villager variety by preset so 3 GB tablets (iPad 7 / Tab S2) never hit WebKit OOM:
   // minimal: 2 (male+female), low: 4 (2 men + 2 women), high: all 7 variants.
   const folkFiles =
-    quality === 'minimal'
+    quality === 'minimal' || quality === 'veryLow'
       ? ['townsman.json', 'townswoman.json']
       : quality === 'low'
         ? ['townsman.json', 'townsman-beard.json', 'townswoman.json', 'townswoman-dress.json']

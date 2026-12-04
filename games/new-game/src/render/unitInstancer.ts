@@ -54,8 +54,8 @@ import {
   vec4,
   vertexColor,
 } from 'three/tsl';
-import { UNIT_DEFS } from '../config.ts';
-import { selectLodLevel, UNIT_LOD_THRESHOLDS, type LodLevel } from '../sim/lodMath.ts';
+import { QUALITY_PRESETS, UNIT_DEFS, type QualityPreset } from '../config.ts';
+import { selectLodLevel, UNIT_LOD_THRESHOLDS, type LodLevel, type LodThresholds } from '../sim/lodMath.ts';
 import type { SimWorldState } from '../sim/types.ts';
 import type { AssetLoader, ByteProgressTracker } from './assetLoader.ts';
 import { SHADOW_ONLY_LAYER } from './lighting.ts';
@@ -399,7 +399,15 @@ export async function buildUnitInstancer(
   loader: AssetLoader,
   spawns: readonly InstancedUnitSpawn[],
   tracker?: ByteProgressTracker,
+  quality: QualityPreset = 'high',
 ): Promise<UnitInstancerHandles> {
+  const enableShadows = QUALITY_PRESETS[quality].shadowCascades > 0;
+  const lodThresholds: LodThresholds =
+    quality === 'veryLow'
+      ? { lod1M: 0, lod2M: 12, hysteresisM: 2.0 }
+      : quality === 'minimal'
+        ? { lod1M: 14, lod2M: 32, hysteresisM: 2.0 }
+        : UNIT_LOD_THRESHOLDS;
   const units = spawns.map((u) => ({ ...u }));
   const archetypes: readonly UnitArchetype[] = ['swordsman', 'archer', 'citizen'];
   const batches: BakedArchetype[] = [];
@@ -513,6 +521,7 @@ export async function buildUnitInstancer(
   }
 
   // Track LOD distribution for HUD/bench diagnostics
+  let isVisible = true;
   const lodCounts: Record<string, number> = { lod0: 0, lod1: 0, lod2: 0 };
   const unitLevels: LodLevel[] = new Array(units.length).fill(0);
 
@@ -560,7 +569,7 @@ export async function buildUnitInstancer(
       for (const ui of batch.unitIndices) {
         const u = units[ui]!;
         const dist = Math.hypot(cameraPos.x - u.x, cameraPos.y - u.y, cameraPos.z - u.z);
-        const rawLevel = selectLodLevel(dist, unitLevels[ui]!, UNIT_LOD_THRESHOLDS);
+        const rawLevel = selectLodLevel(dist, unitLevels[ui]!, lodThresholds);
         const clampedLod = Math.min(2, rawLevel) as 0 | 1 | 2;
         unitLevels[ui] = clampedLod;
         if (clampedLod === 0) lodCounts.lod0!++;
@@ -585,7 +594,7 @@ export async function buildUnitInstancer(
         metaArr[o + 3] = u.tintVar;
 
         // Shadow proxy update (within CSM max shadow distance ~135 m to keep shadow pass lean)
-        if (dist < 145) {
+        if (enableShadows && dist < 145) {
           TEMP_POS.set(u.x, u.y, u.z);
           TEMP_QUAT.setFromAxisAngle(UP_AXIS, u.yawRad);
           TEMP_SCALE.set(u.scale, u.scale, u.scale);
@@ -600,21 +609,25 @@ export async function buildUnitInstancer(
         const posAttr = batch.lodPosAttrs[li]!;
         const metaAttr = batch.lodMetaAttrs[li]!;
         if (c === 0) {
-          // Keep count = 1 with scale = 0 so pipeline never drops & never stalls
+          // Keep count = 1 with scale = 0 so pipeline warms cleanly; hide empty bucket during rendering!
           (metaAttr.array as Float32Array)[2] = 0.0;
           mesh.count = 1;
+          mesh.visible = false;
         } else {
           mesh.count = c;
+          mesh.visible = isVisible;
         }
         posAttr.needsUpdate = true;
         metaAttr.needsUpdate = true;
       }
 
-      if (shadowCount === 0) {
+      if (!enableShadows || shadowCount === 0) {
         batch.shadowMesh.setMatrixAt(0, ZERO_MAT);
         batch.shadowMesh.count = 1;
+        batch.shadowMesh.visible = false;
       } else {
         batch.shadowMesh.count = shadowCount;
+        batch.shadowMesh.visible = isVisible;
       }
       batch.shadowMesh.instanceMatrix.needsUpdate = true;
     }
@@ -669,7 +682,7 @@ export async function buildUnitInstancer(
     ): void => {
       const batch = batchByType[arch];
       const dist = Math.hypot(cameraPos.x - x, cameraPos.y - y, cameraPos.z - z);
-      const clampedLod: 0 | 1 | 2 = dist < UNIT_LOD_THRESHOLDS.lod1M ? 0 : dist < UNIT_LOD_THRESHOLDS.lod2M ? 1 : 2;
+      const clampedLod: 0 | 1 | 2 = dist < lodThresholds.lod1M ? 0 : dist < lodThresholds.lod2M ? 1 : 2;
       const counts = lodCountsByArch[arch];
       if (counts[clampedLod] >= batch.maxInstances) return;
 
@@ -696,7 +709,7 @@ export async function buildUnitInstancer(
       metaArr[o + 2] = scale;
       metaArr[o + 3] = tintVar;
 
-      if (dist < 145 && shCountsByArch[arch] < batch.maxInstances) {
+      if (enableShadows && dist < 145 && shCountsByArch[arch] < batch.maxInstances) {
         TEMP_POS.set(x, y, z);
         TEMP_QUAT.setFromAxisAngle(UP_AXIS, yawRad);
         TEMP_SCALE.set(scale, scale, scale);
@@ -775,7 +788,7 @@ export async function buildUnitInstancer(
 
     lastLiveCount = liveTotal;
 
-    // Upload all 3 archetype LOD buckets + shadow proxy meshes cleanly (empty buckets stay count=1, scale=0!)
+    // Upload all 3 archetype LOD buckets + shadow proxy meshes cleanly (hide empty buckets to save draw calls!)
     for (const batch of batches) {
       const counts = lodCountsByArch[batch.archetype];
       for (let li = 0; li < 3; li++) {
@@ -786,19 +799,23 @@ export async function buildUnitInstancer(
         if (c === 0) {
           (metaAttr.array as Float32Array)[2] = 0.0;
           mesh.count = 1;
+          mesh.visible = false;
         } else {
           mesh.count = c;
+          mesh.visible = isVisible;
         }
         posAttr.needsUpdate = true;
         metaAttr.needsUpdate = true;
       }
 
       const shCount = shCountsByArch[batch.archetype];
-      if (shCount === 0) {
+      if (!enableShadows || shCount === 0) {
         batch.shadowMesh.setMatrixAt(0, ZERO_MAT);
         batch.shadowMesh.count = 1;
+        batch.shadowMesh.visible = false;
       } else {
         batch.shadowMesh.count = shCount;
+        batch.shadowMesh.visible = isVisible;
       }
       batch.shadowMesh.instanceMatrix.needsUpdate = true;
     }
@@ -814,9 +831,10 @@ export async function buildUnitInstancer(
     getLodCounts: () => ({ ...lodCounts }),
     getUnitCount: () => lastLiveCount,
     setVisible(visible: boolean) {
+      isVisible = visible;
       for (const batch of batches) {
         for (const m of batch.lodMeshes) m.visible = visible;
-        batch.shadowMesh.visible = visible;
+        batch.shadowMesh.visible = visible && enableShadows;
       }
     },
     dispose() {

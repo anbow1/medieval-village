@@ -44,7 +44,8 @@ export interface OfflineStatus {
 
 type OfflineListener = (status: OfflineStatus) => void;
 
-const TIER_RANK: Record<OfflineTier, number> = {
+const TIER_RANK: Record<QualityPreset, number> = {
+  veryLow: 0,
   minimal: 0,
   low: 1,
   high: 2,

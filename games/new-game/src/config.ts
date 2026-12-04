@@ -1,7 +1,7 @@
 // Single source of truth for Marchland tuning constants (SI units in every identifier).
 // Reference values: NUMBERS.md, GUIDE.md, docs/ECONOMY.md, docs/BUILDINGS.md, docs/UNITS.md.
 
-export type QualityPreset = 'high' | 'low' | 'minimal';
+export type QualityPreset = 'high' | 'low' | 'minimal' | 'veryLow';
 export type ToneMappingChoice = 'neutral' | 'aces' | 'agx';
 export type LightingPresetId = 'clearNoon' | 'lateAutumn' | 'goldenHour' | 'overcast';
 export type LangCode = 'en' | 'pl';
@@ -263,6 +263,23 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
     bloomThreshold: 3.0,
     bloomRadius: 0.0,
   },
+  veryLow: {
+    id: 'veryLow',
+    maxDpr: 0.72,
+    shadowCascades: 0,
+    shadowMapSizePx: 512,
+    shadowMaxFarM: 100,
+    shadowSplitLambda: 0.5,
+    shadowLightMarginM: 80,
+    shadowBias: -0.0003,
+    shadowNormalBias: 0.05,
+    traaEnabled: false,
+    sharpenStrength: 0.0,
+    sunShaftSamples: 0,
+    bloomStrength: 0.0,
+    bloomThreshold: 3.0,
+    bloomRadius: 0.0,
+  },
 };
 
 /** FrameGovernor quality steps: uniforms & render scale only, never recompiles shaders. */
@@ -285,6 +302,13 @@ export const GOVERNOR_STEPS: Record<QualityPreset, readonly GovernorStep[]> = {
     { label: 'L0 100%', renderScale: 1.0, sunShaftSamples: 0, bloomEnabled: false },
     { label: 'L1 85%', renderScale: 0.85, sunShaftSamples: 0, bloomEnabled: false },
     { label: 'L2 75%', renderScale: 0.75, sunShaftSamples: 0, bloomEnabled: false },
+    { label: 'L3 65%', renderScale: 0.65, sunShaftSamples: 0, bloomEnabled: false },
+  ],
+  veryLow: [
+    { label: 'L0 100%', renderScale: 1.0, sunShaftSamples: 0, bloomEnabled: false },
+    { label: 'L1 85%', renderScale: 0.85, sunShaftSamples: 0, bloomEnabled: false },
+    { label: 'L2 72%', renderScale: 0.72, sunShaftSamples: 0, bloomEnabled: false },
+    { label: 'L3 60%', renderScale: 0.60, sunShaftSamples: 0, bloomEnabled: false },
   ],
 };
 

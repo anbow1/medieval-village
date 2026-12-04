@@ -54,6 +54,8 @@ import { markStaticInstances } from './instancing.ts';
 
 export interface SimBuildingTemplate {
   readonly lod0: Object3D;
+  readonly lod1?: Object3D;
+  readonly lod2?: Object3D;
 }
 
 export interface TreeBatchHook {
@@ -480,8 +482,10 @@ export function buildSimWorldRenderer(opts: {
     pivot: readonly [number, number, number];
   } | null = null;
   for (const [kind, tpl] of buildingTemplates) {
+    const bldRoot: Object3D =
+      quality === 'veryLow' ? (tpl.lod2 ?? tpl.lod1 ?? tpl.lod0) : quality === 'minimal' ? (tpl.lod1 ?? tpl.lod0) : tpl.lod0;
     const bodyFilter = kind === 'windmill_l1' ? (o: Object3D) => !isSailObj(o) : undefined;
-    const parts = extractPartsFromRoot(tpl.lod0, dynBuildingMat, bodyFilter);
+    const parts = extractPartsFromRoot(bldRoot, dynBuildingMat, bodyFilter);
     const cap =
       kind === 'house_l1' || kind === 'farm_l1' || kind === 'watchtower_l1' || kind === 'camp_tent_l1' || kind === 'ruin_house'
         ? 48
@@ -496,18 +500,18 @@ export function buildSimWorldRenderer(opts: {
     allMeshes.push(...meshes);
     dynamicBuildingPools.set(kind, { meshes, eraAttrs, cap });
 
-    // Extract articulated spinning sails for native windmill_l1 fallback (minimal preset)
+    // Extract articulated spinning sails for native windmill_l1 fallback (minimal / veryLow presets)
     if (kind === 'windmill_l1') {
-      tpl.lod0.updateMatrixWorld(true);
+      bldRoot.updateMatrixWorld(true);
       const measuredPivot = new Vector3(0, 6.95, 2.52);
       let foundPivot = false;
-      tpl.lod0.traverse((o) => {
+      bldRoot.traverse((o) => {
         if (!foundPivot && o.name.toLowerCase().includes('sails')) {
           o.getWorldPosition(measuredPivot);
           foundPivot = true;
         }
       });
-      const sailParts = extractPartsFromRoot(tpl.lod0, dynBuildingMat, isSailObj, measuredPivot);
+      const sailParts = extractPartsFromRoot(bldRoot, dynBuildingMat, isSailObj, measuredPivot);
       if (sailParts.length > 0) {
         const sailCap = 24;
         const sailEraAttrs: InstancedBufferAttribute[] = [];
@@ -836,7 +840,7 @@ export function buildSimWorldRenderer(opts: {
   let unitContactMat: MeshBasicNodeMaterial | null = null;
   let dynUnitContactMesh: InstancedMesh | null = null;
   const DYN_UNIT_CONTACT_CAP = 320;
-  if (quality === 'minimal') {
+  if (quality === 'minimal' || quality === 'veryLow') {
     // On Minimal preset (iPad 7, shadow maps OFF), soft radial ground shadows under troops & villagers
     // eliminate floating silhouettes at just 1 tiny instanced draw call!
     unitContactMat = new MeshBasicNodeMaterial({

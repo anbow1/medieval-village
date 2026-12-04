@@ -2105,7 +2105,7 @@ export async function loadMarchlandBuildingLevels(
   const result = new Map<MarchlandBuildingLevelKey, BufferGeometry>();
   // Always register procedural Era 2-3 & Great Building meshes (tiny, zero extra textures/shaders!)
   registerAgesProceduralBuildings(result);
-  if (quality === 'minimal') return result;
+  if (quality === 'minimal' || quality === 'veryLow') return result;
 
   // Fetch real high-detail army, artillery, workshop & market 3D props in parallel with GLBs
   const propsPromise: Promise<WorkshopPropLibrary> = Promise.all([

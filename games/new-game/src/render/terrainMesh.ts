@@ -130,12 +130,14 @@ export function buildTerrainMesh(
   skyUniforms?: PhysicalSkyUniforms,
 ): TerrainRenderHandles {
   const n = terrain.config.gridResolution;
-  const segs = n - 1;
+  const meshStep = quality === 'veryLow' ? 4 : quality === 'minimal' ? 2 : 1;
+  const segs = Math.max(16, Math.floor((n - 1) / meshStep));
   const size = terrain.config.sizeM;
 
   const heightGrid = terrain.bakeHeightGrid();
 
-  // Build PlaneGeometry rotated -PI/2 on X: vertex (ix, iz) maps 1-to-1 to heightGrid[iz * n + ix]!
+  // Build PlaneGeometry rotated -PI/2 on X: on High/Low maps 1-to-1 to heightGrid;
+  // on Minimal (step 2: 39k vs 157k tris) and VeryLow (step 4: 9.8k vs 157k tris) samples exact grid heights.
   const geo = new PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
   const posAttr = geo.getAttribute('position');
@@ -208,7 +210,8 @@ function createTerrainMaterial(
   skyUniforms?: PhysicalSkyUniforms,
 ): MeshStandardNodeMaterial {
   const { albedoArray, normalArray, ormArray } = surfaces;
-  const cheap = quality === 'minimal';
+  const ultraCheap = quality === 'veryLow';
+  const cheap = quality === 'minimal' || ultraCheap;
   const detailed = quality === 'high';
   const mat = new MeshStandardNodeMaterial({
     roughness: 1.0,
@@ -248,10 +251,10 @@ function createTerrainMaterial(
 
   const fineN = noiseAt(19, 0.0, 0.0);
   const coarseN = noiseAt(71, 0.37, 0.11);
-  const patchN = noiseAt(233, 0.71, 0.53);
+  const patchN = ultraCheap ? coarseN : noiseAt(233, 0.71, 0.53);
   const ragged = fineN.mul(0.6).add(coarseN.mul(0.4)).sub(0.5);
 
-  const untileBlend = smoothstep(float(0.3), float(0.7), noiseAt(7.3, 0.19, 0.83));
+  const untileBlend = detailed ? smoothstep(float(0.3), float(0.7), noiseAt(7.3, 0.19, 0.83)) : float(0.5);
   // Variance-preserving spread compensation using ACTUAL texture mipmap mean (FLAT_MIP = 7)
   const untileSpread = untileBlend
     .mul(untileBlend)
@@ -315,8 +318,8 @@ function createTerrainMaterial(
   }
 
   // Broad lush/sere meadow swathes from non-periodic fBM noise
-  const lush = smoothstep(float(0.42), float(0.66), noiseAt(57, 0.13, 0.81));
-  const sere = smoothstep(float(0.52), float(0.76), noiseAt(33, 0.63, 0.27));
+  const lush = smoothstep(float(0.42), float(0.66), ultraCheap ? coarseN : noiseAt(57, 0.13, 0.81));
+  const sere = smoothstep(float(0.52), float(0.76), ultraCheap ? fineN : noiseAt(33, 0.63, 0.27));
   const swatheTint = mix(
     mix(vec3(1.0), vec3(0.78, 0.94, 0.68), lush.mul(0.52)),
     vec3(1.18, 1.10, 0.74),
@@ -392,7 +395,7 @@ function createTerrainMaterial(
     ? smoothstep(float(0.64), float(0.82), fineN).mul(puddleZone).mul(flatGround).mul(aboveWater)
     : float(0.0);
 
-  const cloudShade = skyUniforms ? buildCloudShadowNode(xz, skyUniforms, 0.22) : float(1.0);
+  const cloudShade = skyUniforms && !ultraCheap ? buildCloudShadowNode(xz, skyUniforms, 0.22) : float(1.0);
   const puddleDarkened = mix(borderedCol, borderedCol.mul(vec3(0.54, 0.56, 0.58)), puddleMask.mul(0.72));
   const finalCol = puddleDarkened.mul(cloudShade);
 

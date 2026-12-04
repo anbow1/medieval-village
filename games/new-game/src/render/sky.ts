@@ -227,38 +227,48 @@ function buildSkyScatterNode(dir: Vec3Node, u: PhysicalSkyUniforms) {
 function buildFullSkyNode(
   dir: Vec3Node,
   u: PhysicalSkyUniforms,
-  opts: { includeSunDisk: boolean; clampSunGlowForProbe: boolean },
+  opts: { includeSunDisk: boolean; clampSunGlowForProbe: boolean; cheap?: boolean },
 ) {
   const clearSky = buildSkyScatterNode(dir, u);
   const sunPos = clamp(dot(dir, u.uSunDir), 0.0, 1.0);
 
-  // Procedural high-altitude cloud deck visible cleanly from low eye/RTS pitch up to zenith.
-  const projDenom = max(dir.y, float(0.0)).add(0.2);
-  const cloudUv = dir.xz.div(projDenom).mul(0.54).add(vec2(u.uCloudDrift, u.uCloudDrift.mul(0.35)));
-  const n = cloudFbm(cloudUv);
-  const lo = float(1.0).sub(u.uCloudCoverage).sub(u.uCloudSoftness.mul(0.24));
-  const hi = float(1.0).sub(u.uCloudCoverage).add(u.uCloudSoftness.mul(0.36)).add(0.1);
-  const cloudDensity = smoothstep(lo, hi, n).mul(smoothstep(float(0.015), float(0.11), dir.y));
+  let upperFinal: ReturnType<typeof buildSkyScatterNode>;
+  if (opts.cheap) {
+    const diskMask = smoothstep(float(0.9993), float(0.99985), sunPos);
+    const sunContrib = opts.includeSunDisk
+      ? u.uSunGlowColor.mul(diskMask.mul(u.uSunDiskGain))
+      : opts.clampSunGlowForProbe
+        ? u.uSunGlowColor.mul(pow(sunPos, float(64.0)).mul(0.65))
+        : vec3(0.0);
+    upperFinal = clearSky.add(sunContrib);
+  } else {
+    // Procedural high-altitude cloud deck visible cleanly from low eye/RTS pitch up to zenith.
+    const projDenom = max(dir.y, float(0.0)).add(0.2);
+    const cloudUv = dir.xz.div(projDenom).mul(0.54).add(vec2(u.uCloudDrift, u.uCloudDrift.mul(0.35)));
+    const n = cloudFbm(cloudUv);
+    const lo = float(1.0).sub(u.uCloudCoverage).sub(u.uCloudSoftness.mul(0.24));
+    const hi = float(1.0).sub(u.uCloudCoverage).add(u.uCloudSoftness.mul(0.36)).add(0.1);
+    const cloudDensity = smoothstep(lo, hi, n).mul(smoothstep(float(0.015), float(0.11), dir.y));
 
-  // Silver-lining & sunlit cloud rims toward the sun, softer shaded cloud cores away from sun.
-  const silverLining = pow(sunPos, float(4.0)).mul(0.6).add(pow(sunPos, float(20.0)).mul(0.45));
-  const rimTerm = float(1.0).sub(cloudDensity.mul(0.42));
-  const litCloud = mix(u.uCloudShadeColor, u.uCloudSunColor, clamp(float(0.25).add(silverLining.mul(rimTerm)), 0.0, 1.0));
-  // Blend cloud edges gently into horizon haze so distant clouds sit inside the atmosphere.
-  const distHaze = pow(float(1.0).sub(clamp(dir.y, 0.0, 1.0)), float(5.0)).mul(0.32);
-  const cloudColor = mix(litCloud, u.uHorizonColor, distHaze);
+    // Silver-lining & sunlit cloud rims toward the sun, softer shaded cloud cores away from sun.
+    const silverLining = pow(sunPos, float(4.0)).mul(0.6).add(pow(sunPos, float(20.0)).mul(0.45));
+    const rimTerm = float(1.0).sub(cloudDensity.mul(0.42));
+    const litCloud = mix(u.uCloudShadeColor, u.uCloudSunColor, clamp(float(0.25).add(silverLining.mul(rimTerm)), 0.0, 1.0));
+    // Blend cloud edges gently into horizon haze so distant clouds sit inside the atmosphere.
+    const distHaze = pow(float(1.0).sub(clamp(dir.y, 0.0, 1.0)), float(5.0)).mul(0.32);
+    const cloudColor = mix(litCloud, u.uHorizonColor, distHaze);
 
-  const skyWithClouds = mix(clearSky, cloudColor, cloudDensity.mul(0.94));
+    const skyWithClouds = mix(clearSky, cloudColor, cloudDensity.mul(0.94));
 
-  // Physical solar disc (attenuated by thick cloud cover; softly clamped inside PMREM probe).
-  const diskMask = smoothstep(float(0.9993), float(0.99985), sunPos).mul(float(1.0).sub(cloudDensity.mul(0.88)));
-  const sunContrib = opts.includeSunDisk
-    ? u.uSunGlowColor.mul(diskMask.mul(u.uSunDiskGain))
-    : opts.clampSunGlowForProbe
-      ? u.uSunGlowColor.mul(pow(sunPos, float(64.0)).mul(0.65).mul(float(1.0).sub(cloudDensity.mul(0.7))))
-      : vec3(0.0);
-
-  const upperFinal = skyWithClouds.add(sunContrib);
+    // Physical solar disc (attenuated by thick cloud cover; softly clamped inside PMREM probe).
+    const diskMask = smoothstep(float(0.9993), float(0.99985), sunPos).mul(float(1.0).sub(cloudDensity.mul(0.88)));
+    const sunContrib = opts.includeSunDisk
+      ? u.uSunGlowColor.mul(diskMask.mul(u.uSunDiskGain))
+      : opts.clampSunGlowForProbe
+        ? u.uSunGlowColor.mul(pow(sunPos, float(64.0)).mul(0.65).mul(float(1.0).sub(cloudDensity.mul(0.7))))
+        : vec3(0.0);
+    upperFinal = skyWithClouds.add(sunContrib);
+  }
 
   // Lower hemisphere: physically lit warm soil ground bounce (critical for readable undersides in PMREM).
   const sunGroundLift = float(1.0).add(clamp(dot(dir.xz, u.uSunDir.xz), 0.0, 1.0).mul(0.24));
@@ -270,7 +280,7 @@ function buildFullSkyNode(
 }
 
 /** Sky dome material (rendered on layer 0 around the camera, fog disabled). */
-export function createSkyDomeMaterial(u: PhysicalSkyUniforms): MeshBasicNodeMaterial {
+export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({
     side: BackSide,
     depthWrite: false,
@@ -278,13 +288,13 @@ export function createSkyDomeMaterial(u: PhysicalSkyUniforms): MeshBasicNodeMate
   });
   mat.name = 'PhysicalSkyDomeMaterial';
   const dir = normalize(positionLocal);
-  mat.colorNode = vec3(buildFullSkyNode(dir, u, { includeSunDisk: true, clampSunGlowForProbe: false }));
+  mat.colorNode = vec3(buildFullSkyNode(dir, u, { includeSunDisk: true, clampSunGlowForProbe: false, cheap }));
   return mat;
 }
 
 /** Shared reflection evaluation for calm lakes & rivers (exact same sky + cloud function as dome & fog). */
-export function buildFullSkyNodeForWater(dir: Vec3Node, u: PhysicalSkyUniforms) {
-  return buildFullSkyNode(dir, u, { includeSunDisk: false, clampSunGlowForProbe: false });
+export function buildFullSkyNodeForWater(dir: Vec3Node, u: PhysicalSkyUniforms, cheap = false) {
+  return buildFullSkyNode(dir, u, { includeSunDisk: false, clampSunGlowForProbe: false, cheap });
 }
 
 /** PMREM environment reflection probe material (same sky + warm soil ground bounce, no ringing spike). */

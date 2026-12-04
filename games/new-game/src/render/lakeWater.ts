@@ -140,17 +140,20 @@ export function buildLakeWater(
     return outIdx;
   };
 
-  for (let iz = 0; iz < n - 1; iz++) {
-    for (let ix = 0; ix < n - 1; ix++) {
+  const cellStep = quality === 'veryLow' ? 4 : quality === 'minimal' ? 2 : 1;
+  for (let iz = 0; iz < n - 1; iz += cellStep) {
+    const iz1 = Math.min(n - 1, iz + cellStep);
+    for (let ix = 0; ix < n - 1; ix += cellStep) {
+      const ix1 = Math.min(n - 1, ix + cellStep);
       const d00 = wl - grid[iz * n + ix]!;
-      const d10 = wl - grid[iz * n + (ix + 1)]!;
-      const d01 = wl - grid[(iz + 1) * n + ix]!;
-      const d11 = wl - grid[(iz + 1) * n + (ix + 1)]!;
+      const d10 = wl - grid[iz * n + ix1]!;
+      const d01 = wl - grid[iz1 * n + ix]!;
+      const d11 = wl - grid[iz1 * n + ix1]!;
       if (Math.max(d00, d10, d01, d11) > -0.06) {
         const v00 = getVert(ix, iz);
-        const v10 = getVert(ix + 1, iz);
-        const v01 = getVert(ix, iz + 1);
-        const v11 = getVert(ix + 1, iz + 1);
+        const v10 = getVert(ix1, iz);
+        const v01 = getVert(ix, iz1);
+        const v11 = getVert(ix1, iz1);
         indices.push(v00, v01, v10, v10, v01, v11);
       }
     }
@@ -176,7 +179,7 @@ export function buildLakeWater(
 
   // High & Low presets: Physical water surface (IOR 1.333, PMREM sky/sun reflection, receives shadows!).
   // High adds real 4-tap underwater refraction via viewportSharedTexture (FPS/marchland landView.ts).
-  if (quality !== 'minimal') {
+  if (quality !== 'minimal' && quality !== 'veryLow') {
     const ripples = buildTileableRippleTexture(128);
     const useRefraction = quality === 'high';
     const mat = new MeshPhysicalNodeMaterial({
@@ -306,7 +309,7 @@ export function buildLakeWater(
 
   const R = normalize(reflect(V.negate(), N));
   const reflDir = normalize(vec3(R.x, max(R.y, float(0.02)), R.z));
-  const skyRefl = buildFullSkyNodeForWater(reflDir, skyUniforms);
+  const skyRefl = buildFullSkyNodeForWater(reflDir, skyUniforms, quality === 'veryLow');
 
   const H = normalize(V.add(skyUniforms.uSunDir));
   const specTight = pow(clamp(dot(N, H), 0.0, 1.0), float(180.0)).mul(skyUniforms.uSunDiskGain).mul(0.55);

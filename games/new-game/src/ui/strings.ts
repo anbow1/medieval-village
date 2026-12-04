@@ -47,6 +47,7 @@ export interface Strings {
   readonly qualityHigh: string;
   readonly qualityLow: string;
   readonly qualityMinimal: string;
+  readonly qualityVeryLow: string;
   readonly offlineDownload: (mb: number) => string;
   readonly offlineProgress: (pct: number, doneMb: number, totalMb: number) => string;
   readonly offlineReady: (mb: number) => string;
@@ -232,6 +233,7 @@ const EN: Strings = {
   qualityHigh: 'High',
   qualityLow: 'Low',
   qualityMinimal: 'Minimal',
+  qualityVeryLow: 'Very Low',
   offlineDownload: (mb) => `Save offline (~${mb} MB)`,
   offlineProgress: (pct, doneMb, totalMb) => `Saving offline: ${pct}% (${doneMb}/${totalMb} MB)`,
   offlineReady: (mb) => `Ready offline (${mb} MB)`,
@@ -641,6 +643,7 @@ const PL: Strings = {
   qualityHigh: 'Wysoka',
   qualityLow: 'Niska',
   qualityMinimal: 'Minimalna',
+  qualityVeryLow: 'Bardzo niska',
   offlineDownload: (mb) => `Zapisz offline (~${mb} MB)`,
   offlineProgress: (pct, doneMb, totalMb) => `Zapisywanie offline: ${pct}% (${doneMb}/${totalMb} MB)`,
   offlineReady: (mb) => `Gotowe offline (${mb} MB)`,
@@ -1035,5 +1038,6 @@ export const STRINGS: Record<LangCode, Strings> = { en: EN, pl: PL };
 export function qualityLabel(s: Strings, q: QualityPreset): string {
   if (q === 'high') return s.qualityHigh;
   if (q === 'low') return s.qualityLow;
+  if (q === 'veryLow') return s.qualityVeryLow;
   return s.qualityMinimal;
 }

@@ -124,8 +124,9 @@ export class LightingRig {
     scene.add(this.hemi);
 
     // 3. Single analytic sky dome (fog disabled; follows camera position; wraps outside 1120 m distant horizon hills).
-    const skyMat = createSkyDomeMaterial(this.skyUniforms);
-    this.skyDome = new Mesh(new SphereGeometry(1140, 32, 20), skyMat);
+    const isVeryLow = quality.id === 'veryLow';
+    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow);
+    this.skyDome = new Mesh(new SphereGeometry(1140, isVeryLow ? 16 : 32, isVeryLow ? 10 : 20), skyMat);
     this.skyDome.name = 'SkyDome';
     this.skyDome.frustumCulled = false;
     this.skyDome.renderOrder = -1000;
@@ -149,9 +150,10 @@ export class LightingRig {
   /**
    * Initializes the single persistent-target PMREM sky reflection probe after `await renderer.init()`.
    * Re-uses one `RenderTarget` across every lighting preset switch (zero allocations / zero pipeline churn).
+   * Skipped on `veryLow` so every PBR fragment omits cubemap IBL lookups (hemisphere light runs at 1.0 share).
    */
   async initSkyProbe(renderer: WebGPURenderer): Promise<void> {
-    if (this.pmrem) return;
+    if (this.pmrem || this.quality.id === 'veryLow') return;
     this.pmrem = new PMREMGenerator(renderer);
     try {
       const probeCam = new PerspectiveCamera(90, 1, 0.1, 60);

@@ -189,16 +189,17 @@ export async function loadSurfaceLibrary(
   const normalUrls = SURFACE_LAYERS.map((id) => `assets/surfaces/${id}_normal.ktx2`);
   const ormUrls = SURFACE_LAYERS.map((id) => `assets/surfaces/${id}_orm.ktx2`);
 
-  // Drop mip 0 on Low/Minimal presets (512px instead of 1024px -> 4x smaller VRAM with zero extra files).
-  const skipMips = quality === 'high' ? 0 : 1;
+  // Drop mip 0 on Low/Minimal (512px) and mips 0+1 on VeryLow (256px -> 16x smaller VRAM with zero extra files).
+  const skipMips = quality === 'high' ? 0 : quality === 'veryLow' ? 2 : 1;
+  const isMinimalOrLower = quality === 'minimal' || quality === 'veryLow';
+  const cheapSurface = quality === 'veryLow';
 
-  // On `minimal`, skip DataArrayTexture photoTerrain (avoids broken gl.generateMipmap(TEXTURE_2D_ARRAY)
+  // On `minimal` / `veryLow`, skip DataArrayTexture photoTerrain (avoids broken gl.generateMipmap(TEXTURE_2D_ARRAY)
   // on Android 7 Mali-T760 / Adreno 510 drivers, saves 22 MB VRAM & uses pre-mipmapped KTX2 terrain arrays).
   // On `low`, pack photoTerrain at 256x256 (5.5 MB VRAM instead of 22 MB) for smooth 3 GB tablet play.
-  const photoPromise =
-    quality === 'minimal'
-      ? Promise.resolve(null)
-      : loadPhotoTerrainArrays(anisotropy, quality === 'low' ? 256 : 512);
+  const photoPromise = isMinimalOrLower
+    ? Promise.resolve(null)
+    : loadPhotoTerrainArrays(anisotropy, quality === 'low' ? 256 : 512);
 
   const [albedoArray, normalArray, ormArray, photoTerrain] = await Promise.all([
     loader.loadKtx2Array(albedoUrls, true, anisotropy, tracker, skipMips),
@@ -207,9 +208,9 @@ export async function loadSurfaceLibrary(
     photoPromise,
   ]);
 
-  const buildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'static', skyUniforms, photoTerrain);
-  const instancedBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'instancedEra', skyUniforms, photoTerrain);
-  const siteBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'site', skyUniforms, photoTerrain);
+  const buildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'static', skyUniforms, photoTerrain, cheapSurface);
+  const instancedBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'instancedEra', skyUniforms, photoTerrain, cheapSurface);
+  const siteBuildingMaterial = createBuildingSurfaceMaterial(albedoArray, normalArray, ormArray, 'site', skyUniforms, photoTerrain, cheapSurface);
   const groundMaterial = createVillageGroundMaterial(albedoArray, normalArray, ormArray);
 
   return {
@@ -253,6 +254,7 @@ function createBuildingSurfaceMaterial(
   mode: 'static' | 'instancedEra' | 'site',
   skyUniforms?: PhysicalSkyUniforms,
   photoTerrain?: PhotoTerrainArrays | null,
+  cheapSurface = false,
 ): MeshStandardNodeMaterial {
   const mat = new MeshStandardNodeMaterial({
     roughness: 1.0,
@@ -314,8 +316,8 @@ function createBuildingSurfaceMaterial(
   const layerIdx = int(round(clamp(ktxLayerFloat, 0.0, 11.0)));
 
   const ktxAlb = texture(albedoArray, uv0).depth(layerIdx).rgb;
-  const ktxNor = texture(normalArray, uv0).depth(layerIdx).rgb;
-  const ktxOrm = texture(ormArray, uv0).depth(layerIdx).rgb;
+  const ktxNor = cheapSurface ? vec3(0.5, 0.5, 1.0) : texture(normalArray, uv0).depth(layerIdx).rgb;
+  const ktxOrm = cheapSurface ? vec3(1.0, 0.84, 0.0) : texture(ormArray, uv0).depth(layerIdx).rgb;
 
   let albSample = ktxAlb;
   let norSample = ktxNor;
@@ -421,7 +423,7 @@ function createBuildingSurfaceMaterial(
   const eaveAo = float(1.0).sub(smoothstep(float(0.12), float(-0.58), normalWorld.y).mul(0.16));
   const skyLift = vec3(0.022, 0.024, 0.026).mul(clamp(normalWorld.y.mul(0.5).add(0.5), 0.0, 1.0));
   // Synced drifting cloud shadow across rooftops & walls
-  const cloudShade = skyUniforms ? buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.12) : float(1.0);
+  const cloudShade = skyUniforms && !cheapSurface ? buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.12) : float(1.0);
 
   const glassVcol = mix(vcol, vec3(1.0), glassMask.mul(0.55));
   const finalColor = clamp(
@@ -447,15 +449,19 @@ function createBuildingSurfaceMaterial(
   }
 
   // Crisp normal map relief on stone/wood/roofs, damped on iron, and smooth glossy panes on leaded window glass.
-  const baseNormStr = mix(float(1.18), float(0.45), ironMask);
-  const normalStrength = mix(baseNormStr, float(0.06), glassMask);
-  mat.normalNode = normalMap(norSample, vec2(normalStrength, normalStrength));
+  if (!cheapSurface) {
+    const baseNormStr = mix(float(1.18), float(0.45), ironMask);
+    const normalStrength = mix(baseNormStr, float(0.06), glassMask);
+    mat.normalNode = normalMap(norSample, vec2(normalStrength, normalStrength));
+  }
 
   // Physical roughness & metalness: glossy smooth panes on glass (0.09), satin iron (0.36), matte stone/wood.
-  const dielectricRough = mix(clamp(ormSample.g, 0.42, 0.94), float(0.66), dampMask.mul(0.28));
+  const dielectricRough = cheapSurface
+    ? float(0.84)
+    : mix(clamp(ormSample.g, 0.42, 0.94), float(0.66), dampMask.mul(0.28));
   const nonGlassRough = mix(dielectricRough, float(0.36), ironMask);
   mat.roughnessNode = mix(nonGlassRough, mix(float(0.09), float(0.55), leadGrid), glassMask);
-  const nonGlassMetal = mix(clamp(ormSample.b, 0.0, 0.12), float(0.86), ironMask);
+  const nonGlassMetal = cheapSurface ? mix(float(0.0), float(0.86), ironMask) : mix(clamp(ormSample.b, 0.0, 0.12), float(0.86), ironMask);
   mat.metalnessNode = mix(nonGlassMetal, float(0.22), glassMask);
 
   return mat;

@@ -3163,10 +3163,11 @@ export class GameHud {
         const wrap = document.createElement('div');
         wrap.className = 'btn-row';
         wrap.style.gap = '6px';
-        for (const preset of ['minimal', 'low', 'high'] as const) {
+        wrap.style.flexWrap = 'wrap';
+        for (const preset of ['veryLow', 'minimal', 'low', 'high'] as const) {
           const b = document.createElement('button');
           b.className = `btn ${this.quality === preset ? 'btn-primary' : ''}`;
-          b.style.flex = '1';
+          b.style.flex = '1 1 44%';
           b.textContent = qualityLabel(s, preset);
           b.addEventListener('click', () => {
             if (this.quality !== preset) this.cb.onChangeQuality(preset);
@@ -3403,10 +3404,11 @@ export class GameHud {
     const pQualRow = document.createElement('div');
     pQualRow.className = 'btn-row';
     pQualRow.style.gap = '6px';
-    for (const preset of ['minimal', 'low', 'high'] as const) {
+    pQualRow.style.flexWrap = 'wrap';
+    for (const preset of ['veryLow', 'minimal', 'low', 'high'] as const) {
       const b = document.createElement('button');
       b.className = `btn ${this.quality === preset ? 'btn-primary' : ''}`;
-      b.style.flex = '1';
+      b.style.flex = '1 1 44%';
       b.textContent = qualityLabel(s, preset);
       b.addEventListener('click', () => {
         if (this.quality !== preset) this.cb.onChangeQuality(preset);
