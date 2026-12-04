@@ -5,7 +5,8 @@
 const PATTERN = /THREE|WebGL|WebGPU|WGSL|GLSL|shader|GPU|GL_|validation|context lost/i;
 const MAX = 12;
 const HARMLESS = /WebGPU is not available|toInspector|captureStackTrace/;
-const PIPELINE_FAULT = /pipeline creation failed|ShaderModule|Invalid .*Pipeline|exceeds the maximum/i;
+const PIPELINE_FAULT =
+  /pipeline creation failed|ShaderModule|Invalid .*Pipeline|exceeds the maximum|WebGPU Device Lost|Device Lost|GL_INVALID_OPERATION|dawn\/native\/opengl|Queue::Submit failed/i;
 
 export const FORCE_GL_KEY = 'marchland.forceWebGL';
 const LAST_KEY = 'marchland.lastErrors';
@@ -52,6 +53,15 @@ export function isWeakGpu(): boolean {
   }
 }
 
+/**
+ * Legacy mobile GPUs (e.g. Adreno 510 on Galaxy Tab S2 / Android 10) lack Vulkan WebGPU drivers;
+ * Chrome runs Dawn's OpenGL ES emulation backend on them which fails with GL_INVALID_OPERATION / Device Lost.
+ * Skip WebGPU upfront on these GPUs and run directly on native WebGL2.
+ */
+export function shouldPreferWebGL(): boolean {
+  return isWeakGpu();
+}
+
 export function lastErrors(): string | null {
   try {
     const raw = localStorage.getItem(LAST_KEY);
@@ -96,19 +106,24 @@ export function watchGraphics(): void {
   window.addEventListener('webglcontextlost', () => note('WebGL context lost', true), true);
 }
 
-/** On WebGPU pipeline refusal, persists WebGL2 preference and reloads once with `?gl=1`. */
-export function fallBackToWebGL(backend: string): boolean {
-  if (!pipelineFault || backend !== 'WebGPU') return false;
+/** Persists WebGL2 preference and reloads once with `?gl=1` (used on WebGPU pipeline failure or Device Lost). */
+export function triggerWebGLFallback(): boolean {
   try {
     localStorage.setItem(FORCE_GL_KEY, '1');
   } catch {
     // Ignore storage restrictions
   }
   const params = new URLSearchParams(location.search);
-  if (params.has('gl')) return false;
+  if (params.has('gl') || params.has('webgpu')) return false;
   params.set('gl', '1');
   location.search = params.toString();
   return true;
+}
+
+/** On WebGPU pipeline refusal or Device Lost, persists WebGL2 preference and reloads once with `?gl=1`. */
+export function fallBackToWebGL(backend: string): boolean {
+  if (!pipelineFault || backend !== 'WebGPU') return false;
+  return triggerWebGLFallback();
 }
 
 function watchPrograms(): void {
@@ -212,6 +227,11 @@ export function reportGraphics(root: HTMLElement, backend: string, lang: 'pl' | 
   retry.className = 'btn btn-primary';
   retry.textContent = 'WebGL2';
   retry.addEventListener('click', () => {
+    try {
+      localStorage.setItem(FORCE_GL_KEY, '1');
+    } catch {
+      // Ignore storage restrictions
+    }
     const params = new URLSearchParams(location.search);
     params.set('gl', '1');
     location.search = params.toString();

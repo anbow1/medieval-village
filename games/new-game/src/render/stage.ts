@@ -45,7 +45,7 @@ import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type ToneMappingChoice } from '../config.ts';
-import { FORCE_GL_KEY } from '../ui/gfxReport.ts';
+import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
 import { PassTimer } from './perf.ts';
@@ -214,11 +214,53 @@ export class RenderStage {
   static async create(opts: StageOptions): Promise<RenderStage> {
     installWebGpuCompat();
 
-    let forceWebGL = new URLSearchParams(location.search).has('gl');
-    try {
-      forceWebGL ||= localStorage.getItem(FORCE_GL_KEY) === '1';
-    } catch {
-      // Ignore storage restrictions
+    const urlParams = new URLSearchParams(location.search);
+    const explicitWebGPU = urlParams.has('webgpu');
+    let forceWebGL = urlParams.has('gl');
+    if (explicitWebGPU) {
+      try {
+        localStorage.removeItem(FORCE_GL_KEY);
+      } catch {
+        // Ignore storage restrictions
+      }
+    } else {
+      try {
+        forceWebGL ||= localStorage.getItem(FORCE_GL_KEY) === '1';
+      } catch {
+        // Ignore storage restrictions
+      }
+      // Skip Chrome's Dawn-over-GLES WebGPU emulation on legacy mobile GPUs (e.g. Adreno 510 / Galaxy Tab S2)
+      if (!forceWebGL && shouldPreferWebGL()) {
+        forceWebGL = true;
+      }
+      // Probe WebGPU adapter upfront: if Chrome only offers a fallback/OpenGL-emulated WebGPU adapter, run native WebGL2 directly!
+      const gpuNav =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as {
+              gpu?: {
+                requestAdapter?: () => Promise<{
+                  info?: { description?: string; architecture?: string; device?: string };
+                  isFallbackAdapter?: boolean;
+                } | null>;
+              };
+            }).gpu
+          : undefined;
+      if (!forceWebGL && gpuNav?.requestAdapter) {
+        try {
+          const adapter = await gpuNav.requestAdapter();
+          if (!adapter) {
+            forceWebGL = true;
+          } else {
+            const info = adapter.info;
+            const desc = `${info?.description ?? ''} ${info?.architecture ?? ''} ${info?.device ?? ''}`;
+            if (adapter.isFallbackAdapter || /OpenGL|GLES|SwiftShader|llvmpipe|Adreno\s*\(TM\)\s*[345]\d\d|Adreno\s+[345]\d\d/i.test(desc)) {
+              forceWebGL = true;
+            }
+          }
+        } catch {
+          forceWebGL = true;
+        }
+      }
     }
 
     const qCfg = QUALITY_PRESETS[opts.quality];
@@ -240,6 +282,16 @@ export class RenderStage {
     await renderer.init();
 
     const isWebGPU = 'isWebGPUBackend' in (renderer.backend as object);
+    if (isWebGPU && !explicitWebGPU) {
+      // If a buggy WebGPU driver loses the GPU device (e.g. Dawn GL_INVALID_OPERATION in Queue::Submit),
+      // immediately persist WebGL2 preference and reload once cleanly instead of freezing on a black canvas!
+      const gpuDevice = (renderer.backend as unknown as { device?: { lost?: Promise<{ reason?: string; message?: string }> } }).device;
+      gpuDevice?.lost?.then((info) => {
+        if (info?.reason === 'destroyed') return;
+        console.error(`[WebGPU] Device lost (${info?.reason ?? 'unknown'}): ${info?.message ?? ''}`);
+        triggerWebGLFallback();
+      });
+    }
     const scene = new Scene();
     const width = Math.max(1, opts.container.clientWidth || window.innerWidth);
     const height = Math.max(1, opts.container.clientHeight || window.innerHeight);
@@ -272,8 +324,24 @@ export class RenderStage {
   /** Shares shaders across static instanced meshes and warms every pipeline via one real frame. */
   async warmUp(): Promise<{ sharedInstances: number }> {
     const sharedInstances = shareStaticInstanceShaders(this.renderer, this.scene);
-    // Playbook §11: wait for a real animation frame so PassNode renders and builds every pipeline.
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    // Playbook §11: wait for a real animation frame so PassNode renders and builds every pipeline (with hidden-tab fallback).
+    await new Promise<void>((resolve) => {
+      if (document.hidden) {
+        window.setTimeout(resolve, 16);
+        return;
+      }
+      let settled = false;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const tid = window.setTimeout(done, 250);
+      requestAnimationFrame(() => {
+        window.clearTimeout(tid);
+        done();
+      });
+    });
     warmAllPipelines(this.scene, () => {
       if (this.pipeline) {
         this.pipeline.render();
