@@ -2247,7 +2247,7 @@ export async function buildStage5World(
         cullFrustum.setFromProjectionMatrix(cullProjView);
         activeFrustum = cullFrustum;
       }
-      marchlandUnits.syncFromSim(state, hAt, state.timeS, activeFrustum);
+      marchlandUnits.syncFromSim(state, hAt, state.timeS, activeFrustum, cameraPos);
     } else {
       unitInstancer.setVisible(true);
       unitInstancer.syncFromSim(state, cameraPos, hAt, state.timeS);

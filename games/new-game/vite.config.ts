@@ -3,21 +3,14 @@ import { readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
 
-type OfflineTier = 'minimal' | 'low' | 'high';
+type OfflineTier = 'veryLow' | 'minimal' | 'low' | 'high';
 
 function classifyOfflineTier(relPath: string): OfflineTier | null {
   if (relPath === 'sw.js' || relPath === 'offline-manifest.json') return null;
   if (relPath.endsWith('.md')) return null;
   if (relPath === 'assets/marchland/people/smith.json') return null;
 
-  if (relPath.startsWith('assets/marchland/photo/')) return 'low';
-  if (relPath.startsWith('assets/marchland/buildings/')) return 'low';
-  if (
-    relPath === 'assets/marchland/people/townsman-beard.json' ||
-    relPath === 'assets/marchland/people/townswoman-dress.json'
-  ) {
-    return 'low';
-  }
+  // High-only assets (extra villager variety + photo terrain)
   if (
     relPath === 'assets/marchland/people/townsman-linen.json' ||
     relPath === 'assets/marchland/people/townsman-wool.json' ||
@@ -25,7 +18,36 @@ function classifyOfflineTier(relPath: string): OfflineTier | null {
   ) {
     return 'high';
   }
-  return 'minimal';
+
+  // Low+ assets (high-detail Marchland buildings, photo terrain, shadows, ferns, extra folk, LOD0 buildings)
+  if (relPath.startsWith('assets/marchland/photo/')) return 'low';
+  if (relPath.startsWith('assets/marchland/buildings/')) return 'low';
+  if (relPath === 'assets/nature/fern_lod0.glb') return 'low';
+  if (relPath.endsWith('_shadow.glb')) return 'low';
+  if (relPath.startsWith('assets/buildings/') && relPath.endsWith('_lod0.glb')) return 'low';
+  if (
+    relPath === 'assets/marchland/people/townsman-beard.json' ||
+    relPath === 'assets/marchland/people/townswoman-dress.json'
+  ) {
+    return 'low';
+  }
+
+  // Minimal+ assets (Marchland rigged soldiers/folk/props, LOD1 buildings, decorative barrels/crates/buckets)
+  if (relPath.startsWith('assets/marchland/soldiers/')) return 'minimal';
+  if (relPath.startsWith('assets/marchland/people/')) return 'minimal';
+  if (relPath.startsWith('assets/marchland/props/')) return 'minimal';
+  if (relPath.startsWith('assets/buildings/') && relPath.endsWith('_lod1.glb')) return 'minimal';
+  if (
+    relPath === 'assets/props/barrel_lod0.glb' ||
+    relPath === 'assets/props/barrel_lod1.glb' ||
+    relPath === 'assets/props/barrel_lod2.glb' ||
+    relPath === 'assets/props/crate_lod0.glb' ||
+    relPath === 'assets/props/bucket_lod0.glb'
+  ) {
+    return 'minimal';
+  }
+
+  return 'veryLow';
 }
 
 function offlineManifestPlugin(): Plugin {

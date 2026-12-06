@@ -149,6 +149,7 @@ export interface MarchlandUnitsHandles {
     heightAt: (x: number, z: number) => number,
     simClockS: number,
     cullFrustum?: Frustum | null,
+    cameraPos?: Vector3 | null,
   ) => void;
   readonly dispose: () => void;
 }
@@ -2199,8 +2200,22 @@ export async function buildMarchlandUnits(
   };
 
   const cullSphere = new Sphere();
-  const isVisibleAt = (cullFrustum: Frustum | null | undefined, x: number, y: number, z: number, radiusM: number): boolean => {
+  const isVisibleAt = (
+    cullFrustum: Frustum | null | undefined,
+    cameraPos: Vector3 | null | undefined,
+    x: number,
+    y: number,
+    z: number,
+    radiusM: number,
+    maxDistM: number,
+  ): boolean => {
     if (!cullFrustum) return true;
+    if (cameraPos) {
+      const dx = x - cameraPos.x;
+      const dy = y - cameraPos.y;
+      const dz = z - cameraPos.z;
+      if (dx * dx + dy * dy + dz * dz > maxDistM * maxDistM) return false;
+    }
     cullSphere.center.set(x, y + 1.0, z);
     cullSphere.radius = radiusM;
     return cullFrustum.intersectsSphere(cullSphere);
@@ -2211,6 +2226,7 @@ export async function buildMarchlandUnits(
     heightAt: (x: number, z: number) => number,
     simClockS: number,
     cullFrustum?: Frustum | null,
+    cameraPos?: Vector3 | null,
   ): void => {
     // Reset motion trackers cleanly if a new match/snapshot loaded (clock jumped backwards)
     if (simClockS < lastSyncClockS - 0.5) {
@@ -2244,7 +2260,7 @@ export async function buildMarchlandUnits(
 
     for (const reg of state.regiments) {
       if (reg.garrisonedInBuildingId !== null) continue;
-      if (cullFrustum && !isVisibleAt(cullFrustum, reg.x, heightAt(reg.x, reg.z), reg.z, 24.0)) continue;
+      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, reg.x, heightAt(reg.x, reg.z), reg.z, 24.0, 265.0)) continue;
       const def = UNIT_DEFS[reg.unitType];
 
       if (def.unitClass === 'siege') {
@@ -2278,7 +2294,7 @@ export async function buildMarchlandUnits(
           const gx = s.x - Math.sin(s.yawRad) * back;
           const gz = s.z - Math.cos(s.yawRad) * back;
           const gy = heightAt(gx, gz);
-          if (cullFrustum && !isVisibleAt(cullFrustum, gx, gy, gz, 5.5)) continue;
+          if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, gx, gy, gz, 5.5, 260.0)) continue;
           pArr[idx * 4] = gx;
           pArr[idx * 4 + 1] = gy;
           pArr[idx * 4 + 2] = gz;
@@ -2306,7 +2322,7 @@ export async function buildMarchlandUnits(
         if (idx >= UNIT_CAP) break;
 
         let y = heightAt(s.x, s.z);
-        if (cullFrustum && !isVisibleAt(cullFrustum, s.x, y, s.z, 4.5)) continue;
+        if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, s.x, y, s.z, 4.5, 220.0)) continue;
         let fall = 0;
         if (!s.alive) {
           if (pool.deaths.length === 0) fall = Math.min(1, deadS / FALL_S) * (Math.PI * 0.5);
@@ -2473,6 +2489,7 @@ export async function buildMarchlandUnits(
       crate: 0,
     };
     const pushGood = (good: GoodId, wx: number, wy: number, wz: number, yawRad: number, scale: number): void => {
+      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, wx, wy, wz, 2.5, 105.0)) return;
       const kind = mapGoodToProp(good);
       const mesh = goodMeshes.get(kind);
       const cnt = goodCounts[kind];
@@ -2492,7 +2509,7 @@ export async function buildMarchlandUnits(
       if (idx >= FOLK_CAP) continue;
 
       const y = heightAt(c.x, c.z);
-      if (cullFrustum && !isVisibleAt(cullFrustum, c.x, y, c.z, 4.5)) continue;
+      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, c.x, y, c.z, 4.5, 155.0)) continue;
       const pArr = fp.place.array as Float32Array;
       const sArr = fp.side.array as Float32Array;
       const fArr = fp.frame.array as Float32Array;

@@ -6,11 +6,11 @@
 
 import type { QualityPreset } from '../config.ts';
 
-export const SHELL_CACHE_NAME = 'marchland-shell-v3';
-export const ASSET_CACHE_NAME = 'marchland-assets-v3';
+export const SHELL_CACHE_NAME = 'marchland-shell-v4';
+export const ASSET_CACHE_NAME = 'marchland-assets-v4';
 const OFFLINE_VERSION_KEY = 'marchland.offlineVersion';
 
-type OfflineTier = 'minimal' | 'low' | 'high';
+type OfflineTier = 'veryLow' | 'minimal' | 'low' | 'high';
 
 interface OfflineManifestFile {
   readonly path: string;
@@ -46,9 +46,9 @@ type OfflineListener = (status: OfflineStatus) => void;
 
 const TIER_RANK: Record<QualityPreset, number> = {
   veryLow: 0,
-  minimal: 0,
-  low: 1,
-  high: 2,
+  minimal: 1,
+  low: 2,
+  high: 3,
 };
 
 function tierIncluded(fileTier: OfflineTier, quality: QualityPreset): boolean {

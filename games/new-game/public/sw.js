@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'marchland-shell-v3';
-const ASSET_CACHE = 'marchland-assets-v3';
+const SHELL_CACHE = 'marchland-shell-v4';
+const ASSET_CACHE = 'marchland-assets-v4';
 
 const SHELL_URLS = [
   './',

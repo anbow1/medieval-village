@@ -248,7 +248,7 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
   },
   minimal: {
     id: 'minimal',
-    maxDpr: 1,
+    maxDpr: 0.85,
     shadowCascades: 0,
     shadowMapSizePx: 512,
     shadowMaxFarM: 120,
