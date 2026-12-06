@@ -1587,6 +1587,26 @@ export function buildSimWorldRenderer(opts: {
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         for (const m of dynWallMeshes) m.setMatrixAt(wCount, TEMP_MAT);
         wCount++;
+        // Scatter fallen masonry rubble at the base of heavily damaged walls (< 50% HP)
+        if (hpShare < 0.5 && rCount < 220) {
+          const rScale = 0.55 + (0.5 - hpShare) * 0.85;
+          TEMP_POS.set(w.x, y - 0.05, w.z);
+          TEMP_QUAT.setFromAxisAngle(UP, smoothYaw + 0.4);
+          TEMP_SCALE.set(rScale * 1.05, rScale * 0.72, rScale * 1.18);
+          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+          dynWallRubbleMesh.setMatrixAt(rCount++, TEMP_MAT);
+        }
+      }
+      // Also drop breach rubble where stone gates were shattered
+      for (let gi = 0; gi < state.gates.length && rCount < 220; gi++) {
+        const g = state.gates[gi]!;
+        if (!g.destroyed && g.hp > 0) continue;
+        const gy = terrain.heightAt(g.x, g.z);
+        TEMP_POS.set(g.x, gy - 0.04, g.z);
+        TEMP_QUAT.setFromAxisAngle(UP, g.yawRad);
+        TEMP_SCALE.set(1.45, 0.95, 1.35);
+        TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+        dynWallRubbleMesh.setMatrixAt(rCount++, TEMP_MAT);
       }
       commitPool(dynWallMeshes, wCount);
       commitPool([dynWallRubbleMesh], rCount);

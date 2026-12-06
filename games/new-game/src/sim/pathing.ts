@@ -53,8 +53,11 @@ export class NavGrid {
   version = 0;
   /** True if the map contains any deep water cells (allows O(1) skip of ford detection on dry maps). */
   hasWater = false;
-  /** Per-tick global A* expansion budget preventing frame spikes when many agents replan simultaneously. */
-  private tickBudget = 36_000;
+  /** Per-tick global A* expansion budget preventing micro-stutters when many units replan simultaneously. */
+  private tickBudget = 16_000;
+  private tickBudgetCap = 16_000;
+  expansionsThisTick = 0;
+  deferredThisTick = 0;
 
   // Reusable scratch buffers for zero-allocation A* searches
   private readonly gScore: Float32Array;
@@ -85,8 +88,19 @@ export class NavGrid {
   }
 
   /** Resets the per-tick global A* expansion budget (called once at the start of SimEngine.step). */
-  resetTickBudget(budget = 36_000): void {
+  resetTickBudget(budget = 16_000): void {
     this.tickBudget = budget;
+    this.tickBudgetCap = budget;
+    this.expansionsThisTick = 0;
+    this.deferredThisTick = 0;
+  }
+
+  remainingBudget(): number {
+    return this.tickBudget;
+  }
+
+  maxTickBudget(): number {
+    return this.tickBudgetCap;
   }
 
   /** Fast 2-ring clearance distance pass (0 = blocked, 1 = 1 cell from hazard, 2 = 2 cells, 3 = open). */
@@ -427,6 +441,27 @@ export class NavGrid {
   }
 
   /**
+   * Budget-capped A* search for live simulation ticks: if the global per-tick expansion budget
+   * is exhausted (`remainingBudget() < minBudgetRequired`), returns `null` so the caller defers
+   * replanning to the next tick instead of causing a frame stutter on mobile/iPad.
+   */
+  findPathBudgeted(
+    startX: number,
+    startZ: number,
+    goalX: number,
+    goalZ: number,
+    side: SideId,
+    maxExpansions = 16_000,
+    minBudgetRequired = 400,
+  ): PathPoint[] | null {
+    if (this.tickBudget < minBudgetRequired) {
+      this.deferredThisTick++;
+      return null;
+    }
+    return this.findPath(startX, startZ, goalX, goalZ, side, Math.min(maxExpansions, this.tickBudget));
+  }
+
+  /**
    * Deterministic 8-directional A* pathfinder with road-speed weighting and gentle clearance bias
    * (centers paths through fords and gates so regiments never clip water or walls).
    */
@@ -544,7 +579,7 @@ export class NavGrid {
     let bestIdx = startIdx;
     let bestH = heuristic(sx, sz);
     let expanded = 0;
-    const effectiveLimit = Math.min(maxExpansions, Math.max(1200, this.tickBudget));
+    const effectiveLimit = this.tickBudget > 0 ? Math.min(maxExpansions, this.tickBudget) : maxExpansions;
 
     while (heapSize > 0 && expanded < effectiveLimit) {
       const cur = pop();
@@ -599,6 +634,7 @@ export class NavGrid {
       }
     }
 
+    this.expansionsThisTick += expanded;
     this.tickBudget = Math.max(0, this.tickBudget - expanded);
 
     // Reconstruct path & thin collinear redundant points while preserving every turn & crossing

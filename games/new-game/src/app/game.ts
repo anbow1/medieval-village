@@ -337,6 +337,7 @@ export class Game {
       },
       onToggleMultiSelect: () => gameRef?.inputCtrl.toggleMultiSelectMode(),
       onSelectAllRegiments: () => gameRef?.inputCtrl.selectAllPlayerRegiments(),
+      onSelectBuilding: (id) => gameRef?.inputCtrl.selectBuilding(id),
       onSaveSlot: (slot) => gameRef?.saveSlot(slot),
       onLoadSlot: (slot) => gameRef?.loadSlot(slot),
       onExportSave: () => gameRef?.exportSaveJson(),
@@ -551,13 +552,22 @@ export class Game {
       this.world.grass.stamp(reg.x, reg.z, 2.4, dx, dz, Math.min(0.85, reg.currentSpeedMs * 0.14));
     }
 
-    // Drain FX events -> spawn visual cannon smoke/impact dust & physical 343 m/s Web Audio!
+    // Drain FX events -> spawn visual cannon smoke/impact dust, stamp terrain craters & play physical 343 m/s Web Audio!
     const fx = this.sim.drainFxEvents();
     if (fx.length > 0) {
+      let craterStamped = false;
       for (const ev of fx) {
         if (ev.kind === 'cannonMuzzle' || ev.kind === 'mortarImpact') {
           this.world.grass.blow(ev.x, ev.z, ev.kind === 'mortarImpact' ? 5.5 : 3.8, 0.9);
         }
+        if (ev.kind === 'mortarImpact') {
+          const heavy = (ev.intensity ?? 1) >= 1.1;
+          this.world.groundWorks.stampCrater(ev.x, ev.z, heavy ? 3.8 : 2.5, heavy ? 0.92 : 0.74);
+          craterStamped = true;
+        }
+      }
+      if (craterStamped) {
+        this.world.syncGroundWorks();
       }
       this.world.combatFx.spawnFxEvents(fx);
       this.camRight.set(1, 0, 0).applyQuaternion(this.stage.camera.quaternion);

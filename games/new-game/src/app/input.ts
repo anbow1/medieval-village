@@ -36,7 +36,8 @@ export type PlacementTool =
   | { readonly kind: 'road' }
   | { readonly kind: 'wall' }
   | { readonly kind: 'gate' }
-  | { readonly kind: 'regimentPose' };
+  | { readonly kind: 'regimentPose' }
+  | { readonly kind: 'rallyPoint'; readonly buildingId: number };
 
 export interface TouchPendingPlacementView {
   readonly screenX: number;
@@ -913,7 +914,11 @@ export class RtsInputController {
         valid,
       };
       this.cb.onPlacementHover(reason, clientX, clientY);
-    } else {
+    } else if (this.placementTool.kind === 'rallyPoint') {
+      this.placementGhost = null;
+      this.lastHoverReason = 'ok';
+      this.cb.onPlacementHover('ok', clientX, clientY);
+    } else if (this.placementTool.kind === 'road' || this.placementTool.kind === 'wall') {
       // Road or Wall preview (supports both click-start -> click-end AND drag!)
       const start = this.lineDragStart ?? pt;
       const dist = Math.hypot(pt.x - start.x, pt.z - start.z);
@@ -1025,6 +1030,16 @@ export class RtsInputController {
               });
               this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
               if (ok && !e.shiftKey) this.setPlacementTool(null);
+            } else if (this.placementTool.kind === 'rallyPoint') {
+              const ok = this.cb.onExecute({
+                type: 'setRallyPoint',
+                side: 0,
+                buildingId: this.placementTool.buildingId,
+                x: pt.x,
+                z: pt.z,
+              });
+              this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
+              this.setPlacementTool(null);
             } else {
               // Road / Wall: if no start point yet, anchor start point; if start point already set, second click will complete on mouseup!
               if (!this.lineDragStart) {
@@ -1325,7 +1340,25 @@ export class RtsInputController {
             this.issueContextOrderAt(pt.x, pt.z, e.shiftKey, doubleRight);
           }
         } else if (dragDist <= 10 && this.selectedBuildingId !== null) {
-          this.selectBuilding(null);
+          const sim = this.cb.getSim();
+          const selB = sim.state.buildings.find((b) => b.id === this.selectedBuildingId && b.side === 0 && b.hp > 0);
+          const canRally =
+            selB &&
+            selB.buildProgress >= 1 &&
+            (selB.type === 'barracks' || selB.type === 'gunFoundry' || selB.type === 'keep' || selB.type === 'stable');
+          const pt = canRally ? this.screenToGround(e.clientX, e.clientY) : null;
+          if (canRally && pt) {
+            const ok = this.cb.onExecute({
+              type: 'setRallyPoint',
+              side: 0,
+              buildingId: selB.id,
+              x: pt.x,
+              z: pt.z,
+            });
+            this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
+          } else {
+            this.selectBuilding(null);
+          }
         }
       }
     };
@@ -1435,7 +1468,17 @@ export class RtsInputController {
       const pt = this.screenToGround(t.clientX, t.clientY);
       if (!pt) return;
       if (this.placementTool) {
-        if (this.placementTool.kind === 'building') {
+        if (this.placementTool.kind === 'rallyPoint') {
+          const ok = this.cb.onExecute({
+            type: 'setRallyPoint',
+            side: 0,
+            buildingId: this.placementTool.buildingId,
+            x: pt.x,
+            z: pt.z,
+          });
+          this.cb.onPlayUiSound(ok ? 'uiClick' : 'uiError');
+          this.setPlacementTool(null);
+        } else if (this.placementTool.kind === 'building') {
           const snapped = this.snapBuildingPoint(pt);
           // On grid snap, default the door toward a bordering street automatically
           const facings = this.streetFacingsForPoint(this.placementTool.buildingType, snapped.x, snapped.z);

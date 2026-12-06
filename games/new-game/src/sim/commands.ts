@@ -469,9 +469,13 @@ export function executeCommand(
         if (amt > 0) sideState.stock[g] = (sideState.stock[g] ?? 0) + amt;
       }
 
-      // Release assigned workers/builders and remove house residents belonging to demolished house
+      // Release assigned workers/builders and any tree reservations they held
       for (const c of state.citizens) {
         if (c.assignedBuildingId === b.id) {
+          if (c.workTargetTreeId !== null) {
+            forest.releaseCitizenReservation(state.trees, c.id);
+            c.workTargetTreeId = null;
+          }
           c.assignedBuildingId = null;
           c.role = 'carrier';
         }
@@ -496,6 +500,14 @@ export function executeCommand(
       if (!b) return { ok: false, reason: 'invalidBuilding' };
       b.paused = !b.paused;
       b.status = b.paused ? 'paused' : 'idle';
+      if (b.paused && b.type === 'woodcutter') {
+        for (const c of state.citizens) {
+          if (c.assignedBuildingId === b.id && c.workTargetTreeId !== null) {
+            forest.releaseCitizenReservation(state.trees, c.id);
+            c.workTargetTreeId = null;
+          }
+        }
+      }
       return { ok: true, reason: 'ok' };
     }
 
@@ -517,6 +529,28 @@ export function executeCommand(
       if (rotCheck !== 'ok') return { ok: false, reason: rotCheck };
       b.yawRad = cmd.yawRad;
       state.visualRevision++;
+      return { ok: true, reason: 'ok' };
+    }
+
+    case 'setRallyPoint': {
+      const b = state.buildings.find((x) => x.id === cmd.buildingId && x.side === cmd.side && x.hp > 0);
+      if (!b || (b.type !== 'barracks' && b.type !== 'gunFoundry' && b.type !== 'keep' && b.type !== 'stable')) {
+        return { ok: false, reason: 'invalidRallyBuilding' };
+      }
+      const margin = terrain.halfSizeM - 10;
+      const cx = Math.max(-margin, Math.min(margin, cmd.x));
+      const cz = Math.max(-margin, Math.min(margin, cmd.z));
+      const safe = _nav.isWalkableAt(cx, cz, cmd.side)
+        ? { x: cx, z: cz }
+        : (_nav.nearestWalkableWorld(cx, cz, cmd.side, b.x, b.z, 14) ?? { x: cx, z: cz });
+      b.rallyPoint = { x: safe.x, z: safe.z };
+      return { ok: true, reason: 'ok' };
+    }
+
+    case 'clearRallyPoint': {
+      const b = state.buildings.find((x) => x.id === cmd.buildingId && x.side === cmd.side && x.hp > 0);
+      if (!b) return { ok: false, reason: 'invalidBuilding' };
+      b.rallyPoint = null;
       return { ok: true, reason: 'ok' };
     }
 
@@ -754,6 +788,10 @@ export function executeCommand(
         if (c.carryJob) {
           sideState.stock[c.carryJob.good] = (sideState.stock[c.carryJob.good] ?? 0) + c.carryJob.amount;
           c.carryJob = null;
+        }
+        if (c.workTargetTreeId !== null) {
+          forest.releaseCitizenReservation(state.trees, c.id);
+          c.workTargetTreeId = null;
         }
         c.role = 'recruit';
         c.assignedBuildingId = null;

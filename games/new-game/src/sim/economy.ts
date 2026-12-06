@@ -436,7 +436,12 @@ function moveCitizenToward(
       if (nav.isWalkableAt(c.x, c.z, c.side) && nav.hasSafeClearLine(c.x, c.z, ax, az, c.side)) {
         c.path = [{ x: tx, z: tz }];
       } else {
-        c.path = nav.findPath(c.x, c.z, tx, tz, c.side, 4000);
+        const planned = nav.findPathBudgeted(c.x, c.z, tx, tz, c.side, 4000, 300);
+        if (planned === null) {
+          // Global per-frame A* budget reached: smoothly defer pathing to the next tick!
+          return false;
+        }
+        c.path = planned;
       }
     }
     while (c.path.length > 1 && Math.hypot(c.path[0]!.x - c.x, c.path[0]!.z - c.z) <= 1.15) {
@@ -791,13 +796,20 @@ export function stepEconomy(
   forest: ForestGrid,
   aiProdMul: number,
 ): { forestChanged: boolean } {
-  // 1. 1-second automatic role allocation across all active sides
+  // 1. 1-second automatic role allocation across all active sides + expired tree reservation sweep
   state.roleAllocTimerS += dtS;
   if (state.roleAllocTimerS >= 1.0) {
     state.roleAllocTimerS -= 1.0;
     for (const s of state.sides) {
       if (!s.absent) allocateRolesForSide(state, s.side);
     }
+    const activeWoodcutterIds = new Set<number>();
+    for (const c of state.citizens) {
+      if (c.role === 'worker' && !c.fleeing && c.workTargetTreeId !== null) {
+        activeWoodcutterIds.add(c.id);
+      }
+    }
+    forest.pruneExpiredReservations(state.trees, activeWoodcutterIds, state.timeS);
   }
 
   // 1b. Transport Upgrade timers (L1 On Foot -> L2 Handcarts -> L3 Horse & Wagon)
@@ -881,6 +893,11 @@ export function stepEconomy(
     if (enemyNear) {
       c.fleeing = true;
       c.fleeClearTimerS = ECONOMY.workerReturnDelayS;
+      if (c.workTargetTreeId !== null) {
+        forest.releaseCitizenReservation(state.trees, c.id);
+        c.workTargetTreeId = null;
+        if (c.workPhase === 'toField' || c.workPhase === 'working') c.workPhase = 'atShop';
+      }
     } else if (c.fleeing) {
       c.fleeClearTimerS -= dtS;
       if (c.fleeClearTimerS <= 0) {
@@ -1074,6 +1091,10 @@ export function stepEconomy(
         shop.upgradingToLevel !== null ||
         (isEquipmentWorkshop(shop.type) && (shop.pendingOrders ?? 0) <= 0)
       ) {
+        if (c.workTargetTreeId !== null) {
+          forest.releaseCitizenReservation(state.trees, c.id);
+          c.workTargetTreeId = null;
+        }
         c.role = 'carrier';
         c.assignedBuildingId = null;
         c.workPhase = 'atShop';
@@ -1094,6 +1115,10 @@ export function stepEconomy(
         const timberYield = ECONOMY.woodcutterTimberByLevel[lvlIdx]!;
         if (totalMapUnits(shop.yard) >= getWorkshopYardMax(shop.level)) {
           shop.status = 'yardFull';
+          if (c.workTargetTreeId !== null) {
+            forest.releaseCitizenReservation(state.trees, c.id);
+            c.workTargetTreeId = null;
+          }
           c.workPhase = 'atShop';
           continue;
         }
@@ -1115,8 +1140,20 @@ export function stepEconomy(
         } else if (c.workPhase === 'toField') {
           shop.status = 'working';
           if (moveCitizenToward(c, c.workTargetX, c.workTargetZ, dtS, nav, true)) {
-            c.workPhase = 'working';
-            c.workTimerS = 0;
+            const tree = state.trees.find((t) => t.id === c.workTargetTreeId);
+            if (!tree || tree.state !== 'mature') {
+              if (tree && tree.reservedByCitizenId === c.id) {
+                tree.reservedByCitizenId = null;
+                tree.reservedUntilS = undefined;
+              }
+              c.workTargetTreeId = null;
+              c.workPhase = 'atShop';
+            } else {
+              tree.reservedByCitizenId = c.id;
+              tree.reservedUntilS = state.timeS + 30;
+              c.workPhase = 'working';
+              c.workTimerS = 0;
+            }
           }
         } else if (c.workPhase === 'working') {
           shop.status = 'working';

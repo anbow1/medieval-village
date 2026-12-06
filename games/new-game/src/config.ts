@@ -1453,11 +1453,18 @@ export const COMBAT = {
   rallyThresholdMorale: 36,
   moraleRecoveryOutOfCombatPerS: 2.6,
   moraleLossPerCasualtyFrac: 46,
-  /** Fatigue (0 = fresh, 1 = exhausted). */
+  /** Fatigue / Stamina (0 = fresh / 100% stamina, 1 = exhausted / 0% stamina). */
   fatigueRunPerS: 0.014,
+  fatigueCavRunPerS: 0.026,
   fatigueMeleePerS: 0.018,
+  fatigueChargeCostCav: 0.22,
+  fatigueChargeCostInf: 0.12,
   fatigueRecoverIdlePerS: 0.025,
+  fatigueRecoverWalkPerS: 0.006,
   fatigueExhaustedAttackPenalty: 2,
+  fatigueExhaustedDefencePenalty: 2,
+  fatigueNoChargeThreshold: 0.82,
+  fatigueChargeScaleMin: 0.25,
   /** Captain bonuses & death shock (docs/GAMEPLAY.md §6). */
   captainDeathMoraleShock: 12,
   missingCaptainAttackPenalty: 1,

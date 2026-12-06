@@ -18,12 +18,15 @@ export class GroundWorksMap {
   readonly spanM: number;
   readonly halfSpanM: number;
   readonly data: Uint8Array;
+  /** Row-major R8 scorch/crater map (`resolution * resolution`) stamped by cannon & mortar impacts. */
+  readonly scorchData: Uint8Array;
 
   constructor(resolution = 256, spanM = 160) {
     this.resolution = resolution;
     this.spanM = spanM;
     this.halfSpanM = spanM * 0.5;
     this.data = new Uint8Array(resolution * resolution * 4);
+    this.scorchData = new Uint8Array(resolution * resolution);
   }
 
   private worldToIndex(v: number): number {
@@ -204,6 +207,66 @@ export class GroundWorksMap {
         this.addChannel(ix, iz, 3, g);
       }
     }
+  }
+
+  /**
+   * Stamps a charred artillery / mortar impact crater into `scorchData` (R8) and clears surrounding
+   * grass via the dirt channel so shell marks remain visibly scorched across the battlefield.
+   */
+  stampCrater(cx: number, cz: number, radiusM = 3.0, strength = 0.85): void {
+    const outerR = radiusM * 1.35;
+    const minX = Math.max(0, Math.floor(this.worldToIndex(cx - outerR)));
+    const maxX = Math.min(this.resolution - 1, Math.ceil(this.worldToIndex(cx + outerR)));
+    const minZ = Math.max(0, Math.floor(this.worldToIndex(cz - outerR)));
+    const maxZ = Math.min(this.resolution - 1, Math.ceil(this.worldToIndex(cz + outerR)));
+    const step = this.spanM / (this.resolution - 1);
+
+    for (let iz = minZ; iz <= maxZ; iz++) {
+      const wz = -this.halfSpanM + iz * step;
+      const dz = wz - cz;
+      for (let ix = minX; ix <= maxX; ix++) {
+        const wx = -this.halfSpanM + ix * step;
+        const dx = wx - cx;
+        const d = Math.hypot(dx, dz);
+        if (d >= outerR) continue;
+        // Organic ragged blast rim using cheap deterministic angular warp
+        const ang = Math.atan2(dz, dx);
+        const warp = 1.0 + 0.14 * Math.sin(ang * 3 + cx * 0.7) + 0.08 * Math.cos(ang * 5 - cz * 0.9);
+        const nr = d / (radiusM * warp);
+        if (nr < 1.0) {
+          const core = 1 - nr * nr;
+          const scorch = core * core * strength;
+          const sIdx = iz * this.resolution + ix;
+          const byte = Math.max(0, Math.min(255, Math.round(scorch * 255)));
+          if (byte > this.scorchData[sIdx]!) {
+            this.scorchData[sIdx] = byte;
+          }
+        }
+        // Tear up turf / suppress 3D grass blades inside and slightly around the crater rim
+        const dirtT = Math.max(0, 1 - d / outerR);
+        this.setMaxChannel(ix, iz, 0, dirtT * dirtT * Math.min(1, strength * 1.05));
+      }
+    }
+  }
+
+  /** Bilinear sample of the artillery crater / scorch layer at world (x, z) in [0..1]. */
+  sampleScorch(x: number, z: number): number {
+    const u = (x + this.halfSpanM) / this.spanM;
+    const v = (z + this.halfSpanM) / this.spanM;
+    if (u <= 0 || u >= 1 || v <= 0 || v >= 1) return 0;
+    const gx = u * (this.resolution - 1);
+    const gz = v * (this.resolution - 1);
+    const ix = Math.min(this.resolution - 2, Math.floor(gx));
+    const iz = Math.min(this.resolution - 2, Math.floor(gz));
+    const fx = gx - ix;
+    const fz = gz - iz;
+    const i00 = iz * this.resolution + ix;
+    const i10 = i00 + 1;
+    const i01 = i00 + this.resolution;
+    const i11 = i01 + 1;
+    const a = this.scorchData[i00]! + fx * (this.scorchData[i10]! - this.scorchData[i00]!);
+    const b = this.scorchData[i01]! + fx * (this.scorchData[i11]! - this.scorchData[i01]!);
+    return (a + fz * (b - a)) / 255;
   }
 
   /** Bilinear sample at world (x, z) in [0..1] per channel. */

@@ -630,13 +630,29 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   geos.push(shellGeo);
   const shellMesh = makeInstanced(scene, 'Fx_Shells', shellGeo, solidMat, 48, false);
 
-  // 6. Volumetric Fresnel blackpowder smoke & dust clouds (cap 260) + crisp muzzle flashes (cap 36)
+  // 6. Volumetric Fresnel blackpowder smoke & dust clouds (cap 260) + crisp muzzle flashes (cap 36) + damage sparks/embers (cap 140)
   const puffMesh = makeInstanced(scene, 'Fx_BattleSmoke', puffGeo, smokeMat, 260, false);
   puffMesh.renderOrder = 6;
   const flashGeo = new IcosahedronGeometry(1, 0);
   geos.push(flashGeo);
   const flashMesh = makeInstanced(scene, 'Fx_MuzzleFlash', flashGeo, flashMat, 36, false);
   flashMesh.renderOrder = 7;
+  const sparkGeo = new BoxGeometry(0.11, 0.24, 0.11);
+  geos.push(sparkGeo);
+  const sparkMat = new MeshBasicNodeMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  });
+  sparkMat.name = 'MarchlandCombatFxSparks';
+  mats.push(sparkMat);
+  const sparkMesh = makeInstanced(scene, 'Fx_DamageSparks', sparkGeo, sparkMat, 140, false);
+  sparkMesh.renderOrder = 7;
+  const colCharSmoke = new Color(0x282624);
+  const colEmberOrange = new Color(0xff7a1a);
+  const colEmberGold = new Color(0xffda44);
+  const colRally = new Color(0xf5c84c);
 
   // 7. Realistic Wind-Rippling Heraldic Standards per faction (Side 0 gonfalon, Side 1 swallowtail, Side 2 guidon; cap 64 each)
   const uBannerTime = uniform(0);
@@ -741,6 +757,34 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   }
   const flashes: FlashParticle[] = [];
 
+  interface SparkParticle {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    ageS: number;
+    maxAgeS: number;
+    hot: boolean;
+  }
+  const sparks: SparkParticle[] = [];
+  let dmgSmokeAccumS = 0;
+
+  const spawnSpark = (
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    maxAgeS: number,
+    hot = true,
+  ): void => {
+    if (sparks.length >= 140) sparks.shift();
+    sparks.push({ x, y, z, vx, vy, vz, ageS: 0, maxAgeS, hot });
+  };
+
   const spawnFlash = (x: number, y: number, z: number, size: number, maxAgeS = 0.14): void => {
     if (flashes.length >= 36) flashes.shift();
     flashes.push({ x, y, z, size, ageS: 0, maxAgeS });
@@ -812,6 +856,18 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
             2.65,
             i % 2 === 0 ? COL_DUST : COL_SMOKE,
           );
+          if (i < 6) {
+            spawnSpark(
+              ev.x + Math.cos(ang) * 0.5,
+              ev.y + 0.8,
+              ev.z + Math.sin(ang) * 0.5,
+              Math.cos(ang) * (2.2 + (i % 3) * 0.8),
+              3.4 + (i % 3) * 1.1,
+              Math.sin(ang) * (2.2 + (i % 3) * 0.8),
+              0.75 + (i % 3) * 0.22,
+              i % 2 === 0,
+            );
+          }
         }
       } else if (ev.kind === 'musketShot') {
         // Crisp muzzle flash + lingering low-drifting white blackpowder volley smoke curtain!
@@ -1550,6 +1606,108 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       }
     }
 
+    // 5b. Continuous dark smoke & glowing sparks rising from damaged buildings (< 50% HP) and burning walls/gates
+    if (!paused) {
+      dmgSmokeAccumS += dtS;
+      if (dmgSmokeAccumS >= 0.24) {
+        dmgSmokeAccumS = 0;
+        let emittedBuildings = 0;
+        for (let bi = 0; bi < state.buildings.length && emittedBuildings < 14; bi++) {
+          const b = state.buildings[bi]!;
+          if (b.hp <= 0 || b.buildProgress < 0.5 || b.type === 'ruin') continue;
+          const hpFrac = b.hp / Math.max(1, b.maxHp);
+          if (hpFrac >= 0.5) continue;
+          emittedBuildings++;
+          const severity = Math.min(1, (0.5 - hpFrac) / 0.4); // 0 at 50% HP -> 1 at <= 10% HP
+          const phase = animClockS * 3.7 + b.id * 1.93;
+          const rad = Math.max(1.4, BUILDING_DEFS[b.type].radiusM * 0.45);
+          const ox = Math.cos(phase) * rad * 0.6;
+          const oz = Math.sin(phase * 1.3) * rad * 0.6;
+          const by = heightAt(b.x, b.z) + (b.type === 'keep' ? 5.6 : 3.2);
+          // Rising dark smoke plume
+          if (severity > 0.35 || (Math.floor(animClockS * 4 + b.id) & 1) === 0) {
+            spawnPuff(
+              b.x + ox,
+              by,
+              b.z + oz,
+              0.42 + Math.sin(phase) * 0.22,
+              1.15 + severity * 0.65,
+              0.24 + Math.cos(phase) * 0.18,
+              3.0 + severity * 1.4,
+              0.55 + severity * 0.35,
+              2.2 + severity * 1.1,
+              colCharSmoke,
+            );
+          }
+          // Glowing sparks/embers rising from burning timbers
+          const sparkN = severity > 0.55 ? 2 : 1;
+          for (let si = 0; si < sparkN; si++) {
+            const sa = phase + si * 2.4;
+            spawnSpark(
+              b.x + ox * 0.8,
+              by - 0.5,
+              b.z + oz * 0.8,
+              Math.cos(sa) * (0.7 + severity * 0.9) + 0.35,
+              2.2 + severity * 1.8 + si * 0.6,
+              Math.sin(sa) * (0.7 + severity * 0.9) + 0.15,
+              0.85 + (si & 1) * 0.45,
+              ((b.id + si + Math.floor(animClockS * 5)) & 1) === 0,
+            );
+          }
+        }
+        // Subtle rising dust & sparks from heavily battered wall segments (< 45% HP)
+        let emittedWalls = 0;
+        for (let wi = 0; wi < state.walls.length && emittedWalls < 8; wi++) {
+          const w = state.walls[wi]!;
+          if (w.destroyed || w.hp <= 0 || w.hp >= w.maxHp * 0.45) continue;
+          emittedWalls++;
+          const wy = heightAt(w.x, w.z) + 2.2;
+          const phase = animClockS * 4.1 + w.id * 2.1;
+          spawnPuff(
+            w.x + Math.cos(phase) * 0.4,
+            wy,
+            w.z + Math.sin(phase) * 0.4,
+            0.35,
+            0.85,
+            0.2,
+            2.4,
+            0.42,
+            1.6,
+            colCharSmoke,
+          );
+          if ((Math.floor(animClockS * 3 + w.id) & 1) === 0) {
+            spawnSpark(w.x, wy, w.z, Math.cos(phase) * 0.8, 2.0, Math.sin(phase) * 0.8, 0.7, false);
+          }
+        }
+      }
+    }
+
+    let sparkCount = 0;
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const sp = sparks[i]!;
+      if (!paused) {
+        sp.ageS += dtS;
+        sp.x += sp.vx * dtS;
+        sp.y += sp.vy * dtS;
+        sp.z += sp.vz * dtS;
+        sp.vy -= 2.4 * dtS; // gentle buoyancy + gravity arc
+      }
+      if (sp.ageS >= sp.maxAgeS) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      if (sparkCount >= 140) continue;
+      const life = 1 - sp.ageS / sp.maxAgeS;
+      const sc = Math.max(0.25, life * 1.15);
+      TEMP_POS.set(sp.x, sp.y, sp.z);
+      TEMP_QUAT.setFromAxisAngle(UP, sp.ageS * 9 + i);
+      TEMP_SCALE.set(sc, sc * 1.35, sc);
+      TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+      sparkMesh.setMatrixAt(sparkCount, TEMP_MAT);
+      sparkMesh.setColorAt(sparkCount, sp.hot ? colEmberGold : colEmberOrange);
+      sparkCount++;
+    }
+
     // 3D survey dashes along planned roads awaiting stone
     for (const rd of state.roads) {
       if (!rd.planned) continue;
@@ -1565,6 +1723,49 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       }
     }
 
+    // 3D Rally Point visual (dashed line + pulsing ground ring + golden rally pennant) for selected player building
+    if (selectedBuildingId !== null) {
+      const selB = state.buildings.find((b) => b.id === selectedBuildingId && b.side === 0 && b.hp > 0);
+      if (selB?.rallyPoint) {
+        const rp = selB.rallyPoint;
+        const dx = rp.x - selB.x;
+        const dz = rp.z - selB.z;
+        const len = Math.hypot(dx, dz);
+        if (len > 2) {
+          const ux = dx / len;
+          const uz = dz / len;
+          for (let d = 4.5; d < len - 1.5 && lineCount < 1024; d += 4.6) {
+            const dEnd = Math.min(len - 1.2, d + 2.4);
+            pushGroundSegment(selB.x + ux * d, selB.z + uz * d, selB.x + ux * dEnd, selB.z + uz * dEnd, 0.42, colRally);
+          }
+        }
+        // Pulsing ring at rally point
+        if (ringCount < 256) {
+          const pulse = 2.6 + Math.sin(animClockS * 4.5) * 0.35;
+          TEMP_POS.set(rp.x, heightAt(rp.x, rp.z) + 0.16, rp.z);
+          TEMP_QUAT.identity();
+          TEMP_SCALE.set(pulse, 1, pulse);
+          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+          ringMesh.setMatrixAt(ringCount, TEMP_MAT);
+          ringMesh.setColorAt(ringCount, colRally);
+          ringCount++;
+        }
+        // Wind-rippling golden rally pennant flag (reuses pre-warmed Cobalt banner pool)
+        const bIdx = bannerCounts[0]!;
+        if (bIdx < 64) {
+          const bp = bannerPools[0]!;
+          TEMP_POS.set(rp.x, heightAt(rp.x, rp.z), rp.z);
+          TEMP_QUAT.setFromAxisAngle(UP, animClockS * 0.35);
+          TEMP_SCALE.set(1.05, 1.05, 1.05);
+          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+          bp.mesh.setMatrixAt(bIdx, TEMP_MAT);
+          bp.tintAttr.setXYZ(bIdx, colRally.r, colRally.g, colRally.b);
+          bp.windAttr.setXY(bIdx, 1.7, 1.15);
+          bannerCounts[0] = bIdx + 1;
+        }
+      }
+    }
+
     finalizeBatch(horseMesh, horseCount);
     finalizeBatch(cannonMesh, cannonCount);
     finalizeBatch(crateMesh, crateCount);
@@ -1572,6 +1773,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     finalizeBatch(shellMesh, shellCount);
     finalizeBatch(puffMesh, puffCount);
     finalizeBatch(flashMesh, flashCount);
+    finalizeBatch(sparkMesh, sparkCount);
     for (let bi = 0; bi < 3; bi++) {
       const bp = bannerPools[bi]!;
       const cnt = bannerCounts[bi]!;
@@ -1600,6 +1802,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         shellMesh,
         puffMesh,
         flashMesh,
+        sparkMesh,
         bannerMeshes[0],
         bannerMeshes[1],
         bannerMeshes[2],

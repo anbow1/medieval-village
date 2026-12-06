@@ -99,7 +99,12 @@ export class ForestGrid {
           const t = bucket[k]!;
           if (t.state !== 'mature') continue;
           if (ignoreReserved && t.reservedByCitizenId !== null) {
-            if (nowS === undefined || t.reservedUntilS === undefined || nowS < t.reservedUntilS) continue;
+            if (nowS !== undefined && t.reservedUntilS !== undefined && nowS >= t.reservedUntilS) {
+              t.reservedByCitizenId = null;
+              t.reservedUntilS = undefined;
+            } else {
+              continue;
+            }
           }
           const dx = t.x - x;
           const dz = t.z - z;
@@ -112,6 +117,41 @@ export class ForestGrid {
       }
     }
     return best;
+  }
+
+  /** Releases any tree reservations held by a citizen (on role switch, conscription, flee, or hut demolition). */
+  releaseCitizenReservation(trees: readonly TreeEntity[], citizenId: number): void {
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i]!;
+      if (t.reservedByCitizenId === citizenId) {
+        t.reservedByCitizenId = null;
+        t.reservedUntilS = undefined;
+      }
+    }
+  }
+
+  /**
+   * Sweeps all tree reservations and expires any whose owner is no longer an active woodcutter
+   * or whose `reservedUntilS` timestamp has elapsed. Returns the number of cleared reservations.
+   */
+  pruneExpiredReservations(
+    trees: readonly TreeEntity[],
+    activeWoodcutterIds: ReadonlySet<number>,
+    nowS: number,
+  ): number {
+    let cleared = 0;
+    for (let i = 0; i < trees.length; i++) {
+      const t = trees[i]!;
+      if (t.reservedByCitizenId === null) continue;
+      const ownerGone = !activeWoodcutterIds.has(t.reservedByCitizenId);
+      const expired = t.reservedUntilS === undefined || nowS >= t.reservedUntilS;
+      if (ownerGone || expired) {
+        t.reservedByCitizenId = null;
+        t.reservedUntilS = undefined;
+        cleared++;
+      }
+    }
+    return cleared;
   }
 
   /** Fells a mature tree into a newly planted sapling (1 sapling planted per felled tree) and updates clearing cell. */

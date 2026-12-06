@@ -211,6 +211,24 @@ export interface Strings {
   readonly tutorialSteps: Record<string, string>;
   readonly waveLabel: (n: number) => string;
   readonly tributeCountdown: (sec: number) => string;
+
+  // Rally point, stamina, bottleneck alerts, map preview & PWA update
+  readonly rallyPointBtn: string;
+  readonly rallyPointClearBtn: string;
+  readonly rallyPointHint: string;
+  readonly rallyPointSet: string;
+  readonly staminaLabel: string;
+  readonly staminaFresh: string;
+  readonly staminaWinded: string;
+  readonly staminaTired: string;
+  readonly staminaExhausted: string;
+  readonly bottleneckJumpHint: string;
+  readonly pwaUpdateAvailable: string;
+  readonly pwaUpdateRefresh: string;
+  readonly mapPreviewKeep: string;
+  readonly mapPreviewEnemy: string;
+  readonly mapPreviewPoint: string;
+  readonly mapPreviewFord: string;
 }
 
 const EN: Strings = {
@@ -231,9 +249,9 @@ const EN: Strings = {
   menuBtn: 'Menu',
   qualityLabel: 'Graphics',
   qualityHigh: 'High',
-  qualityLow: 'Low',
-  qualityMinimal: 'Minimal',
-  qualityVeryLow: 'Very Low',
+  qualityLow: 'Medium',
+  qualityMinimal: 'Low',
+  qualityVeryLow: 'Ultra Low',
   offlineDownload: (mb) => `Save offline (~${mb} MB)`,
   offlineProgress: (pct, doneMb, totalMb) => `Saving offline: ${pct}% (${doneMb}/${totalMb} MB)`,
   offlineReady: (mb) => `Ready offline (${mb} MB)`,
@@ -621,6 +639,22 @@ const EN: Strings = {
     const s = Math.floor(sec % 60);
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   },
+  rallyPointBtn: 'Rally Point',
+  rallyPointClearBtn: 'Clear Rally',
+  rallyPointHint: 'Click / tap ground to set rally point (or right-click directly)',
+  rallyPointSet: 'Rally point set',
+  staminaLabel: 'Stamina',
+  staminaFresh: 'Fresh',
+  staminaWinded: 'Winded',
+  staminaTired: 'Tired',
+  staminaExhausted: 'Exhausted',
+  bottleneckJumpHint: 'Click to jump camera to stalled workshop',
+  pwaUpdateAvailable: 'Update available',
+  pwaUpdateRefresh: 'Refresh',
+  mapPreviewKeep: 'Your Keep',
+  mapPreviewEnemy: 'Enemy',
+  mapPreviewPoint: 'Capture Pt',
+  mapPreviewFord: 'Ford / Bridge',
 };
 
 const PL: Strings = {
@@ -641,9 +675,9 @@ const PL: Strings = {
   menuBtn: 'Menu',
   qualityLabel: 'Grafika',
   qualityHigh: 'Wysoka',
-  qualityLow: 'Niska',
-  qualityMinimal: 'Minimalna',
-  qualityVeryLow: 'Bardzo niska',
+  qualityLow: 'Średnia',
+  qualityMinimal: 'Niska',
+  qualityVeryLow: 'Ultra niska',
   offlineDownload: (mb) => `Zapisz offline (~${mb} MB)`,
   offlineProgress: (pct, doneMb, totalMb) => `Zapisywanie offline: ${pct}% (${doneMb}/${totalMb} MB)`,
   offlineReady: (mb) => `Gotowe offline (${mb} MB)`,
@@ -1031,6 +1065,22 @@ const PL: Strings = {
     const s = Math.floor(sec % 60);
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   },
+  rallyPointBtn: 'Punkt zbiórki',
+  rallyPointClearBtn: 'Usuń zbiórkę',
+  rallyPointHint: 'Kliknij / tapnij teren, aby ustawić punkt zbiórki (lub PPM bezpośrednio)',
+  rallyPointSet: 'Ustawiono punkt zbiórki',
+  staminaLabel: 'Kondycja',
+  staminaFresh: 'Świeży',
+  staminaWinded: 'Zadyszka',
+  staminaTired: 'Zmęczony',
+  staminaExhausted: 'Wyczerpany',
+  bottleneckJumpHint: 'Kliknij, aby przenieść kamerę na zablokowany warsztat',
+  pwaUpdateAvailable: 'Dostępna aktualizacja',
+  pwaUpdateRefresh: 'Odśwież',
+  mapPreviewKeep: 'Twój Gród',
+  mapPreviewEnemy: 'Wróg',
+  mapPreviewPoint: 'Punkt przejęcia',
+  mapPreviewFord: 'Bród / Most',
 };
 
 export const STRINGS: Record<LangCode, Strings> = { en: EN, pl: PL };

@@ -159,6 +159,8 @@ export interface BuildingEntity {
   garrisonRegimentIds: number[];
   garrisonType: WatchtowerGarrisonUnitType | null;
   garrisonCount: number;
+  /** Optional rally point for newly recruited regiments (Keep, Barracks, Gun Foundry, Stable). */
+  rallyPoint?: { readonly x: number; readonly z: number } | null;
   /** Mission 5 indestructible Fortress Donżon flag. */
   indestructible?: boolean;
   /** True if this building is the Fortress Donżon visual override. */
@@ -458,6 +460,9 @@ export interface SideState {
   /** Telemetry counters for end-screen timeline charts & star ratings. */
   totalKills: number;
   totalLosses: number;
+  /** Per-unit-class kill/loss counters for automated balance telemetry. */
+  killsByClass?: Partial<Record<'infantry' | 'ranged' | 'cavalry' | 'siege', number>>;
+  lossesByClass?: Partial<Record<'infantry' | 'ranged' | 'cavalry' | 'siege', number>>;
   buildingsLost: number;
   tributePaid: boolean;
   /** Transport logistics level (1 = On Foot, 2 = Handcarts, 3 = Horse & Wagon). */
@@ -588,6 +593,8 @@ export type SimCommand =
   | { readonly type: 'demolishBuilding'; readonly side: SideId; readonly buildingId: number }
   | { readonly type: 'togglePauseBuilding'; readonly side: SideId; readonly buildingId: number }
   | { readonly type: 'rotateBuilding'; readonly side: SideId; readonly buildingId: number; readonly yawRad: number }
+  | { readonly type: 'setRallyPoint'; readonly side: SideId; readonly buildingId: number; readonly x: number; readonly z: number }
+  | { readonly type: 'clearRallyPoint'; readonly side: SideId; readonly buildingId: number }
   | { readonly type: 'rebuildRuin'; readonly side: SideId; readonly buildingId: number }
   | { readonly type: 'placeRoad'; readonly side: SideId; readonly x0: number; readonly z0: number; readonly x1: number; readonly z1: number }
   | { readonly type: 'placeWall'; readonly side: SideId; readonly x0: number; readonly z0: number; readonly x1: number; readonly z1: number }

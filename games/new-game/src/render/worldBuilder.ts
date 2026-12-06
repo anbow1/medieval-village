@@ -32,6 +32,7 @@ import {
   Object3D,
   PlaneGeometry,
   Quaternion,
+  Sphere,
   SphereGeometry,
   Vector3,
   type Camera,
@@ -94,7 +95,7 @@ import {
   type FormationGhostPreview,
   type PlacementGhostPreview,
 } from './combatFx.ts';
-import { chunkedInstances } from './chunks.ts';
+import { CHUNK_M, chunkedInstances } from './chunks.ts';
 import { DynamicClearings } from './clearings.ts';
 import { ContactShadowBatch } from './contactShadows.ts';
 import { buildLeafyBushGeometry, createLeafCardMaterial } from './foliage.ts';
@@ -173,6 +174,7 @@ export interface WorldHandles {
   readonly layout: MapLayoutSpec;
   readonly terrain: TerrainField;
   readonly groundWorks: GroundWorksMap;
+  readonly syncGroundWorks: () => void;
   readonly surfaces: SurfaceLibrary;
   readonly manifest: AssetManifest;
   readonly grass: GrassFieldHandles;
@@ -820,6 +822,7 @@ function createMultiLodBatch(
   materialOverride: Material | undefined,
   shadowDistanceM: number,
   enableShadows = true,
+  chunkBoundingSphere?: Sphere,
 ): MultiLodInstancedBatch {
   const maxC = Math.max(1, placements.length);
   const lodParts = [
@@ -828,6 +831,14 @@ function createMultiLodBatch(
     extractStaticParts(tpl.lod2, materialOverride),
   ] as const;
   const shadowParts = enableShadows ? extractStaticParts(tpl.shadow, shadowMat) : [];
+  const applyCullSphere = (im: InstancedMesh): void => {
+    if (chunkBoundingSphere) {
+      im.frustumCulled = true;
+      im.boundingSphere = chunkBoundingSphere.clone();
+    } else {
+      im.frustumCulled = false;
+    }
+  };
 
   const lodBuckets: [InstancedMesh[], InstancedMesh[], InstancedMesh[]] = [[], [], []];
   for (let li = 0; li < 3; li++) {
@@ -837,7 +848,7 @@ function createMultiLodBatch(
       im.name = `${namePrefix}_lod${li}_p${pi}`;
       im.castShadow = false;
       im.receiveShadow = true;
-      im.frustumCulled = false;
+      applyCullSphere(im);
       im.setMatrixAt(0, ZERO_MATRIX);
       im.count = 1;
       im.instanceMatrix.needsUpdate = true;
@@ -873,7 +884,7 @@ function createMultiLodBatch(
     impostorMesh.name = `${namePrefix}_impostors`;
     impostorMesh.castShadow = false;
     impostorMesh.receiveShadow = true;
-    impostorMesh.frustumCulled = false;
+    applyCullSphere(impostorMesh);
     impostorMesh.setMatrixAt(0, ZERO_MATRIX);
     impostorMesh.count = 1;
     impostorMesh.instanceMatrix.needsUpdate = true;
@@ -887,7 +898,7 @@ function createMultiLodBatch(
     shadowMesh.name = `${namePrefix}_shadow`;
     shadowMesh.castShadow = true;
     shadowMesh.receiveShadow = false;
-    shadowMesh.frustumCulled = false;
+    applyCullSphere(shadowMesh);
     shadowMesh.layers.set(SHADOW_ONLY_LAYER);
     shadowMesh.setMatrixAt(0, ZERO_MATRIX);
     shadowMesh.count = 1;
@@ -1555,34 +1566,85 @@ export async function buildStage5World(
   for (const sp of ['oak', 'pine', 'birch'] as const) {
     const list = layout.trees.filter((t) => t.species === sp);
     if (list.length === 0) continue;
-    const placements: InstancedPlacement[] = list.map((t) => {
+    // Bucket trees into 150x150 m spatial chunks (like chunks.ts) so off-screen forests are frustum-culled in camera & CSM shadow passes!
+    const chunkMap = new Map<string, InstancedPlacement[]>();
+    for (const t of list) {
       const y = terrain.heightAt(t.x, t.z);
       TEMP_POS.set(t.x, y, t.z);
       TEMP_QUAT.setFromAxisAngle(UP_AXIS, t.yawRad);
       TEMP_SCALE.set(t.scale, t.scale, t.scale);
-      return { x: t.x, y, z: t.z, yawRad: t.yawRad, scale: t.scale, matrix: new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE), level: 0 };
-    });
-    const tBatch = createMultiLodBatch(
-      scene,
-      `Trees_${sp}`,
-      treeTpls[sp],
-      placements,
-      treeLodThresholds,
-      shadowProxyMat,
-      undefined,
-      145,
-      enableShadows,
-    );
-    multiLodBatches.push(tBatch);
+      const pl: InstancedPlacement = {
+        x: t.x,
+        y,
+        z: t.z,
+        yawRad: t.yawRad,
+        scale: t.scale,
+        matrix: new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE),
+        level: 0,
+      };
+      const key = `${Math.floor(t.x / CHUNK_M)}:${Math.floor(t.z / CHUNK_M)}`;
+      let arr = chunkMap.get(key);
+      if (!arr) {
+        arr = [];
+        chunkMap.set(key, arr);
+      }
+      arr.push(pl);
+    }
+
+    const chunkEntries = new Map<string, { placements: InstancedPlacement[]; batch: MultiLodInstancedBatch }>();
+    for (const [key, placements] of chunkMap) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const pl of placements) {
+        if (pl.x < minX) minX = pl.x;
+        if (pl.x > maxX) maxX = pl.x;
+        if (pl.y < minY) minY = pl.y;
+        if (pl.y > maxY) maxY = pl.y;
+        if (pl.z < minZ) minZ = pl.z;
+        if (pl.z > maxZ) maxZ = pl.z;
+      }
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5 + 5.0;
+      const cz = (minZ + maxZ) * 0.5;
+      let maxDistSq = 0;
+      for (const pl of placements) {
+        const dSq = (pl.x - cx) ** 2 + (pl.y + 5.0 - cy) ** 2 + (pl.z - cz) ** 2;
+        if (dSq > maxDistSq) maxDistSq = dSq;
+      }
+      // Pad radius by 14 m to encompass full oak/pine crown height & lateral spread without edge popping
+      const sphere = new Sphere(new Vector3(cx, cy, cz), Math.sqrt(maxDistSq) + 14.0);
+      const tBatch = createMultiLodBatch(
+        scene,
+        `Trees_${sp}_${key}`,
+        treeTpls[sp],
+        placements,
+        treeLodThresholds,
+        shadowProxyMat,
+        undefined,
+        145,
+        enableShadows,
+        sphere,
+      );
+      multiLodBatches.push(tBatch);
+      chunkEntries.set(key, { placements, batch: tBatch });
+    }
+
     treeHooks.push({
       species: sp,
       setTreeVisible: (x, z, vis) => {
-        for (const pl of placements) {
+        const key = `${Math.floor(x / CHUNK_M)}:${Math.floor(z / CHUNK_M)}`;
+        const entry = chunkEntries.get(key);
+        if (!entry) return;
+        for (const pl of entry.placements) {
           if (Math.abs(pl.x - x) < 0.8 && Math.abs(pl.z - z) < 0.8) {
             const wantHidden = !vis;
             if (Boolean(pl.hidden) !== wantHidden) {
               pl.hidden = wantHidden;
-              tBatch.dirtyBuckets = true;
+              entry.batch.dirtyBuckets = true;
             }
             break;
           }
@@ -2278,6 +2340,7 @@ export async function buildStage5World(
     layout,
     terrain,
     groundWorks,
+    syncGroundWorks: () => terrainHandles.syncGroundWorks(),
     surfaces,
     manifest,
     grass,

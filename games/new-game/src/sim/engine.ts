@@ -236,6 +236,7 @@ export class SimEngine {
   private navDirty = false;
   /** Optional symmetric AI-vs-AI testing switch (enables fair AI on side 0 as well!). */
   aiControlsSide0 = false;
+  aiSide0Personality: AiPersonality = 'builder';
 
   constructor(options: SimInitOptions, restoredState?: SimWorldState) {
     this.options = options;
@@ -570,9 +571,11 @@ export class SimEngine {
       (x, z) => this.forest.isForestAt(x, z),
     );
     if (invalidatePaths) {
-      // Invalidate stale paths that may now cross newly placed construction sites, buildings, or walls!
+      // Only invalidate paths that actually cross a newly blocked cell so placing a wall does not trigger an A* storm!
       for (const c of this.state.citizens) {
-        if (c.path.length > 0) c.path = [];
+        if (c.path.length > 0 && c.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, c.side))) {
+          c.path = [];
+        }
       }
       for (const reg of this.state.regiments) {
         if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, reg.side))) {
@@ -628,7 +631,7 @@ export class SimEngine {
           if (s.side === 0 && !this.aiControlsSide0) continue;
           const pers: AiPersonality =
             s.side === 0
-              ? 'builder'
+              ? this.aiSide0Personality
               : s.side === 1
                 ? this.state.scenario.aiPersonality
                 : personalities[(p1Idx + 1) % personalities.length]!;

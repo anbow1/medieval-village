@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "docs": "node --experimental-strip-types tools/write-docs.ts",
+    "balance": "node --experimental-strip-types tools/balance-sim.ts",
     "measure:serve": "node ../../tools/measure/serve.mjs dist 4173",
     "measure:load": "node ../../tools/measure/load.mjs --game generic",
     "measure:shots": "node ../../tools/measure/shots.mjs --game generic",

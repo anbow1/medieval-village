@@ -173,8 +173,31 @@ export function buildTerrainMesh(
   groundWorksTexture.generateMipmaps = false;
   groundWorksTexture.needsUpdate = true;
 
+  const scorchTexture = new DataTexture(
+    groundWorks.scorchData,
+    groundWorks.resolution,
+    groundWorks.resolution,
+    RedFormat,
+    UnsignedByteType,
+  );
+  scorchTexture.minFilter = LinearFilter;
+  scorchTexture.magFilter = LinearFilter;
+  scorchTexture.wrapS = ClampToEdgeWrapping;
+  scorchTexture.wrapT = ClampToEdgeWrapping;
+  scorchTexture.generateMipmaps = false;
+  scorchTexture.needsUpdate = true;
+
   const noiseTex = buildTiledFbmTexture(256);
-  const mat = createTerrainMaterial(terrain, groundWorks, groundWorksTexture, noiseTex, surfaces, quality, skyUniforms);
+  const mat = createTerrainMaterial(
+    terrain,
+    groundWorks,
+    groundWorksTexture,
+    scorchTexture,
+    noiseTex,
+    surfaces,
+    quality,
+    skyUniforms,
+  );
 
   const mesh = new Mesh(geo, mat);
   mesh.name = 'MarchlandTerrain';
@@ -189,12 +212,14 @@ export function buildTerrainMesh(
     heightGrid,
     syncGroundWorks() {
       groundWorksTexture.needsUpdate = true;
+      scorchTexture.needsUpdate = true;
     },
     dispose() {
       geo.dispose();
       mat.dispose();
       heightTexture.dispose();
       groundWorksTexture.dispose();
+      scorchTexture.dispose();
       noiseTex.dispose();
     },
   };
@@ -204,6 +229,7 @@ function createTerrainMaterial(
   terrain: TerrainField,
   groundWorks: GroundWorksMap,
   groundWorksTex: DataTexture,
+  scorchTex: DataTexture,
   noiseTex: DataTexture,
   surfaces: SurfaceLibrary,
   quality: QualityPreset,
@@ -379,7 +405,12 @@ function createTerrainMaterial(
 
   const shoreEarth = mix(dryShaded, dirtCol.mul(vec3(0.48, 0.44, 0.37)), wetSiltMask.mul(0.86));
   const lakeBedCol = dirtAlb.mul(vec3(0.88, 0.82, 0.66)).mul(mix(float(0.55), float(1.0), smoothstep(float(-1.2), float(-0.08), hAboveWater)));
-  const baseFinal = mix(shoreEarth, lakeBedCol, lakeBedMask);
+  const preScorch = mix(shoreEarth, lakeBedCol, lakeBedMask);
+
+  // Artillery & mortar scorched earth craters (single R8 lookup from dynamic GroundWorks scorchData)
+  const scorchW = inGw.select(texture(scorchTex, clamp(gwUv, vec2(0.002), vec2(0.998))).r, float(0.0));
+  const craterChar = vec3(0.048, 0.042, 0.036).mul(mix(float(0.82), float(1.18), fineN));
+  const baseFinal = mix(preScorch, craterChar, clamp(scorchW.mul(0.92), 0.0, 0.90));
 
   // Subtle natural darkening outside buildable border blending into distant wooded lowland
   const edgeM = max(abs(wp.x), abs(wp.z));

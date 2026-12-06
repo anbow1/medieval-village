@@ -514,9 +514,15 @@ function applyDamageToRegiment(
     victim.deadS = 0;
     killed = 1;
     state.sides[defender.side].totalLosses++;
+    const defCls = def.unitClass;
+    const defLosses = (state.sides[defender.side].lossesByClass ??= {});
+    defLosses[defCls] = (defLosses[defCls] ?? 0) + 1;
     if (attacker) {
       attacker.kills++;
       state.sides[attacker.side].totalKills++;
+      const attCls = UNIT_DEFS[attacker.unitType].unitClass;
+      const attKills = (state.sides[attacker.side].killsByClass ??= {});
+      attKills[attCls] = (attKills[attCls] ?? 0) + 1;
       // Kill gold bounty & morale boost (ported from Marchland combat.ts `kill`)
       const bounty = Math.max(2, Math.round(((def.cost.gold ?? 20) / Math.max(1, def.count)) * 0.25));
       state.sides[attacker.side].stock.gold += bounty;
@@ -592,7 +598,41 @@ function stepRecruitmentQueues(state: SimWorldState, dtS: number): void {
       if (head.trainTimerS >= 2.0) {
         const fx = Math.sin(b.yawRad);
         const fz = Math.cos(b.yawRad);
-        spawnRegiment(state, b.side, head.unitType, b.x + fx * 10, b.z + fz * 10, b.yawRad);
+        const spawnX = b.x + fx * 10;
+        const spawnZ = b.z + fz * 10;
+        const reg = spawnRegiment(state, b.side, head.unitType, spawnX, spawnZ, b.yawRad);
+        // Auto-march newly recruited regiment to its trainer's Rally Point (or Stable's Rally Point for cavalry if Barracks has none)
+        let rally = b.rallyPoint ?? null;
+        if (!rally && b.type === 'barracks' && UNIT_DEFS[head.unitType].unitClass === 'cavalry') {
+          const stableWithRally = state.buildings.find(
+            (x) => x.side === b.side && x.type === 'stable' && x.hp > 0 && x.buildProgress >= 1 && x.rallyPoint,
+          );
+          if (stableWithRally?.rallyPoint) rally = stableWithRally.rallyPoint;
+        }
+        if (rally) {
+          const def = UNIT_DEFS[head.unitType];
+          let rx = rally.x;
+          let rz = rally.z;
+          // Respect Militia home-defence radius so a distant Keep rally point clamps cleanly inside patrol range
+          if (def.homeDefenceRadiusM !== undefined) {
+            const dx = rx - b.x;
+            const dz = rz - b.z;
+            const d = Math.hypot(dx, dz);
+            const maxR = def.homeDefenceRadiusM - 4;
+            if (d > maxR && d > 0.01) {
+              rx = b.x + (dx / d) * maxR;
+              rz = b.z + (dz / d) * maxR;
+            }
+          }
+          if (Math.hypot(rx - spawnX, rz - spawnZ) > 3.5) {
+            reg.order = {
+              kind: 'march',
+              x: rx,
+              z: rz,
+              facingYawRad: Math.atan2(rx - spawnX, rz - spawnZ),
+            };
+          }
+        }
         b.recruitQueue.shift();
       }
     }
@@ -899,10 +939,10 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
       const w = state.walls.find((x) => x.id === p.targetWallId);
       if (w && !w.destroyed && w.hp > 0) {
         w.hp = Math.max(0, w.hp - p.buildingDamage);
+        state.visualRevision++;
         if (w.hp <= 0) {
           w.destroyed = true;
           navDirty = true;
-          state.visualRevision++;
           if (state.scenario.fortressBreachedAtS === null) state.scenario.fortressBreachedAtS = state.timeS;
           pushAlert(state, w.side, 'wallBreached', w.x, w.z, 'wall');
           state.fxEvents.push({ kind: 'wallCollapse', x: w.x, y: p.targetY, z: w.z, intensity: 1.2 });
@@ -911,10 +951,10 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
         const g = state.gates.find((x) => x.id === p.targetWallId);
         if (g && !g.destroyed && g.hp > 0) {
           g.hp = Math.max(0, g.hp - p.buildingDamage);
+          state.visualRevision++;
           if (g.hp <= 0) {
             g.destroyed = true;
             navDirty = true;
-            state.visualRevision++;
             if (state.scenario.fortressBreachedAtS === null) state.scenario.fortressBreachedAtS = state.timeS;
             pushAlert(state, g.side, 'wallBreached', g.x, g.z, 'gate');
             state.fxEvents.push({ kind: 'wallCollapse', x: g.x, y: p.targetY, z: g.z, intensity: 1.3 });
@@ -1408,7 +1448,11 @@ export function stepCombat(
               inMeleeRange = true;
               meleeTarget = tgt;
               if (!def.limberS) reg.yawRad = Math.atan2(tgt.x - reg.x, tgt.z - reg.z);
-              if (reg.currentSpeedMs >= COMBAT.chargeMinSpeedMs && reg.chargeTimerS <= 0) {
+              if (
+                reg.currentSpeedMs >= COMBAT.chargeMinSpeedMs &&
+                reg.chargeTimerS <= 0 &&
+                reg.fatigue < COMBAT.fatigueNoChargeThreshold
+              ) {
                 reg.chargeTimerS = COMBAT.chargeDurationS;
                 applyChargeImpact(state, reg, tgt, terrain);
               }
@@ -1519,7 +1563,12 @@ export function stepCombat(
     if (!inMeleeRange && nearestEnemy && nearestEnemyDist <= Math.max(4.6, def.weaponReachM + 2.4)) {
       inMeleeRange = true;
       meleeTarget = nearestEnemy;
-      if (reg.currentSpeedMs >= COMBAT.chargeMinSpeedMs && reg.chargeTimerS <= 0 && def.chargeAttackBonus > 0) {
+      if (
+        reg.currentSpeedMs >= COMBAT.chargeMinSpeedMs &&
+        reg.chargeTimerS <= 0 &&
+        def.chargeAttackBonus > 0 &&
+        reg.fatigue < COMBAT.fatigueNoChargeThreshold
+      ) {
         reg.chargeTimerS = COMBAT.chargeDurationS;
         applyChargeImpact(state, reg, nearestEnemy, terrain);
       }
@@ -1563,15 +1612,18 @@ export function stepCombat(
       }
     }
 
-    // 8. Fatigue update
+    // 8. Stamina / Fatigue update (0 = fresh, 1 = exhausted; galloping cavalry tires faster; walking recovers slowly)
     const regEffClass = effectiveUnitClass(reg);
     const regWalkMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedWalkMs : def.walkSpeedMs;
     if (inMeleeRange) {
       reg.fatigue = Math.min(1, reg.fatigue + COMBAT.fatigueMeleePerS * dtS);
     } else if (reg.currentSpeedMs > regWalkMs * 1.25) {
-      reg.fatigue = Math.min(1, reg.fatigue + COMBAT.fatigueRunPerS * dtS);
+      const runDrain = regEffClass === 'cavalry' ? COMBAT.fatigueCavRunPerS : COMBAT.fatigueRunPerS;
+      reg.fatigue = Math.min(1, reg.fatigue + runDrain * dtS);
     } else if (reg.currentSpeedMs < 0.2) {
       reg.fatigue = Math.max(0, reg.fatigue - COMBAT.fatigueRecoverIdlePerS * dtS);
+    } else {
+      reg.fatigue = Math.max(0, reg.fatigue - COMBAT.fatigueRecoverWalkPerS * dtS);
     }
 
     // 9. Resolve Melee Combat
@@ -1583,9 +1635,11 @@ export function stepCombat(
       const elevDiff = terrain.heightAt(reg.x, reg.z) - terrain.heightAt(meleeTarget.x, meleeTarget.z);
       const uphillPen = elevDiff < -COMBAT.elevationHeightThresholdM ? COMBAT.uphillMeleeAttackPenalty : 0;
 
+      const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - reg.fatigue * 0.85);
       const chargeMul =
         (reg.formation === 'wedge' ? 1.3 : 1.0) *
-        (elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0);
+        (elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0) *
+        staminaChargeMul;
       // Braced pikes/halberds (infantry, antiCavBonus >= 5), Pike Wall, and 360-degree Infantry Squares negate cavalry charges!
       // Unbraced Line Infantry in line formation does NOT negate cavalry charge follow-through — they must form Square.
       const cavBlockedByPikes =
@@ -1607,6 +1661,7 @@ export function stepCombat(
       const arcAtk = arc === 'rear' ? COMBAT.rearAttackBonus : arc === 'flank' ? COMBAT.flankAttackBonus : 0;
       const capPen = !reg.captainAlive ? COMBAT.missingCaptainAttackPenalty : 0;
       const fatPen = reg.fatigue > 0.7 ? COMBAT.fatigueExhaustedAttackPenalty : 0;
+      const tgtFatDefPen = meleeTarget.fatigue > 0.75 ? COMBAT.fatigueExhaustedDefencePenalty : 0;
       const shieldDef = arc === 'front' ? (tgtDef.shieldDefence ?? 0) : 0;
       const stanceDef =
         arc === 'front'
@@ -1619,7 +1674,7 @@ export function stepCombat(
                 : 0
           : 0;
       const effAtk = def.attack + reg.veteranTier * COMBAT.vetAttackBonusPerTier + chargeAtk + antiCavAtk + arcAtk - capPen - fatPen - uphillPen;
-      const effDef = tgtDef.defence + shieldDef + stanceDef + meleeTarget.veteranTier * COMBAT.vetDefenceBonusPerTier - (arc === 'rear' ? 4 : arc === 'flank' ? 2 : 0);
+      const effDef = tgtDef.defence + shieldDef + stanceDef + meleeTarget.veteranTier * COMBAT.vetDefenceBonusPerTier - tgtFatDefPen - (arc === 'rear' ? 4 : arc === 'flank' ? 2 : 0);
 
       const hitChance = Math.max(
         COMBAT.minHitChance,
@@ -1632,7 +1687,7 @@ export function stepCombat(
           ? Math.max(def.antiCavBonus, reg.formation === 'square' ? SQUARE_FORMATION.antiCavFlatBonus : 0) * 0.55
           : 0;
       const meleeAp = tgtEffClass === 'cavalry' && hasAntiCav ? 0.48 : 0;
-      const chargeDmgMul = reg.chargeTimerS > 0 && !cavBlockedByPikes ? 1.5 : 1.0;
+      const chargeDmgMul = reg.chargeTimerS > 0 && !cavBlockedByPikes ? 1 + 0.5 * staminaChargeMul : 1.0;
       const swingIntervalS = reg.unitType === 'swordsmen' ? 1.28 : reg.unitType === 'halberdiers' ? 1.54 : COMBAT.meleeSwingIntervalS;
 
       // Front-rank fighting limit (~7 men fight simultaneously; 3 m pikes bring 2nd rank in!)
@@ -2006,8 +2061,11 @@ function applyChargeImpact(
   const elevDiff = terrain.heightAt(attacker.x, attacker.z) - terrain.heightAt(defender.x, defender.z);
   const downhillMul = elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0;
   const wedgeMul = attacker.formation === 'wedge' ? 1.3 : 1.0;
+  const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - attacker.fatigue * 0.85);
   const arcShock = arc === 'rear' ? COMBAT.rearMoraleShock : arc === 'flank' ? COMBAT.flankMoraleShock : 0;
-  const shock = (def.chargeMoraleShock * (attClass === 'cavalry' ? 1.45 : 1.0) * wedgeMul + arcShock) * downhillMul;
+  const shock =
+    (def.chargeMoraleShock * (attClass === 'cavalry' ? 1.45 : 1.0) * wedgeMul * staminaChargeMul + arcShock) *
+    downhillMul;
 
   const impactSwings = Math.min(countAliveSoldiers(attacker), attClass === 'cavalry' ? 10 : 5);
   for (let i = 0; i < impactSwings; i++) {
@@ -2015,13 +2073,16 @@ function applyChargeImpact(
       state,
       defender,
       attacker,
-      (def.meleeDamage * 1.85 + def.chargeAttackBonus * 1.15) * wedgeMul * downhillMul,
+      (def.meleeDamage * 1.85 + def.chargeAttackBonus * 1.15) * wedgeMul * downhillMul * staminaChargeMul,
       attClass === 'cavalry' ? 0.38 : 0.0,
       false,
       arc,
       i === 0 ? shock : 0,
     );
   }
+  // Executing a shock charge drains a burst of stamina so heavy cavalry / cuirassiers cannot cycle-charge endlessly!
+  const chargeCost = attClass === 'cavalry' ? COMBAT.fatigueChargeCostCav : COMBAT.fatigueChargeCostInf;
+  attacker.fatigue = Math.min(1, attacker.fatigue + chargeCost);
   state.fxEvents.push({
     kind: 'horn',
     x: attacker.x,
@@ -2281,7 +2342,13 @@ function moveRegimentAlongPath(
     if (nav.hasSafeClearLine(reg.x, reg.z, destX, destZ, reg.side)) {
       reg.path = [{ x: destX, z: destZ }];
     } else {
-      reg.path = nav.findPath(reg.x, reg.z, destX, destZ, reg.side, 18_000);
+      const planned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, reg.side, 16_000, 600);
+      if (planned === null) {
+        // Global per-frame A* budget reached: defer replanning to the next tick cleanly without cancelling order!
+        reg.currentSpeedMs = 0;
+        return false;
+      }
+      reg.path = planned;
     }
   }
 
@@ -2322,7 +2389,8 @@ function moveRegimentAlongPath(
       : reg.stance === 'pikeWall'
         ? STANCES.pikeWall.speedMul
         : 1.0;
-  const fatigueMul = 1 - reg.fatigue * 0.22;
+  const effClass = effectiveUnitClass(reg);
+  const fatigueMul = 1 - reg.fatigue * (effClass === 'cavalry' ? 0.34 : 0.24);
   const terrainMul = nav.speedMultiplierAt(reg.x, reg.z);
   // Cohesion lag throttle: slow down slightly if rear stragglers lag > 6.5 m behind slots
   const cohesionMul = (reg.lagM ?? 0) > 6.5 ? 0.78 : 1.0;
@@ -2384,8 +2452,14 @@ function moveRegimentAlongPath(
     }
     reg.path = [];
   } else {
-    // Recompute safe path around newly built obstacle/wall
-    reg.path = nav.findPath(reg.x, reg.z, destX, destZ, reg.side, 18_000);
+    // Recompute safe path around newly built obstacle/wall (budget-capped to avoid frame hitches)
+    const replanned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, reg.side, 16_000, 600);
+    if (replanned === null) {
+      reg.path = [];
+      reg.currentSpeedMs = 0;
+      return false;
+    }
+    reg.path = replanned;
     if (reg.path.length === 0) {
       reg.currentSpeedMs = 0;
       return true;

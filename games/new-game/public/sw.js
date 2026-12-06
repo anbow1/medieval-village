@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'marchland-shell-v4';
-const ASSET_CACHE = 'marchland-assets-v4';
+const SHELL_CACHE = 'marchland-shell-v5';
+const ASSET_CACHE = 'marchland-assets-v5';
 
 const SHELL_URLS = [
   './',
@@ -12,12 +12,17 @@ const SHELL_URLS = [
 ];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
       .then((cache) => cache.addAll(SHELL_URLS).catch(() => undefined)),
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {

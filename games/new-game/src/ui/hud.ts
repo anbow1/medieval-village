@@ -47,7 +47,9 @@ import type {
 } from '../sim/types.ts';
 import { listSaveSlots, loadCampaignProgress } from './campaignStore.ts';
 import { goodSvgIcon } from './icons.ts';
+import { renderMapPreviewSvg } from './mapPreviewSvg.ts';
 import { offlineManager, type OfflineStatus } from './offlineCache.ts';
+import { setPwaUpdaterLang } from './pwaUpdate.ts';
 import { qualityLabel, STRINGS, type Strings } from './strings.ts';
 
 export interface HudCallbacks {
@@ -81,6 +83,7 @@ export interface HudCallbacks {
   readonly onConfirmTouchPlacement?: () => void;
   readonly onCancelTouchPlacement?: () => void;
   readonly onSelectRegiment: (id: number, additive: boolean, jump: boolean) => void;
+  readonly onSelectBuilding?: (id: number | null) => void;
   readonly onToggleMultiSelect: () => void;
   readonly onSelectAllRegiments: () => void;
   readonly onSaveSlot: (slot: 1 | 2 | 3) => void;
@@ -1288,6 +1291,7 @@ export class GameHud {
 
   setLang(lang: LangCode): void {
     this.lang = lang;
+    setPwaUpdaterLang(lang);
     this.updateLoadingSubtitle();
     this.rebuildTopControls();
     this.rebuildDrawer();
@@ -1985,6 +1989,38 @@ export class GameHud {
       this.alertsEl.appendChild(btn);
     }
 
+    // Clickable Economy Bottleneck Alert Chips (yardFull 24+, missing iron/powder/inputs, noWorker -> click jumps camera directly to workshop!)
+    const bottlenecks = listBottlenecks(state, 0);
+    if (bottlenecks.length > 0) {
+      const priorityRank = (bn: (typeof bottlenecks)[number]): number => {
+        if (bn.status === 'yardFull') return 0;
+        if (bn.missingGood === 'iron' || bn.missingGood === 'powder' || bn.missingGood === 'muskets') return 1;
+        if (bn.status === 'noInput') return 2;
+        return 3;
+      };
+      const topBottlenecks = [...bottlenecks]
+        .sort((a, b) => priorityRank(a) - priorityRank(b))
+        .slice(0, 4);
+      for (const bn of topBottlenecks) {
+        const bBtn = document.createElement('button');
+        bBtn.className = `rts-alert-btn rts-bn-chip ${bn.status === 'yardFull' ? 'yard-full' : 'no-input'}`;
+        bBtn.title = s.bottleneckJumpHint;
+        const icon = bn.status === 'yardFull' ? '📦' : bn.status === 'noWorker' ? '👷' : '⚠';
+        const reasonTxt =
+          bn.status === 'yardFull'
+            ? s.statusLabels.yardFull
+            : bn.status === 'noInput' && bn.missingGood
+              ? `${s.statusLabels.noInput}: ${s.goods[bn.missingGood]}`
+              : s.statusLabels[bn.status];
+        bBtn.textContent = `${icon} ${s.buildings[bn.buildingType]} (${reasonTxt})`;
+        bBtn.addEventListener('click', () => {
+          this.cb.onJumpCamera(bn.x, bn.z);
+          this.cb.onSelectBuilding?.(bn.buildingId);
+        });
+        this.alertsEl.appendChild(bBtn);
+      }
+    }
+
     // Persistent Bottom Regiment Cards + Touch Multi-Select Controls
     this.regStripEl.innerHTML = '';
     const p0Regs = state.regiments.filter((r) => r.side === 0 && countAliveSoldiers(r) > 0);
@@ -2023,6 +2059,7 @@ export class GameHud {
       else if (rDef.unitClass !== 'siege' && !r.captainAlive) badges.push('⚠');
       if ((r.limberTimerS ?? 0) > 0) badges.push('⚙');
       if (rDef.firearm && r.ammoVolleys !== undefined && r.ammoVolleys <= 1.5) badges.push('🧨');
+      if (r.fatigue >= 0.72) badges.push('😮‍💨');
       const badgeTag = badges.length > 0 ? ` ${badges.join('')}` : '';
       const card = document.createElement('button');
       card.className = `rts-reg-card ${selectedRegimentIds.has(r.id) ? 'selected' : ''} ${r.routing ? 'routing' : ''}`;
@@ -2096,6 +2133,21 @@ export class GameHud {
         def.firearm && ammoMax > 0
           ? ` · <span style="color:${ammoCur <= 2 ? '#f0a64c' : '#d8d2c0'}">🧨 ${s.ammoLabel} ${ammoCur}/${ammoMax}</span>`
           : '';
+      const staminaPct = Math.max(0, Math.min(100, Math.round((1 - primary.fatigue) * 100)));
+      const staminaTxt =
+        primary.fatigue >= 0.78
+          ? s.staminaExhausted
+          : primary.fatigue >= 0.5
+            ? s.staminaTired
+            : primary.fatigue >= 0.25
+              ? s.staminaWinded
+              : s.staminaFresh;
+      const staminaCol =
+        primary.fatigue >= 0.78
+          ? '#ee7766'
+          : primary.fatigue >= 0.5
+            ? '#f0b254'
+            : '#94d88c';
       const gunStateText =
         def.limberS && (primary.limberTimerS ?? 0) > 0
           ? `${primary.limberTarget === 'limbered' ? s.limberingLabel : s.unlimberingLabel} (${Math.ceil(primary.limberTimerS ?? 0)} s)`
@@ -2115,7 +2167,7 @@ export class GameHud {
                 : s.captainFallen;
       const headHtml =
         `<strong>${regs.length > 1 ? `${regs.length}× ` : ''}${UNIT_ICONS[primary.unitType]} ${s.units[primary.unitType]}</strong>` +
-        `<span>${alive}/${primary.maxMen} · ${s.ranksLabel}: ${primaryRanks} (${primary.width}×${primaryRanks}) · ${s.moraleLabel} ${Math.round(primary.morale)}/${Math.round(primary.maxMorale)} · ${s.fatigueLabel} ${Math.round(primary.fatigue * 100)}%${ammoHtml}</span>` +
+        `<span>${alive}/${primary.maxMen} · ${s.ranksLabel}: ${primaryRanks} (${primary.width}×${primaryRanks}) · ${s.moraleLabel} ${Math.round(primary.morale)}/${Math.round(primary.maxMorale)} · <span style="color:${staminaCol}">${s.staminaLabel} ${staminaPct}% (${staminaTxt})</span>${ammoHtml}</span>` +
         `<span class="insp-cap">${statusText}${primary.veteranTier > 0 ? ` · ${s.veteranLabel} ${'★'.repeat(primary.veteranTier)}` : ''}</span>`;
 
       if (!force && regSig === this.lastInspectorSig) {
@@ -2784,7 +2836,9 @@ export class GameHud {
               : b.type === 'market'
                 ? `mk:${marketRates.level}`
                 : String(b.pendingOrders ?? 0);
-      const bldSig = `b:${b.id}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${this.lang}`;
+      const rallyKey = b.rallyPoint ? `${Math.round(b.rallyPoint.x)},${Math.round(b.rallyPoint.z)}` : '';
+      const isRallyTool = this.activeTool?.kind === 'rallyPoint' && this.activeTool.buildingId === b.id;
+      const bldSig = `b:${b.id}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${rallyKey}:${isRallyTool}:${this.lang}`;
 
       if (!force && bldSig === this.lastInspectorSig) {
         const existingHead = this.inspectorEl.querySelector('.insp-head');
@@ -2852,6 +2906,33 @@ export class GameHud {
               this.refreshInspector(true);
             });
             actRow.appendChild(up);
+          }
+
+          if (
+            b.buildProgress >= 1 &&
+            (b.type === 'barracks' || b.type === 'gunFoundry' || b.type === 'keep' || b.type === 'stable')
+          ) {
+            const rpBtn = document.createElement('button');
+            rpBtn.className = `insp-btn ${isRallyTool ? 'active' : ''}`;
+            rpBtn.setAttribute('data-rally-point', String(b.id));
+            rpBtn.title = s.rallyPointHint;
+            rpBtn.textContent = `⚑ ${s.rallyPointBtn}${b.rallyPoint ? ' ✓' : ''}`;
+            rpBtn.addEventListener('click', () => {
+              this.cb.onSelectTool(isRallyTool ? null : { kind: 'rallyPoint', buildingId: b.id });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(rpBtn);
+
+            if (b.rallyPoint) {
+              const clrRpBtn = document.createElement('button');
+              clrRpBtn.className = 'insp-btn';
+              clrRpBtn.textContent = `✕ ${s.rallyPointClearBtn}`;
+              clrRpBtn.addEventListener('click', () => {
+                this.cb.onExecute({ type: 'clearRallyPoint', side: 0, buildingId: b.id });
+                this.refreshInspector(true);
+              });
+              actRow.appendChild(clrRpBtn);
+            }
           }
 
           if (b.type === 'watchtower' && b.garrisonCount > 0 && b.garrisonType !== null) {
@@ -3241,10 +3322,6 @@ export class GameHud {
           mList.scrollTop = prevCampaignScroll;
         });
       }
-      const brief = document.createElement('p');
-      brief.className = 'campaign-brief';
-      brief.textContent = s.missions[this.selMission].briefing;
-
       const missionMaps: Record<CampaignMissionId, MapLayoutId> = {
         1: 'crossing',
         2: 'forest',
@@ -3254,6 +3331,16 @@ export class GameHud {
         6: 'fortress',
         7: 'openField',
       };
+      const briefRow = document.createElement('div');
+      briefRow.className = 'campaign-brief-row';
+      const brief = document.createElement('p');
+      brief.className = 'campaign-brief';
+      brief.textContent = s.missions[this.selMission].briefing;
+      const campPreview = document.createElement('div');
+      campPreview.className = 'map-preview-wrap';
+      campPreview.innerHTML = renderMapPreviewSvg(missionMaps[this.selMission], this.lang);
+      briefRow.append(brief, campPreview);
+
       const row = document.createElement('div');
       row.className = 'btn-row';
       const back = document.createElement('button');
@@ -3285,9 +3372,13 @@ export class GameHud {
         }),
       );
       row.append(back, campDiffBtn, go);
-      startPanel.append(mList, brief, row);
+      startPanel.append(mList, briefRow, row);
     } else {
       startPanel.innerHTML = `<h2>${s.startSkirmishBtn} & ${s.startDefenceBtn}</h2>`;
+      const previewWrap = document.createElement('div');
+      previewWrap.className = 'map-preview-wrap';
+      previewWrap.innerHTML = renderMapPreviewSvg(this.selMap, this.lang);
+
       const mapRow = document.createElement('div');
       mapRow.className = 'btn-row wrap';
       for (const m of ALL_MAP_IDS) {
@@ -3373,7 +3464,7 @@ export class GameHud {
         }),
       );
       goRow.append(back, goDef, goSkir);
-      startPanel.append(mapRow, optRow, goRow);
+      startPanel.append(previewWrap, mapRow, optRow, goRow);
     }
     this.startMenuEl.appendChild(startPanel);
 

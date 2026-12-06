@@ -6,8 +6,8 @@
 
 import type { QualityPreset } from '../config.ts';
 
-export const SHELL_CACHE_NAME = 'marchland-shell-v4';
-export const ASSET_CACHE_NAME = 'marchland-assets-v4';
+export const SHELL_CACHE_NAME = 'marchland-shell-v5';
+export const ASSET_CACHE_NAME = 'marchland-assets-v5';
 const OFFLINE_VERSION_KEY = 'marchland.offlineVersion';
 
 type OfflineTier = 'veryLow' | 'minimal' | 'low' | 'high';

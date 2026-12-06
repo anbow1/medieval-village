@@ -17,6 +17,7 @@ import {
   showLastErrors,
   watchGraphics,
 } from './ui/gfxReport.ts';
+import { registerPwaUpdater } from './ui/pwaUpdate.ts';
 import { Game } from './app/game.ts';
 
 // Install graphics & WebGL2 shader-link diagnostics before renderer creation.
@@ -40,15 +41,8 @@ function parseQuality(raw: string | null): QualityPreset {
     // Ignore storage restrictions
   }
   if (isWeakGpu()) return 'minimal';
-  // Default phones / coarse touch pointers to Low preset; desktops to High.
+  // Default phones / coarse touch pointers to Medium (`low`) preset; desktops to High.
   return window.matchMedia?.('(pointer: coarse)').matches ? 'low' : 'high';
-}
-
-// Register PWA Service Worker over HTTPS (or ?sw locally) so Chrome on Android tablets & desktops offers "Install App"
-if ('serviceWorker' in navigator) {
-  if (location.protocol === 'https:' || new URLSearchParams(location.search).has('sw')) {
-    navigator.serviceWorker.register('./sw.js').catch(() => undefined);
-  }
 }
 
 function parseLighting(raw: string | null): LightingPresetId {
@@ -100,6 +94,9 @@ if (!container) throw new Error('#app mount element missing');
 
 const bootLang = parseLang(params.get('lang'));
 const bootQuality = parseQuality(params.get('q') ?? params.get('quality'));
+
+// Register PWA Service Worker with one-tap "Update available" refresh banner
+registerPwaUpdater(bootLang);
 
 // If previous run recorded errors (e.g. mobile GPU crash), surface a copyable report button on startup (unless autostart/bench).
 const prevErrors = !params.has('autostart') && !params.has('bench') ? lastErrors() : null;
@@ -192,11 +189,11 @@ Game.boot({
         btn.textContent =
           nextFallback === 'veryLow'
             ? bootLang === 'pl'
-              ? 'Uruchom w trybie: Bardzo niska'
-              : 'Retry in Very Low Graphics'
+              ? 'Uruchom w trybie: Ultra niska'
+              : 'Retry in Ultra Low Graphics'
             : bootLang === 'pl'
-              ? 'Uruchom w trybie: Minimalna'
-              : 'Retry in Minimal Graphics';
+              ? 'Uruchom w trybie: Niska'
+              : 'Retry in Low Graphics';
         btn.addEventListener('click', () => {
           const url = new URL(window.location.href);
           url.searchParams.set('q', nextFallback);

@@ -709,17 +709,45 @@ export function stepAiForSide(
   if (foundryUp && foundryUp.level < keep.level && foundryUp.upgradingToLevel === null) {
     executeCommand(state, { type: 'upgradeBuilding', side, buildingId: foundryUp.id }, terrain, nav, forest, onNavDirty);
   }
-  // In Era 2+, upgrade ironMine & smelter (up to L3) so firearm armies have plentiful iron!
+  // In Era 2-3, consistently upgrade houses (so AI never hits pop cap after 25 min!) and core workshops up to L4-L5!
+  const popPre = countPopulation(state, side);
+  if (keep.level >= 2 && (popPre.total >= popPre.capacity - 4 || keepEra >= 2)) {
+    const houseMaxLvl = keepEra >= 2 ? keep.level : Math.min(3, keep.level);
+    const houseToUp = sideBuildings
+      .filter((b) => b.type === 'house' && b.buildProgress >= 1 && b.upgradingToLevel === null && b.level < houseMaxLvl)
+      .sort((a, b) => a.level - b.level)[0];
+    if (houseToUp) {
+      executeCommand(state, { type: 'upgradeBuilding', side, buildingId: houseToUp.id }, terrain, nav, forest, onNavDirty);
+    }
+  }
   if (keepEra >= 2) {
-    const ironUpgradeTarget = sideBuildings.find(
-      (b) =>
-        (b.type === 'ironMine' || b.type === 'smelter' || b.type === 'gunsmith' || b.type === 'powderMill') &&
-        b.buildProgress >= 1 &&
-        b.upgradingToLevel === null &&
-        b.level < Math.min(3, keep.level),
-    );
-    if (ironUpgradeTarget) {
-      executeCommand(state, { type: 'upgradeBuilding', side, buildingId: ironUpgradeTarget.id }, terrain, nav, forest, onNavDirty);
+    const lateShopTypes: readonly BuildingTypeId[] = [
+      'ironMine',
+      'smelter',
+      'gunsmith',
+      'powderMill',
+      'farm',
+      'windmill',
+      'bakery',
+      'sawmill',
+      'smithy',
+      'stable',
+      'armourer',
+    ];
+    const shopToUp = sideBuildings
+      .filter(
+        (b) =>
+          lateShopTypes.includes(b.type) &&
+          b.buildProgress >= 1 &&
+          b.upgradingToLevel === null &&
+          b.level < keep.level,
+      )
+      .sort((a, b) => {
+        if (a.level !== b.level) return a.level - b.level;
+        return lateShopTypes.indexOf(a.type) - lateShopTypes.indexOf(b.type);
+      })[0];
+    if (shopToUp) {
+      executeCommand(state, { type: 'upgradeBuilding', side, buildingId: shopToUp.id }, terrain, nav, forest, onNavDirty);
     }
   }
 
@@ -917,46 +945,89 @@ export function stepAiForSide(
       }
     }
 
-    // 4.0b Artillery protection: retreat threatened guns from nearby enemy cavalry (< 48 m) & dispatch an anti-cav escort!
-    for (const gun of ownRegs) {
-      if (UNIT_DEFS[gun.unitType].unitClass !== 'siege') continue;
+    // 4.0b Artillery protection: tighter pikemen/anti-cav escort screening near field guns + intercept flanking cavalry (< 68 m)!
+    const assignedGunEscorts = new Set<number>();
+    const activeGuns = ownRegs.filter((r) => UNIT_DEFS[r.unitType].unitClass === 'siege');
+    for (const gun of activeGuns) {
       const nearCav = allHostileRegs
-        .filter((e) => UNIT_DEFS[e.unitType].unitClass === 'cavalry' && !e.dismounted && Math.hypot(e.x - gun.x, e.z - gun.z) < 48)
+        .filter((e) => UNIT_DEFS[e.unitType].unitClass === 'cavalry' && !e.dismounted && Math.hypot(e.x - gun.x, e.z - gun.z) < 68)
         .sort((a, b) => Math.hypot(a.x - gun.x, a.z - gun.z) - Math.hypot(b.x - gun.x, b.z - gun.z))[0];
-      if (!nearCav) continue;
-      if (gun.order?.kind !== 'fallbackKeep') {
-        executeCommand(
-          state,
-          { type: 'issueOrder', side, regimentIds: [gun.id], order: { kind: 'fallbackKeep', x: keep.x, z: keep.z } },
-          terrain,
-          nav,
-          forest,
-          onNavDirty,
-        );
-      }
+
+      // Pick best dedicated anti-cav escort (prefer pikemen > halberdiers > lineInfantry)
       const escort = ownRegs
         .filter(
           (r) =>
             r.id !== gun.id &&
+            !assignedGunEscorts.has(r.id) &&
             (r.unitType === 'pikemen' || r.unitType === 'halberdiers' || r.unitType === 'lineInfantry') &&
-            r.order?.targetRegimentId !== nearCav.id &&
-            Math.hypot(r.x - gun.x, r.z - gun.z) < 90,
+            Math.hypot(r.x - gun.x, r.z - gun.z) < 95,
         )
-        .sort((a, b) => Math.hypot(a.x - gun.x, a.z - gun.z) - Math.hypot(b.x - gun.x, b.z - gun.z))[0];
-      if (escort) {
-        executeCommand(
-          state,
-          {
-            type: 'issueOrder',
-            side,
-            regimentIds: [escort.id],
-            order: { kind: 'attack', x: nearCav.x, z: nearCav.z, targetRegimentId: nearCav.id },
-          },
-          terrain,
-          nav,
-          forest,
-          onNavDirty,
-        );
+        .sort((a, b) => {
+          const priA = a.unitType === 'pikemen' ? 0 : a.unitType === 'halberdiers' ? 1 : 2;
+          const priB = b.unitType === 'pikemen' ? 0 : b.unitType === 'halberdiers' ? 1 : 2;
+          if (priA !== priB) return priA - priB;
+          return Math.hypot(a.x - gun.x, a.z - gun.z) - Math.hypot(b.x - gun.x, b.z - gun.z);
+        })[0];
+
+      if (nearCav) {
+        const cavDist = Math.hypot(nearCav.x - gun.x, nearCav.z - gun.z);
+        if (cavDist < 42 && gun.order?.kind !== 'fallbackKeep') {
+          executeCommand(
+            state,
+            { type: 'issueOrder', side, regimentIds: [gun.id], order: { kind: 'fallbackKeep', x: keep.x, z: keep.z } },
+            terrain,
+            nav,
+            forest,
+            onNavDirty,
+          );
+        }
+        if (escort) {
+          assignedGunEscorts.add(escort.id);
+          // Position between the gun and incoming cavalry (or intercept directly)
+          const gx = gun.x + ((nearCav.x - gun.x) / Math.max(1, cavDist)) * Math.min(16, cavDist * 0.5);
+          const gz = gun.z + ((nearCav.z - gun.z) / Math.max(1, cavDist)) * Math.min(16, cavDist * 0.5);
+          if (escort.order?.targetRegimentId !== nearCav.id) {
+            executeCommand(
+              state,
+              {
+                type: 'issueOrder',
+                side,
+                regimentIds: [escort.id],
+                order:
+                  cavDist < 34
+                    ? { kind: 'attack', x: nearCav.x, z: nearCav.z, targetRegimentId: nearCav.id }
+                    : { kind: 'march', x: gx, z: gz, facingYawRad: Math.atan2(nearCav.x - gx, nearCav.z - gz) },
+              },
+              terrain,
+              nav,
+              forest,
+              onNavDirty,
+            );
+          }
+        }
+      } else if (escort && enemyKeep) {
+        // Proactive tight screen: keep 1 pikemen/halberdier/line regiment within ~18 m in front/flank of deployed field guns!
+        assignedGunEscorts.add(escort.id);
+        const toFoeX = enemyKeep.x - gun.x;
+        const toFoeZ = enemyKeep.z - gun.z;
+        const toFoeD = Math.max(1, Math.hypot(toFoeX, toFoeZ));
+        const screenX = gun.x + (toFoeX / toFoeD) * 14;
+        const screenZ = gun.z + (toFoeZ / toFoeD) * 14;
+        if (Math.hypot(escort.x - screenX, escort.z - screenZ) > 22 && escort.order === null) {
+          executeCommand(
+            state,
+            {
+              type: 'issueOrder',
+              side,
+              regimentIds: [escort.id],
+              order: { kind: 'march', x: screenX, z: screenZ, facingYawRad: Math.atan2(toFoeX, toFoeZ) },
+            },
+            terrain,
+            nav,
+            forest,
+            onNavDirty,
+          );
+        }
       }
     }
   }
