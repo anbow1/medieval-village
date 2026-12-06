@@ -217,7 +217,8 @@ export class Game {
     // Up close the camera rides over roofs and the keep (ported from FPS/marchland worldView.roofsUnder).
     this.camCtrl.obstacleTopAt = (x, z) => roofsUnder(this.sim.state.buildings, (bx, bz) => this.world.terrain.heightAt(bx, bz), x, z);
     // Tablet touch controls: when `⌖ Ustaw pozycję` (regimentPose) is active, 1-finger drag aims facing instead of panning!
-    this.camCtrl.canSingleTouchPan = () => this.inputCtrl.placementTool?.kind !== 'regimentPose';
+    this.camCtrl.canSingleTouchPan = () =>
+      this.inputCtrl.placementTool?.kind !== 'regimentPose' && !this.inputCtrl.isTouchPoseActive();
 
     this.governor = new FrameGovernor(GOVERNOR_STEPS[opts.quality], (step) => {
       this.stage.applyGovernorStep(step);
@@ -1153,16 +1154,8 @@ export class Game {
         this.world.terrain,
         this.stage.camera,
         this.inputCtrl.selectedRegimentIds,
-        (enemyReg) => {
-          const ids = [...this.inputCtrl.selectedRegimentIds];
-          if (ids.length === 0) return;
-          this.executeSimCommand({
-            type: 'issueOrder',
-            side: 0,
-            regimentIds: ids,
-            order: { kind: 'attack', x: enemyReg.x, z: enemyReg.z, targetRegimentId: enemyReg.id },
-          });
-          this.sound.playUi('uiClick');
+        (enemyReg, isDoubleTap) => {
+          this.inputCtrl.issueContextOrderAt(enemyReg.x, enemyReg.z, false, isDoubleTap);
         },
       );
     }

@@ -1431,7 +1431,7 @@ export function stepCombat(
           moveRegimentAlongPath(state, reg, tb.x, tb.z, false, dtS, nav);
         }
       } else if (ord.kind === 'attack' || ord.kind === 'charge') {
-        const isRun = ord.kind === 'charge' || Boolean(reg.runMode) || def.unitClass === 'cavalry';
+        const isRun = ord.kind === 'charge' || Boolean(ord.run) || Boolean(reg.runMode);
         if (ord.targetRegimentId !== undefined) {
           const tgt = state.regiments.find((r) => r.id === ord.targetRegimentId && countAliveSoldiers(r) > 0 && r.garrisonedInBuildingId === null);
           if (!tgt) {
@@ -1440,8 +1440,11 @@ export function stepCombat(
           } else {
             const d = Math.hypot(tgt.x - reg.x, tgt.z - reg.z);
             const engageDist = Math.max(4.5, def.weaponReachM + 2.6);
-            if (def.ranged && ord.kind === 'attack' && d <= def.ranged.maxRangeM * 0.92 && d >= def.ranged.minRangeM) {
-              // Ranged/siege stops to fire! (Guns traverse slowly via aimTurnRadS in §11 rather than snapping.)
+            const effMaxRange = def.ranged
+              ? def.ranged.maxRangeM * (def.firearm && reg.stance === 'volleyFire' ? STANCES.volleyFire.rangeMul : 1.0)
+              : 0;
+            if (def.ranged && ord.kind === 'attack' && d <= effMaxRange * 0.94 && d >= def.ranged.minRangeM) {
+              // Ranged/siege stops in firing range and shoots! (Guns traverse slowly via aimTurnRadS in §11 rather than snapping.)
               if (!def.limberS) reg.yawRad = Math.atan2(tgt.x - reg.x, tgt.z - reg.z);
               reg.currentSpeedMs = 0;
             } else if (d <= engageDist) {

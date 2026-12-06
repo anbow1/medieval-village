@@ -113,9 +113,17 @@ export class RtsInputController {
   private touchPoseActive = false;
   private lastTouchTapRegId = -1;
   private lastTouchTapMs = 0;
+  private lastTouchOrderMs = 0;
+  private lastTouchOrderEnemyId = -1;
+  private lastTouchOrderX = 0;
+  private lastTouchOrderZ = 0;
   private multiSelectMode = false;
 
   private readonly cleanupFns: (() => void)[] = [];
+
+  isTouchPoseActive(): boolean {
+    return this.touchPoseActive;
+  }
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -599,18 +607,23 @@ export class RtsInputController {
     const sim = this.cb.getSim();
     const ids = [...this.selectedRegimentIds];
 
-    // 1. Enemy regiment under cursor -> attack / cavalry charge!
+    // 1. Enemy regiment under cursor:
+    //    - Non-ranged units: single tap/click = walk attack; double tap/click (or runMode) = run / charge!
+    //    - Ranged units: always `attack` (shoot if in range, or walk/run into firing range & shoot — never suicidal melee charge!)
     const enemyReg = this.pickNearestRegiment(wx, wz, 'enemy', 8.5);
     if (enemyReg) {
       for (const id of ids) {
         const reg = sim.state.regiments.find((r) => r.id === id);
         if (!reg) continue;
-        const kind = UNIT_DEFS[reg.unitType].unitClass === 'cavalry' ? 'charge' : 'attack';
+        const def = UNIT_DEFS[reg.unitType];
+        const isRanged = Boolean(def.ranged);
+        const wantRun = forceRun || Boolean(reg.runMode);
+        const kind: 'attack' | 'charge' = !isRanged && wantRun ? 'charge' : 'attack';
         this.cb.onExecute({
           type: 'issueOrder',
           side: 0,
           regimentIds: [id],
-          order: { kind, x: enemyReg.x, z: enemyReg.z, targetRegimentId: enemyReg.id },
+          order: { kind, x: enemyReg.x, z: enemyReg.z, targetRegimentId: enemyReg.id, run: wantRun },
           queue,
         });
       }
@@ -622,13 +635,18 @@ export class RtsInputController {
     const enemyBldId = this.pickNearestBuilding(wx, wz, 'enemy');
     if (enemyBldId !== null) {
       const b = sim.state.buildings.find((x) => x.id === enemyBldId)!;
-      this.cb.onExecute({
-        type: 'issueOrder',
-        side: 0,
-        regimentIds: ids,
-        order: { kind: 'attack', x: b.x, z: b.z, targetBuildingId: b.id },
-        queue,
-      });
+      for (const id of ids) {
+        const reg = sim.state.regiments.find((r) => r.id === id);
+        if (!reg) continue;
+        const wantRun = forceRun || Boolean(reg.runMode);
+        this.cb.onExecute({
+          type: 'issueOrder',
+          side: 0,
+          regimentIds: [id],
+          order: { kind: 'attack', x: b.x, z: b.z, targetBuildingId: b.id, run: wantRun },
+          queue,
+        });
+      }
       this.cb.onPlayUiSound('horn');
       return;
     }
@@ -637,13 +655,18 @@ export class RtsInputController {
       sim.state.walls.find((w) => w.side !== 0 && !w.destroyed && Math.hypot(w.x - wx, w.z - wz) < 5) ??
       sim.state.gates.find((g) => g.side !== 0 && !g.destroyed && Math.hypot(g.x - wx, g.z - wz) < 5);
     if (enemyWall) {
-      this.cb.onExecute({
-        type: 'issueOrder',
-        side: 0,
-        regimentIds: ids,
-        order: { kind: 'attack', x: enemyWall.x, z: enemyWall.z, targetWallId: enemyWall.id },
-        queue,
-      });
+      for (const id of ids) {
+        const reg = sim.state.regiments.find((r) => r.id === id);
+        if (!reg) continue;
+        const wantRun = forceRun || Boolean(reg.runMode);
+        this.cb.onExecute({
+          type: 'issueOrder',
+          side: 0,
+          regimentIds: [id],
+          order: { kind: 'attack', x: enemyWall.x, z: enemyWall.z, targetWallId: enemyWall.id, run: wantRun },
+          queue,
+        });
+      }
       this.cb.onPlayUiSound('horn');
       return;
     }
@@ -801,7 +824,8 @@ export class RtsInputController {
   }
 
   private updatePlacementPreview(clientX: number, clientY: number): void {
-    if (!this.placementTool) {
+    const isTouchLongPose = this.touchPoseActive && this.poseAnchor !== null;
+    if (!this.placementTool && !isTouchLongPose) {
       this.placementGhost = null;
       return;
     }
@@ -809,7 +833,7 @@ export class RtsInputController {
     this.hoverWorld = pt;
     if (!pt) {
       this.placementGhost = null;
-      if (this.placementTool.kind === 'regimentPose' && !this.poseAnchor) {
+      if (this.placementTool?.kind === 'regimentPose' && !this.poseAnchor) {
         this.formationGhost = null;
       }
       this.cb.onPlacementHover(null, clientX, clientY);
@@ -817,7 +841,7 @@ export class RtsInputController {
     }
 
     const sim = this.cb.getSim();
-    if (this.placementTool.kind === 'regimentPose') {
+    if (isTouchLongPose || this.placementTool?.kind === 'regimentPose') {
       this.placementGhost = null;
       this.cb.onPlacementHover(null, clientX, clientY);
       const anchor = this.poseAnchor ?? pt;
@@ -871,6 +895,7 @@ export class RtsInputController {
         : null;
       return;
     }
+    if (!this.placementTool) return;
 
     if (this.placementTool.kind === 'building') {
       const snapped = this.snapBuildingPoint(pt);
@@ -1385,8 +1410,10 @@ export class RtsInputController {
       const t = e.touches[0]!;
       this.touchStartX = t.clientX;
       this.touchStartY = t.clientY;
+      this.lastTouchMs = performance.now();
+      this.cb.onWorldHover?.(null, 0, 0);
 
-      // Active `⌖ Ustaw pozycję` (regimentPose): touch down immediately anchors spot & starts live facing rotation!
+      // Active `⌖ Ustaw szyk` (regimentPose): touch down immediately anchors spot & starts live facing rotation!
       if (this.placementTool?.kind === 'regimentPose' && this.selectedRegimentIds.size > 0) {
         const pt = this.screenToGround(t.clientX, t.clientY);
         if (pt) {
@@ -1397,23 +1424,24 @@ export class RtsInputController {
         return;
       }
 
+      // Direct tablet Long-Press (280 ms) + Drag on open battlefield -> enters live unit positioning & facing rotation!
       if (this.selectedRegimentIds.size > 0 && !this.placementTool) {
-        this.lastTouchMs = performance.now();
-        this.cb.onWorldHover?.(null, 0, 0);
+        const sx = t.clientX;
+        const sy = t.clientY;
         this.touchLongPressTimer = window.setTimeout(() => {
           this.touchLongPressTimer = null;
-          navigator.vibrate?.(15);
-          const pt = this.screenToGround(this.touchStartX, this.touchStartY);
-          if (pt) this.issueContextOrderAt(pt.x, pt.z, false, false);
-        }, 350);
-      } else {
-        this.lastTouchMs = performance.now();
-        this.cb.onWorldHover?.(null, 0, 0);
+          const pt = this.screenToGround(sx, sy);
+          if (!pt || this.selectedRegimentIds.size === 0) return;
+          navigator.vibrate?.(18);
+          this.poseAnchor = pt;
+          this.touchPoseActive = true;
+          this.updatePlacementPreview(sx, sy);
+        }, 280);
       }
     };
 
     const onTouchMove = (e: TouchEvent): void => {
-      if (this.touchPoseActive && this.placementTool?.kind === 'regimentPose' && e.touches.length === 1) {
+      if (this.touchPoseActive && this.poseAnchor && e.touches.length === 1) {
         const t = e.touches[0]!;
         this.updatePlacementPreview(t.clientX, t.clientY);
         return;
@@ -1435,8 +1463,8 @@ export class RtsInputController {
       if (!this.cb.isPlaying() || e.changedTouches.length !== 1 || e.touches.length > 0) return;
       const t = e.changedTouches[0]!;
 
-      // Finish touch `⌖ Ustaw pozycję` (regimentPose) on finger lift — works both for drag-to-aim and quick tap!
-      if (this.touchPoseActive && this.placementTool?.kind === 'regimentPose' && this.poseAnchor) {
+      // Finish touch positioning (from either `⌖ Ustaw szyk` button OR direct long-press + drag) on finger lift!
+      if (this.touchPoseActive && this.poseAnchor) {
         this.updatePlacementPreview(t.clientX, t.clientY);
         const targets = this.computePoseTargets(this.poseAnchor.x, this.poseAnchor.z, this.poseYawRad);
         for (const tr of targets) {
@@ -1458,8 +1486,10 @@ export class RtsInputController {
           });
         }
         this.touchPoseActive = false;
+        this.poseAnchor = null;
+        this.formationGhost = null;
         this.cb.onPlayUiSound('uiClick');
-        this.setPlacementTool(null);
+        if (this.placementTool?.kind === 'regimentPose') this.setPlacementTool(null);
         return;
       }
 
@@ -1551,21 +1581,49 @@ export class RtsInputController {
         return;
       }
 
-      // If troops are selected and user taps an enemy regiment directly, prioritize attacking it over nearby buildings
+      // If troops are selected and user taps an enemy regiment directly:
+      // 1st tap = attack (walk / shoot at range); 2nd tap within 480 ms = run/charge (melee) or run-to-range & shoot (ranged)!
       if (this.selectedRegimentIds.size > 0) {
-        const enemyReg = this.pickNearestRegiment(pt.x, pt.z, 'enemy', 10.0);
+        const enemyReg = this.pickNearestRegiment(pt.x, pt.z, 'enemy', 10.5);
         if (enemyReg) {
-          this.issueContextOrderAt(enemyReg.x, enemyReg.z, false, false);
+          const now = performance.now();
+          const isDoubleTap = this.lastTouchOrderEnemyId === enemyReg.id && now - this.lastTouchOrderMs < 480;
+          this.lastTouchOrderMs = now;
+          this.lastTouchOrderEnemyId = enemyReg.id;
+          this.lastTouchOrderX = enemyReg.x;
+          this.lastTouchOrderZ = enemyReg.z;
+          this.issueContextOrderAt(enemyReg.x, enemyReg.z, false, isDoubleTap);
           return;
         }
       }
 
       const bId = this.pickNearestBuilding(pt.x, pt.z);
       if (bId !== null) {
-        this.selectBuilding(bId);
-        this.cb.onPlayUiSound('uiClick');
+        const b = sim.state.buildings.find((x) => x.id === bId);
+        // If troops are selected and user taps an ENEMY building, attack it (double tap = run)!
+        if (b && b.side !== 0 && this.selectedRegimentIds.size > 0) {
+          const now = performance.now();
+          const isDoubleTap =
+            this.lastTouchOrderEnemyId === -1000 - b.id && now - this.lastTouchOrderMs < 480;
+          this.lastTouchOrderMs = now;
+          this.lastTouchOrderEnemyId = -1000 - b.id;
+          this.issueContextOrderAt(b.x, b.z, false, isDoubleTap);
+        } else {
+          this.selectBuilding(bId);
+          this.cb.onPlayUiSound('uiClick');
+        }
       } else if (this.selectedRegimentIds.size > 0) {
-        this.issueContextOrderAt(pt.x, pt.z, false, false);
+        // 1st tap on ground = march; 2nd tap near same spot within 480 ms = run / gallop!
+        const now = performance.now();
+        const isDoubleTap =
+          this.lastTouchOrderEnemyId === -1 &&
+          now - this.lastTouchOrderMs < 480 &&
+          Math.hypot(pt.x - this.lastTouchOrderX, pt.z - this.lastTouchOrderZ) < 20;
+        this.lastTouchOrderMs = now;
+        this.lastTouchOrderEnemyId = -1;
+        this.lastTouchOrderX = pt.x;
+        this.lastTouchOrderZ = pt.z;
+        this.issueContextOrderAt(pt.x, pt.z, false, isDoubleTap);
       } else if (this.selectedBuildingId !== null) {
         this.selectBuilding(null);
       }

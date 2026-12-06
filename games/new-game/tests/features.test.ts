@@ -214,4 +214,50 @@ describe('New gameplay, graphics, UX, and AI upgrades', () => {
     // 2. AI dispatched its pikemen escort to intercept the flanking player cavalry threatening the gun!
     expect(pikes.order?.targetRegimentId).toBe(playerCav.id);
   });
+
+  it('handles single-tap walk attack vs double-tap run/charge for melee and walk/run-to-range fire for ranged units', () => {
+    const sim = new SimEngine({ mapId: 'openField', mode: 'skirmish', disableAi: true, seed: 306 });
+    sim.state.buildings.length = 0;
+    sim.state.citizens.length = 0;
+    sim.state.regiments.length = 0;
+    sim.state.projectiles.length = 0;
+
+    // 1. Melee infantry: single-tap attack (run: false) walks; double-tap charge (kind: 'charge', run: true) runs!
+    const sw = spawnRegiment(sim.state, 0, 'swordsmen', -60, 0, Math.PI * 0.5);
+    const enemy = spawnRegiment(sim.state, 1, 'militia', 60, 0, -Math.PI * 0.5);
+    enemy.holdFire = true;
+
+    sw.order = { kind: 'attack', x: enemy.x, z: enemy.z, targetRegimentId: enemy.id, run: false };
+    stepCombat(sim.state, 0.2, sim.terrain, sim.nav);
+    const walkSpd = sw.currentSpeedMs;
+    expect(walkSpd).toBeGreaterThan(1.0);
+    expect(walkSpd).toBeLessThan(2.0);
+
+    sw.order = { kind: 'charge', x: enemy.x, z: enemy.z, targetRegimentId: enemy.id, run: true };
+    stepCombat(sim.state, 0.2, sim.terrain, sim.nav);
+    expect(sw.currentSpeedMs).toBeGreaterThan(walkSpd * 1.5);
+
+    // 2. Ranged archers out of range: attack with run: true runs toward target, then STOPS in firing range & shoots!
+    const arch = spawnRegiment(sim.state, 0, 'archers', -40, 30, Math.PI * 0.5);
+    const tgt2 = spawnRegiment(sim.state, 1, 'militia', 55, 30, -Math.PI * 0.5);
+    tgt2.holdFire = true;
+    arch.order = { kind: 'attack', x: tgt2.x, z: tgt2.z, targetRegimentId: tgt2.id, run: true };
+
+    // Out of range (95 m > 64 m): runs forward at run speed!
+    stepCombat(sim.state, 0.2, sim.terrain, sim.nav);
+    expect(arch.currentSpeedMs).toBeGreaterThan(2.2);
+
+    // Advance until archers reach firing range -> must stop and fire arrows without charging into melee!
+    let fired = false;
+    for (let i = 0; i < 220; i++) {
+      stepCombat(sim.state, 0.2, sim.terrain, sim.nav);
+      if (sim.state.projectiles.some((p) => p.side === 0)) {
+        fired = true;
+        break;
+      }
+    }
+    expect(fired).toBe(true);
+    expect(Math.hypot(tgt2.x - arch.x, tgt2.z - arch.z)).toBeGreaterThan(30);
+    expect(arch.currentSpeedMs).toBe(0);
+  });
 });

@@ -41,6 +41,8 @@ export interface RegimentOrder {
   readonly targetRegimentId?: number;
   readonly targetBuildingId?: number;
   readonly targetWallId?: number;
+  /** True when the player double-clicked/tapped (or enabled runMode) to sprint/gallop into engagement or firing range. */
+  readonly run?: boolean;
 }
 
 export type CitizenRole = 'worker' | 'builder' | 'carrier' | 'recruit';

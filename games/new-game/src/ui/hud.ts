@@ -1152,12 +1152,15 @@ export class GameHud {
    * silhouettes (square blue / swallowtail red / pennant gold), alive count, morale bar, trouble badges,
    * click-to-select, right-click-to-attack, and an inline Halt button on moving player regiments.
    */
+  private lastEnemyCardClickId = -1;
+  private lastEnemyCardClickMs = 0;
+
   updateRegimentCards(
     state: SimWorldState,
     terrain: TerrainField,
     camera: PerspectiveCamera,
     selectedRegimentIds: ReadonlySet<number>,
-    onAttackEnemy: (reg: RegimentEntity) => void,
+    onAttackEnemy: (reg: RegimentEntity, isDoubleTap: boolean) => void,
   ): void {
     const MAX_CARDS = 48;
     const w = window.innerWidth;
@@ -1210,7 +1213,11 @@ export class GameHud {
           if (reg.side === 0) {
             this.cb.onSelectRegiment(rid, e.shiftKey || this.multiSelectMode, false);
           } else if (this.latestSelectedRegs.size > 0) {
-            onAttackEnemy(reg);
+            const now = performance.now();
+            const isDoubleTap = this.lastEnemyCardClickId === reg.id && now - this.lastEnemyCardClickMs < 480;
+            this.lastEnemyCardClickId = reg.id;
+            this.lastEnemyCardClickMs = now;
+            onAttackEnemy(reg, isDoubleTap);
           }
         });
         el.addEventListener('contextmenu', (e) => {
@@ -1220,7 +1227,11 @@ export class GameHud {
           if (rid === undefined) return;
           const reg = this.latestState?.regiments.find((x) => x.id === rid);
           if (reg && reg.side !== 0 && this.latestSelectedRegs.size > 0) {
-            onAttackEnemy(reg);
+            const now = performance.now();
+            const isDoubleTap = this.lastEnemyCardClickId === reg.id && now - this.lastEnemyCardClickMs < 480;
+            this.lastEnemyCardClickId = reg.id;
+            this.lastEnemyCardClickMs = now;
+            onAttackEnemy(reg, isDoubleTap);
           }
         });
         this.regCardsLayerEl.appendChild(el);
@@ -2021,9 +2032,22 @@ export class GameHud {
       }
     }
 
-    // Persistent Bottom Regiment Cards + Touch Multi-Select Controls
+    // Persistent Bottom Regiment Cards + Touch Multi-Select & Positioning Controls
     this.regStripEl.innerHTML = '';
     const p0Regs = state.regiments.filter((r) => r.side === 0 && countAliveSoldiers(r) > 0);
+    if (selectedRegimentIds.size > 0) {
+      const isPoseNow = this.activeTool?.kind === 'regimentPose';
+      const quickPoseBtn = document.createElement('button');
+      quickPoseBtn.className = `rts-reg-card ${isPoseNow ? 'selected' : ''}`;
+      quickPoseBtn.style.minWidth = '74px';
+      quickPoseBtn.innerHTML = `<div class="rc-top"><span>${s.setPoseBtn}</span></div>`;
+      quickPoseBtn.title = s.setPoseHint;
+      quickPoseBtn.addEventListener('click', () => {
+        this.cb.onSelectTool(isPoseNow ? null : { kind: 'regimentPose' });
+        this.refreshInspector(true);
+      });
+      this.regStripEl.appendChild(quickPoseBtn);
+    }
     if (p0Regs.length >= 2) {
       const multiBtn = document.createElement('button');
       multiBtn.className = `rts-reg-card ${this.multiSelectMode ? 'selected' : ''}`;
@@ -2183,10 +2207,29 @@ export class GameHud {
       header.innerHTML = headHtml;
       this.inspectorEl.appendChild(header);
 
+      if (isPose) {
+        const poseBanner = document.createElement('div');
+        poseBanner.className = 'insp-prod-info';
+        poseBanner.style.display = 'flex';
+        poseBanner.style.alignItems = 'center';
+        poseBanner.style.justifyContent = 'space-between';
+        poseBanner.style.gap = '6px';
+        poseBanner.innerHTML = `<span>⌖ ${s.poseToolHint}</span>`;
+        const cancelPose = document.createElement('button');
+        cancelPose.className = 'insp-btn danger';
+        cancelPose.textContent = `✕ ${s.cancelTool}`;
+        cancelPose.addEventListener('click', () => {
+          this.cb.onSelectTool(null);
+          this.refreshInspector(true);
+        });
+        poseBanner.appendChild(cancelPose);
+        this.inspectorEl.appendChild(poseBanner);
+      }
+
       const actRow = document.createElement('div');
       actRow.className = 'insp-actions';
 
-      // Target Position & Mouse Rotation tool (`⌖ Ustaw pozycję`)
+      // Target Position & Facing Rotation tool (`⌖ Ustaw szyk`)
       const poseBtn = document.createElement('button');
       poseBtn.className = `insp-btn ${isPose ? 'active' : 'btn-primary'}`;
       poseBtn.setAttribute('data-set-pose', '1');
@@ -2194,6 +2237,7 @@ export class GameHud {
       poseBtn.title = s.setPoseHint;
       poseBtn.addEventListener('click', () => {
         this.cb.onSelectTool(isPose ? null : { kind: 'regimentPose' });
+        this.refreshInspector(true);
       });
       actRow.appendChild(poseBtn);
 
