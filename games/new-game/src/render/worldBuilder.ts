@@ -2258,7 +2258,7 @@ export async function buildStage5World(
     unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality);
   }
   onStage?.('preparing world…', 0.94);
-  const combatFx = buildCombatFx(scene);
+  const combatFx = buildCombatFx(scene, quality === 'minimal' || quality === 'veryLow');
   const simRenderer = buildSimWorldRenderer({
     scene,
     terrain,

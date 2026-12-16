@@ -103,7 +103,14 @@ export function watchGraphics(): void {
   watchPrograms();
   window.addEventListener('error', (e) => note(`${e.message} (${e.filename}:${e.lineno})`, true));
   window.addEventListener('unhandledrejection', (e) => note(String((e as PromiseRejectionEvent).reason), true));
-  window.addEventListener('webglcontextlost', () => note('WebGL context lost', true), true);
+  window.addEventListener(
+    'webglcontextlost',
+    () => {
+      contextLost = true;
+      note('WebGL context lost', true);
+    },
+    true,
+  );
 }
 
 /** Persists WebGL2 preference and reloads once with `?gl=1` (used on WebGPU pipeline failure or Device Lost). */
@@ -126,6 +133,16 @@ export function fallBackToWebGL(backend: string): boolean {
   return triggerWebGLFallback();
 }
 
+let contextLost = false;
+
+/** True once any WebGL context of this page was lost (Safari GPU-process reset, iPad memory pressure). */
+export function webglContextLost(): boolean {
+  return contextLost;
+}
+
+/** WeakMap/WeakSet keys must be objects: after a context loss create*() returns null. */
+const isHandle = (v: unknown): v is object => typeof v === 'object' && v !== null;
+
 function watchPrograms(): void {
   if (typeof WebGL2RenderingContext === 'undefined') return;
   const P = WebGL2RenderingContext.prototype;
@@ -137,31 +154,43 @@ function watchPrograms(): void {
   const getProgramParameter = P.getProgramParameter;
 
   P.shaderSource = function (shader: WebGLShader, source: string): void {
-    sources.set(shader, source);
+    try {
+      if (isHandle(shader)) sources.set(shader, source);
+    } catch {
+      // Never break the game
+    }
     shaderSource.call(this, shader, source);
   };
   P.attachShader = function (program: WebGLProgram, shader: WebGLShader): void {
-    const list = attached.get(program) ?? [];
-    list.push(sources.get(shader) ?? '');
-    attached.set(program, list);
+    try {
+      if (isHandle(program)) {
+        const list = attached.get(program) ?? [];
+        list.push((isHandle(shader) ? sources.get(shader) : undefined) ?? '');
+        attached.set(program, list);
+      }
+    } catch {
+      // Never break the game
+    }
     attachShader.call(this, program, shader);
   };
   P.getProgramParameter = function (program: WebGLProgram, name: GLenum): unknown {
     const value: unknown = getProgramParameter.call(this, program, name);
-    if (name === this.LINK_STATUS && value === false && !reported.has(program)) {
-      reported.add(program);
-      try {
+    try {
+      if (name === this.LINK_STATUS && value === false && isHandle(program) && !reported.has(program)) {
+        reported.add(program);
+        const lost = this.isContextLost();
+        if (lost) contextLost = true;
         const [vert = '', frag = ''] = [...(attached.get(program) ?? [])].sort(
           (a, b) => Number(/gl_Position/.test(b)) - Number(/gl_Position/.test(a)),
         );
         const count = (s: string, re: RegExp): number => (s.match(re) ?? []).length;
         note(
-          `WebGL link failed: vertex ${vert.length} chars, ${count(vert, /uniform\s+\w*sampler/g)} samplers, ${count(vert, /^\s*layout\s*\(\s*location[^)]*\)\s*in\s/gm)} attributes, ${count(vert, /^\s*(flat\s+)?out\s/gm)} varyings; fragment ${frag.length} chars, ${count(frag, /uniform\s+\w*sampler/g)} samplers, ${count(frag, /texture\w*\(/g)} texture reads`,
+          `WebGL link failed${lost ? ' (context lost)' : ''}: vertex ${vert.length} chars, ${count(vert, /uniform\s+\w*sampler/g)} samplers, ${count(vert, /^\s*layout\s*\(\s*location[^)]*\)\s*in\s/gm)} attributes, ${count(vert, /^\s*(flat\s+)?out\s/gm)} varyings; fragment ${frag.length} chars, ${count(frag, /uniform\s+\w*sampler/g)} samplers, ${count(frag, /texture\w*\(/g)} texture reads`,
           true,
         );
-      } catch {
-        // Never break the game
       }
+    } catch {
+      // Never break the game
     }
     return value;
   };

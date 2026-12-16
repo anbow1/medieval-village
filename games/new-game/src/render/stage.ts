@@ -49,7 +49,8 @@ import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfx
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
 import { PassTimer } from './perf.ts';
-import { warmAllPipelines } from './warmup.ts';
+import { warmAllPipelines, warmPipelinesInBatches } from './warmup.ts';
+import { webglContextLost } from '../ui/gfxReport.ts';
 
 export interface StageOptions {
   readonly container: HTMLElement;
@@ -321,34 +322,62 @@ export class RenderStage {
     return this.renderScale;
   }
 
-  /** Shares shaders across static instanced meshes and warms every pipeline via one real frame. */
+  /** True when the WebGL context backing this stage is gone (GPU-process reset on Safari/iPad). */
+  isContextLost(): boolean {
+    if (webglContextLost()) return true;
+    const gl = (this.renderer.backend as { gl?: WebGL2RenderingContext }).gl;
+    return gl?.isContextLost?.() === true;
+  }
+
+  /**
+   * Weak presets and Safari's WebGL2 (ANGLE on Metal, which resets its GPU
+   * process when one frame links too many programs) warm up a slice per frame.
+   */
+  private warmUpInBatches(): boolean {
+    if (this.quality === 'minimal' || this.quality === 'veryLow') return true;
+    if (this.backendName !== 'WebGL2') return false;
+    const ua = navigator.userAgent;
+    return /AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|Android/.test(ua);
+  }
+
+  /** Shares shaders across static instanced meshes and warms every pipeline via real frames. */
   async warmUp(): Promise<{ sharedInstances: number }> {
     const sharedInstances = shareStaticInstanceShaders(this.renderer, this.scene);
     // Playbook §11: wait for a real animation frame so PassNode renders and builds every pipeline (with hidden-tab fallback).
-    await new Promise<void>((resolve) => {
-      if (document.hidden) {
-        window.setTimeout(resolve, 16);
-        return;
-      }
-      let settled = false;
-      const done = (): void => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      const tid = window.setTimeout(done, 250);
-      requestAnimationFrame(() => {
-        window.clearTimeout(tid);
-        done();
+    const nextFrame = (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (document.hidden) {
+          window.setTimeout(resolve, 16);
+          return;
+        }
+        let settled = false;
+        const done = (): void => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const tid = window.setTimeout(done, 250);
+        requestAnimationFrame(() => {
+          window.clearTimeout(tid);
+          done();
+        });
       });
-    });
-    warmAllPipelines(this.scene, () => {
+    await nextFrame();
+    const render = (): void => {
       if (this.pipeline) {
         this.pipeline.render();
       } else {
         this.renderer.render(this.scene, this.camera);
       }
-    });
+    };
+    if (this.warmUpInBatches()) {
+      await warmPipelinesInBatches(this.scene, render, this.quality === 'veryLow' ? 6 : 12, nextFrame, () => this.isContextLost());
+    } else {
+      warmAllPipelines(this.scene, render);
+    }
+    if (this.isContextLost()) {
+      throw new Error('WebGL context lost while compiling shaders (GPU reset)');
+    }
     return { sharedInstances };
   }
 

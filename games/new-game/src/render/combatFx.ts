@@ -25,6 +25,7 @@ import {
   InstancedMesh,
   Matrix4,
   MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
   MeshStandardNodeMaterial,
   Quaternion,
   RingGeometry,
@@ -513,14 +514,14 @@ function makeInstanced(
   scene: Scene,
   name: string,
   geo: BufferGeometry,
-  mat: MeshStandardNodeMaterial | MeshBasicNodeMaterial,
+  mat: MeshStandardNodeMaterial | MeshLambertNodeMaterial | MeshBasicNodeMaterial,
   maxCount: number,
   castShadow = false,
 ): InstancedMesh {
   const im = new InstancedMesh(geo, mat, maxCount);
   im.name = name;
   im.castShadow = castShadow;
-  im.receiveShadow = !castShadow && mat instanceof MeshStandardNodeMaterial;
+  im.receiveShadow = !castShadow && !(mat instanceof MeshBasicNodeMaterial);
   im.frustumCulled = false;
   im.instanceMatrix.setUsage(DynamicDrawUsage);
   markStaticInstances(im);
@@ -551,9 +552,14 @@ function finalizeBatch(im: InstancedMesh, count: number): void {
   }
 }
 
-export function buildCombatFx(scene: Scene): CombatFxHandles {
+/**
+ * `lite` (minimal / veryLow presets): banners use a Lambert cloth material. The
+ * PBR + environment-probe build is a ~26k-char fragment shader per banner pool
+ * that iPad Safari (WebGL2 on Metal) failed to link during warm-up.
+ */
+export function buildCombatFx(scene: Scene, lite = false): CombatFxHandles {
   const geos: BufferGeometry[] = [];
-  const mats: (MeshStandardNodeMaterial | MeshBasicNodeMaterial)[] = [];
+  const mats: (MeshStandardNodeMaterial | MeshLambertNodeMaterial | MeshBasicNodeMaterial)[] = [];
 
   // Shared solid PBR material supporting per-instance colour (1 compiled shader family for horses, cannons, crates, arrows, banners!)
   const solidMat = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.16 });
@@ -656,12 +662,14 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
 
   // 7. Realistic Wind-Rippling Heraldic Standards per faction (Side 0 gonfalon, Side 1 swallowtail, Side 2 guidon; cap 64 each)
   const uBannerTime = uniform(0);
-  const bannerMat = new MeshStandardNodeMaterial({
-    color: 0xffffff,
-    roughness: 0.78,
-    metalness: 0.08,
-    side: DoubleSide,
-  });
+  const bannerMat = lite
+    ? new MeshLambertNodeMaterial({ color: 0xffffff, side: DoubleSide })
+    : new MeshStandardNodeMaterial({
+        color: 0xffffff,
+        roughness: 0.78,
+        metalness: 0.08,
+        side: DoubleSide,
+      });
   bannerMat.name = 'MarchlandCombatFxClothBanner';
   {
     const clothInfo = attribute('aCloth', 'vec2');
@@ -707,7 +715,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     geo.setAttribute('aTint', tintAttr);
     geo.setAttribute('aWind', windAttr);
     geos.push(geo);
-    const mesh = makeInstanced(scene, name, geo, bannerMat, 64, true);
+    const mesh = makeInstanced(scene, name, geo, bannerMat, 64, !lite);
     return { mesh, tintAttr, windAttr };
   };
 
