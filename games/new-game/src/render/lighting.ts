@@ -62,6 +62,24 @@ export interface ShadowConfigSummary {
   readonly initialized: boolean;
 }
 
+/**
+ * three r186's CSMShadowNode builds its cascade lookup afresh for every material:
+ * a new `reference('_cascades')` array uniform each time, declared in GLSL under
+ * its own node id. So every lit material compiled a program of its own that only
+ * differed in that name (Low preset: 666 programs at load, 64 distinct ones).
+ * Reusing the first output node keeps the names identical; the shader function
+ * itself is still built per program, since TSL keeps Fn output per builder.
+ */
+function shareCsmShaderNode(csm: CSMShadowNode): void {
+  const node = csm as unknown as { setup: (builder: unknown) => unknown };
+  const baseSetup = node.setup.bind(csm);
+  let shared: unknown = null;
+  node.setup = (builder: unknown): unknown => {
+    shared ??= baseSetup(builder);
+    return shared;
+  };
+}
+
 export class LightingRig {
   readonly sun: DirectionalLight;
   readonly csm: CSMShadowNode | null;
@@ -109,6 +127,7 @@ export class LightingRig {
         },
       });
       this.csm.fade = true;
+      shareCsmShaderNode(this.csm);
       this.sun.shadow.shadowNode = this.csm;
     } else {
       this.sun.castShadow = false;

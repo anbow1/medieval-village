@@ -812,6 +812,23 @@ function buildCapturePointMarkers(
 }
 
 /** Helper building a multi-LOD GPU InstancedMesh batch (trees, mossy rocks, walls, cannons, repeated buildings). */
+/**
+ * One impostor material per billboard texture: a material per chunk gave every
+ * tree chunk its own shader build (48 extra programs on a 4×4 chunk map).
+ */
+const impostorMatByTex = new WeakMap<Texture, MeshStandardNodeMaterial>();
+
+/**
+ * Re-uploads only the instances in use. Tree batches are marked static (see
+ * shareStaticInstanceShaders) so their matrices come as an attribute sized past
+ * the uniform-buffer limit; without a range every LOD swap would upload all of it.
+ */
+function uploadInstances(m: InstancedMesh): void {
+  m.instanceMatrix.clearUpdateRanges();
+  m.instanceMatrix.addUpdateRange(0, Math.max(1, m.count) * 16);
+  m.instanceMatrix.needsUpdate = true;
+}
+
 function createMultiLodBatch(
   scene: Scene,
   namePrefix: string,
@@ -852,6 +869,7 @@ function createMultiLodBatch(
       im.setMatrixAt(0, ZERO_MATRIX);
       im.count = 1;
       im.instanceMatrix.needsUpdate = true;
+      markStaticInstances(im);
       scene.add(im);
       lodBuckets[li]!.push(im);
     }
@@ -872,14 +890,18 @@ function createMultiLodBatch(
     }
     impUv.needsUpdate = true;
     impostorGeo.translate(0, ih * 0.5 - sink, 0);
-    impostorMat = new MeshStandardNodeMaterial({
-      map: tpl.impostorTex,
-      alphaTest: 0.45,
-      roughness: 0.94,
-      metalness: 0.0,
-      side: DoubleSide,
-    });
-    impostorMat.name = `${namePrefix}_impostorMat`;
+    impostorMat = impostorMatByTex.get(tpl.impostorTex) ?? null;
+    if (!impostorMat) {
+      impostorMat = new MeshStandardNodeMaterial({
+        map: tpl.impostorTex,
+        alphaTest: 0.45,
+        roughness: 0.94,
+        metalness: 0.0,
+        side: DoubleSide,
+      });
+      impostorMat.name = `${namePrefix.replace(/_-?\d+:-?\d+$/, '')}_impostorMat`;
+      impostorMatByTex.set(tpl.impostorTex, impostorMat);
+    }
     impostorMesh = new InstancedMesh(impostorGeo, impostorMat, maxC);
     impostorMesh.name = `${namePrefix}_impostors`;
     impostorMesh.castShadow = false;
@@ -888,6 +910,7 @@ function createMultiLodBatch(
     impostorMesh.setMatrixAt(0, ZERO_MATRIX);
     impostorMesh.count = 1;
     impostorMesh.instanceMatrix.needsUpdate = true;
+    markStaticInstances(impostorMesh);
     scene.add(impostorMesh);
   }
 
@@ -903,6 +926,7 @@ function createMultiLodBatch(
     shadowMesh.setMatrixAt(0, ZERO_MATRIX);
     shadowMesh.count = 1;
     shadowMesh.instanceMatrix.needsUpdate = true;
+    markStaticInstances(shadowMesh);
     scene.add(shadowMesh);
   }
 
@@ -2174,7 +2198,7 @@ export async function buildStage5World(
               m.count = c[li]!;
               m.visible = true;
             }
-            m.instanceMatrix.needsUpdate = true;
+            uploadInstances(m);
           }
         }
         if (batch.impostorMesh) {
@@ -2186,7 +2210,7 @@ export async function buildStage5World(
             batch.impostorMesh.count = impCount;
             batch.impostorMesh.visible = true;
           }
-          batch.impostorMesh.instanceMatrix.needsUpdate = true;
+          uploadInstances(batch.impostorMesh);
         }
         if (batch.shadowMesh) {
           if (shCount === 0) {
@@ -2197,7 +2221,7 @@ export async function buildStage5World(
             batch.shadowMesh.count = shCount;
             batch.shadowMesh.visible = true;
           }
-          batch.shadowMesh.instanceMatrix.needsUpdate = true;
+          uploadInstances(batch.shadowMesh);
         }
       }
     }

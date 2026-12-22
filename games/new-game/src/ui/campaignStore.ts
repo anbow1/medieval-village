@@ -104,3 +104,29 @@ export function loadGameFromSlot(slot: 1 | 2 | 3): string | null {
     return null;
   }
 }
+
+const KEY_RECOVERY = 'marchland.recovery';
+
+/** Snapshot written when the GPU context is lost mid-match, so the reload can resume where play stopped. */
+export function saveRecoverySnapshot(snapshotJson: string, mapId: string): boolean {
+  try {
+    localStorage.setItem(KEY_RECOVERY, JSON.stringify({ at: Date.now(), mapId, snapshotJson }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Returns (and clears) a recovery snapshot for `mapId` written in the last 30 minutes. */
+export function takeRecoverySnapshot(mapId: string): string | null {
+  try {
+    const raw = localStorage.getItem(KEY_RECOVERY);
+    localStorage.removeItem(KEY_RECOVERY);
+    if (!raw) return null;
+    const rec = JSON.parse(raw) as { at: number; mapId: string; snapshotJson: string };
+    if (rec.mapId !== mapId || Date.now() - rec.at > 30 * 60_000) return null;
+    return rec.snapshotJson;
+  } catch {
+    return null;
+  }
+}
