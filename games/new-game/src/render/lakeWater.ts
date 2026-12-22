@@ -19,6 +19,7 @@ import {
   RedFormat,
   RepeatWrapping,
   UnsignedByteType,
+  type Node,
 } from 'three/webgpu';
 import {
   attribute,
@@ -49,6 +50,21 @@ import {
 import type { QualityPreset } from '../config.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import { buildFullSkyNodeForWater, type PhysicalSkyUniforms } from './sky.ts';
+
+/** The line of foam where water meets the bank: from this depth to that one (m), and how white it gets. */
+const FOAM_FROM_M = 0.02;
+const FOAM_FULL_M = 0.09;
+const FOAM_GONE_M = 0.34;
+const FOAM_SHARE = 0.26;
+
+/** Foam and scum gathered along the bank: a broken line that the ripples (`lap`, about -0.06..0.06 m) push to and fro. */
+function shoreFoam(depth: Node<'float'>, lap: Node<'float'>, broken: Node<'float'>): Node<'float'> {
+  const d = depth.add(lap);
+  const band = smoothstep(float(FOAM_FROM_M), float(FOAM_FULL_M), d).mul(
+    float(1.0).sub(smoothstep(float(FOAM_FULL_M), float(FOAM_GONE_M), d)),
+  );
+  return band.mul(broken).mul(FOAM_SHARE);
+}
 
 export interface LakeWaterHandles {
   readonly mesh: Mesh;
@@ -229,6 +245,8 @@ export function buildLakeWater(
     // Distance-adapted roughness keeps sun glints crisp up close and silky from afar
     mat.roughnessNode = float(0.045).add(a.mul(0.06)).add(smoothstep(float(35.0), float(260.0), dist).mul(0.12));
 
+    const foam = shoreFoam(depth, a.sub(0.5).mul(0.12), smoothstep(float(0.42), float(0.62), b.mul(0.55).add(c.mul(0.45))));
+
     if (useRefraction) {
       // 4-tap depth-softened underwater refraction of the real terrain bed & wading soldiers behind the surface!
       const distortion = N.xz.mul(0.036).mul(smoothstep(float(0.0), float(0.8), safeDepth)).div(dist.mul(0.02).add(1.0));
@@ -240,15 +258,15 @@ export function buildLakeWater(
         .add(viewportSharedTexture(seen.add(vec2(spread.mul(0.4), spread.negate()))).rgb)
         .mul(0.25);
 
-      mat.colorNode = vec3(0.0);
-      mat.emissiveNode = behind.mul(transmittance).add(scatter).mul(float(1.0).sub(fresnel));
+      mat.colorNode = vec3(foam);
+      mat.emissiveNode = behind.mul(transmittance).add(scatter).mul(float(1.0).sub(fresnel)).mul(float(1.0).sub(foam));
       mat.opacityNode = smoothstep(float(0.0), float(0.07), depth);
     } else {
       // Low preset: physical PMREM reflections + shadows on water without viewportSharedTexture copy
       const bounceRgb = skyUniforms.uGroundBounceColor.rgb;
       const bedCol = bounceRgb.mul(vec3(0.58, 0.54, 0.38)).mul(transmittance);
-      mat.colorNode = vec3(0.01, 0.03, 0.035);
-      mat.emissiveNode = bedCol.add(scatter).mul(float(1.0).sub(fresnel));
+      mat.colorNode = vec3(0.01, 0.03, 0.035).add(foam);
+      mat.emissiveNode = bedCol.add(scatter).mul(float(1.0).sub(fresnel)).mul(float(1.0).sub(foam));
       mat.opacityNode = clamp(
         smoothstep(float(0.0), float(0.10), depth).mul(mix(float(0.74), float(0.95), smoothstep(float(0.08), float(0.65), safeDepth))),
         0.0,
@@ -329,7 +347,15 @@ export function buildLakeWater(
   const reflWeight = clamp(fresnel.mul(1.3).add(0.18).mul(smoothstep(float(0.02), float(0.32), safeDepth)), 0.06, 0.96);
   const finalColor = mix(waterBody, reflection, reflWeight);
 
-  mat.colorNode = vec3(finalColor);
+  // The bank's foam, lit about as white cloth in the open is (the ground bounce is the light on soil of 0.29).
+  // Slower, broader waves than the glints' break the line up: these presets have no noise texture for it.
+  const patches = sin(wp.x.mul(0.83).add(wp.z.mul(0.37)).add(sin(wp.z.mul(0.61)).mul(1.7)))
+    .add(sin(wp.z.mul(1.27).sub(wp.x.mul(0.71)).add(sin(wp.x.mul(0.9)).mul(1.3))))
+    .add(w3.mul(0.35));
+  const foam = shoreFoam(depth, w1.mul(0.03).add(w2.mul(0.03)), smoothstep(float(-0.2), float(0.7), patches));
+  const foamLit = vec3(bounceRgb.g.mul(3.2));
+
+  mat.colorNode = mix(vec3(finalColor), foamLit, foam);
   mat.opacityNode = clamp(shoreAlpha.mul(mix(float(0.76), float(0.96), smoothstep(float(0.08), float(0.65), safeDepth))), 0.0, 0.96);
 
   const mesh = new Mesh(geo, mat);

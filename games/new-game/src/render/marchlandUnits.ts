@@ -17,24 +17,30 @@ import {
   Euler,
   Float32BufferAttribute,
   FloatType,
-  Frustum,
   InstancedBufferAttribute,
+  InstancedBufferGeometry,
   InstancedMesh,
   InterleavedBuffer,
   InterleavedBufferAttribute,
   Matrix4,
+  Mesh,
   MeshStandardNodeMaterial,
   NearestFilter,
   Quaternion,
   RGBAFormat,
-  Sphere,
   Vector3,
+  type Material,
   type Node,
+  type NodeBuilder,
   type Scene,
 } from 'three/webgpu';
-import { abs, attribute, cos, float, Fn, int, ivec2, max, min, mix, normalLocal, sin, textureLoad, vec3, vec4 } from 'three/tsl';
+import { abs, attribute, cos, float, Fn, int, ivec2, max, min, mix, normalLocal, positionPrevious, sin, textureLoad, vec3, vec4 } from 'three/tsl';
 import { BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId, type GoodId, type QualityPreset, type UnitTypeId } from '../config.ts';
-import type { RegimentEntity, SimWorldState, SoldierEntity } from '../sim/types.ts';
+import type { BuildingEntity, RegimentEntity, SimWorldState, SoldierEntity } from '../sim/types.ts';
+import { clusteredIndex } from './farGeometry.ts';
+import type { YardSpot } from './yardSpots.ts';
+import { sendInstances, sendUsed } from './instancing.ts';
+import { ViewCull } from './viewCull.ts';
 
 interface ClipSpec {
   readonly name: string;
@@ -84,12 +90,31 @@ interface Clip {
   readonly lower?: boolean;
 }
 
-interface SkinnedUnitPool {
-  readonly mesh: InstancedMesh;
+/**
+ * One draw call of figures. The shader does the whole placement itself (limbs, the fall, the turn, the place),
+ * so this is a plain mesh over an instanced geometry: an InstancedMesh would add a buffer of identity matrices
+ * that three declares under the mesh's own name, and with it a shader build per figure.
+ */
+interface FigureList {
+  readonly mesh: Mesh<InstancedBufferGeometry, Material>;
+  /** Per figure: x, y, z and the way he faces. */
   readonly place: InstancedBufferAttribute;
   readonly anim: InstancedBufferAttribute;
   readonly side: InstancedBufferAttribute;
-  readonly frame: InstancedBufferAttribute;
+  readonly frame: InstancedBufferAttribute | null;
+  readonly capacity: number;
+  /** How many were written this frame. */
+  count: number;
+}
+
+/** A kind of figure: the whole one, and the same men seen from far off on far fewer triangles (farGeometry.ts). */
+interface FigureKind extends FigureList {
+  readonly far: FigureList | null;
+  /** The size of the far figure's cubes (m). */
+  readonly farCellM: number;
+}
+
+interface SkinnedUnitPool extends FigureKind {
   readonly boneTex: DataTexture;
   readonly material: MeshStandardNodeMaterial;
   readonly fps: number;
@@ -108,11 +133,7 @@ interface SkinnedUnitPool {
   readonly mounted: boolean;
 }
 
-interface EnginePool {
-  readonly mesh: InstancedMesh;
-  readonly place: InstancedBufferAttribute;
-  readonly anim: InstancedBufferAttribute;
-  readonly side: InstancedBufferAttribute;
+interface EnginePool extends FigureKind {
   readonly material: MeshStandardNodeMaterial;
   readonly size: readonly number[];
 }
@@ -131,16 +152,22 @@ interface FolkClips {
   readonly harvest: Clip;
 }
 
-interface FolkPool {
-  readonly mesh: InstancedMesh;
-  readonly place: InstancedBufferAttribute;
-  readonly side: InstancedBufferAttribute;
-  readonly frame: InstancedBufferAttribute;
+interface FolkPool extends FigureKind {
   readonly boneTex: DataTexture;
   readonly material: MeshStandardNodeMaterial;
   readonly clips: FolkClips;
   readonly ownsResources?: boolean;
-  count: number;
+}
+
+/** What stands in the stable's paddock and in the sty's pen (x, z, radius, in the models' own metres). */
+const PADDOCK_CLEAR: readonly (readonly [number, number, number])[] = [[3.0, 0.6, 1.4], [-3.0, -0.2, 1.2]];
+const PEN_CLEAR: readonly (readonly [number, number, number])[] = [[2.8, 0.2, 1.1], [-3.4, -1.0, 0.9]];
+
+/** What the figures and the goods need to know of the buildings' models (simRenderer.ts knows them). */
+export interface Yards {
+  readonly goodsSpots: (b: BuildingEntity) => readonly YardSpot[];
+  readonly scaleOf: (b: BuildingEntity) => number;
+  readonly floorOf: (b: BuildingEntity) => number;
 }
 
 export interface MarchlandUnitsHandles {
@@ -148,8 +175,8 @@ export interface MarchlandUnitsHandles {
     state: SimWorldState,
     heightAt: (x: number, z: number) => number,
     simClockS: number,
-    cullFrustum?: Frustum | null,
-    cameraPos?: Vector3 | null,
+    cull: ViewCull,
+    yards: Yards,
   ) => void;
   readonly dispose: () => void;
 }
@@ -172,7 +199,16 @@ const GALLOP_CYCLE_M = 3.0;
 const AT_EASE_AFTER_S = 5.0;
 const HOLD_AFTER_SHOT = 0.3;
 const RECOIL_S = 1.6;
-const IDENTITY_MAT = new Matrix4();
+/** The cubes a far figure's vertices are gathered in (m): a man's or a gun's, a rider's; and how small on the screen (px) a cube is when the far figure takes over. */
+const FAR_CELL_M = 0.1;
+const FAR_CELL_MOUNTED_M = 0.14;
+const FAR_CELL_PX = 1.4;
+/** Figures simpler than this (triangles) are drawn as they are from any distance. */
+const FAR_WORTH_TRIANGLES = 1500;
+/** How far a figure reaches from where it stands (m), for leaving out whoever is off screen. */
+const REACH_FOOT_M = 3;
+const REACH_ENGINE_M = 3.5;
+const REACH_PROP_M = 2.5;
 const ZERO_MAT = new Matrix4().makeScale(0, 0, 0);
 const TEMP_MAT = new Matrix4();
 const TEMP_POS = new Vector3();
@@ -372,6 +408,10 @@ function teamColourNode(side: Node<'float'>): Node<'vec3'> {
   return mix(first, vec3(t2.r, t2.g, t2.b), max(side.sub(1), float(0)));
 }
 
+/** Whether this build writes motion vectors (three r186's own check, missing from its types). */
+const movesInVelocity = (builder: NodeBuilder): boolean =>
+  (builder as unknown as { needsPreviousData: () => boolean }).needsPreviousData();
+
 function createSkinnedMaterial(bones: DataTexture, mounted = false): MeshStandardNodeMaterial {
   const m = new MeshStandardNodeMaterial({
     name: mounted ? 'MarchlandSkinnedHorseman' : 'MarchlandSkinnedFootman',
@@ -407,7 +447,7 @@ function createSkinnedMaterial(bones: DataTexture, mounted = false): MeshStandar
     return vec3(fallen.x.mul(cy).add(fallen.z.mul(sy)), fallen.y, fallen.z.mul(cy).sub(fallen.x.mul(sy)));
   };
 
-  m.positionNode = Fn(() => {
+  m.positionNode = Fn((builder: NodeBuilder) => {
     const p = skinned(vec3(attribute('position', 'vec3')), 1);
     const angle = part.z.mul(sin(anim.x)).mul(anim.y).mul(WALK_SWING_RAD).add(part.w.mul(anim.z));
     const c = cos(angle);
@@ -418,7 +458,11 @@ function createSkinnedMaterial(bones: DataTexture, mounted = false): MeshStandar
     const swung = vec3(p.x, part.x.add(ry.mul(c)).add(rz.mul(s)).add(bob), part.y.sub(ry.mul(s)).add(rz.mul(c)));
     const sn = skinned(vec3(attribute('normal', 'vec3')), 0).add(vec3(0, 1e-5, 0)).normalize();
     normalLocal.assign(pose(sn));
-    return pose(swung).add(place.xyz);
+    const placed = pose(swung).add(place.xyz).toVar();
+    // For the temporal AA's motion vectors: without this last frame's place is the model's own, at the map's middle,
+    // and the figures get no anti-aliasing at all.
+    if (movesInVelocity(builder)) positionPrevious.assign(placed);
+    return placed;
   })();
   m.colorNode = mix(attribute('color', 'vec3'), teamColourNode(side), surface.z);
   m.metalnessNode = surface.x;
@@ -438,14 +482,74 @@ function createStaticUnitMaterial(): MeshStandardNodeMaterial {
     return vec3(v.x.mul(cy).add(v.z.mul(sy)), v.y, v.z.mul(cy).sub(v.x.mul(sy)));
   };
 
-  m.positionNode = Fn(() => {
+  m.positionNode = Fn((builder: NodeBuilder) => {
     normalLocal.assign(turn(vec3(attribute('normal', 'vec3')).add(vec3(0, 1e-5, 0)).normalize()));
-    return turn(vec3(attribute('position', 'vec3'))).add(place.xyz);
+    const placed = turn(vec3(attribute('position', 'vec3'))).add(place.xyz).toVar();
+    if (movesInVelocity(builder)) positionPrevious.assign(placed);
+    return placed;
   })();
   m.colorNode = mix(attribute('color', 'vec3'), teamColourNode(side), surface.z);
   m.metalnessNode = surface.x;
   m.roughnessNode = max(surface.y, surface.x.mul(0.52));
   return m;
+}
+
+/** A list of figures over the vertices `near` holds, drawn by `index` (or `near`'s own). */
+function figureList(
+  scene: Scene,
+  name: string,
+  near: BufferGeometry,
+  index: BufferAttribute | null,
+  material: Material,
+  capacity: number,
+  withFrame: boolean,
+): FigureList {
+  const g = new InstancedBufferGeometry();
+  for (const [key, attr] of Object.entries(near.attributes)) g.setAttribute(key, attr);
+  g.setIndex(index);
+  g.boundingSphere = near.boundingSphere;
+  const list = (size: number): InstancedBufferAttribute => {
+    const a = new InstancedBufferAttribute(new Float32Array(capacity * size), size);
+    a.setUsage(DynamicDrawUsage);
+    return a;
+  };
+  const place = list(4);
+  const anim = list(4);
+  const side = list(1);
+  const frame = withFrame ? list(1) : null;
+  g.setAttribute('aPlace', place);
+  g.setAttribute('aAnim', anim);
+  g.setAttribute('aSide', side);
+  if (frame) g.setAttribute('aFrame', frame);
+  // Parked underground with one instance, so its shader compiles in the warm-up
+  place.setXYZW(0, 0, -500, 0, 0);
+  g.instanceCount = 1;
+  const mesh = new Mesh(g, material);
+  mesh.name = name;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+  return { mesh, place, anim, side, frame, capacity, count: 0 };
+}
+
+/** The near list of a kind of figure and, where its triangles are worth sparing, the far one over the same vertices. */
+function figureKind(
+  scene: Scene,
+  name: string,
+  g: BufferGeometry,
+  material: Material,
+  capacity: number,
+  withFrame: boolean,
+  farCellM: number,
+): FigureKind {
+  const near = figureList(scene, name, g, g.index, material, capacity, withFrame);
+  const corners = g.index?.count ?? g.getAttribute('position').count;
+  const far =
+    corners / 3 >= FAR_WORTH_TRIANGLES
+      ? figureList(scene, `${name}_far`, g, clusteredIndex(g, farCellM), material, capacity, withFrame)
+      : null;
+  return { ...near, far, farCellM };
 }
 
 interface RawVertBuf {
@@ -1363,36 +1467,13 @@ function buildMountedPool(
   g.setIndex(new BufferAttribute(index, 1));
   g.computeBoundingSphere();
 
-  const place = new InstancedBufferAttribute(new Float32Array(UNIT_CAP * 4), 4);
-  const anim = new InstancedBufferAttribute(new Float32Array(UNIT_CAP * 4), 4);
-  const side = new InstancedBufferAttribute(new Float32Array(UNIT_CAP), 1);
-  const frame = new InstancedBufferAttribute(new Float32Array(UNIT_CAP), 1);
-  for (const attr of [place, anim, side, frame]) attr.setUsage(DynamicDrawUsage);
-  g.setAttribute('aPlace', place);
-  g.setAttribute('aAnim', anim);
-  g.setAttribute('aSide', side);
-  g.setAttribute('aFrame', frame);
-
   const boneTex = createBoneTexture(withRiderBone(horse, walk, gallop));
   const material = createSkinnedMaterial(boneTex, true);
-  const mesh = new InstancedMesh(g, material, UNIT_CAP);
-  mesh.name = name;
-  for (let i = 0; i < UNIT_CAP; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
-  // Pre-warm with count = 1 parked underground so GPU pipeline compiles during warmUp()
-  place.setXYZW(0, 0, -500, 0, 0);
-  mesh.count = 1;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  const lists = figureKind(scene, name, g, material, UNIT_CAP, true, FAR_CELL_MOUNTED_M);
 
   const fallClip = named('fall');
   return {
-    mesh,
-    place,
-    anim,
-    side,
-    frame,
+    ...lists,
     boneTex,
     material,
     fps: idle.fps,
@@ -1504,34 +1585,12 @@ function buildRiggedFootPool(
   g.setIndex(new BufferAttribute(index, 1));
   g.computeBoundingSphere();
 
-  const place = new InstancedBufferAttribute(new Float32Array(UNIT_CAP * 4), 4);
-  const anim = new InstancedBufferAttribute(new Float32Array(UNIT_CAP * 4), 4);
-  const side = new InstancedBufferAttribute(new Float32Array(UNIT_CAP), 1);
-  const frame = new InstancedBufferAttribute(new Float32Array(UNIT_CAP), 1);
-  for (const attr of [place, anim, side, frame]) attr.setUsage(DynamicDrawUsage);
-  g.setAttribute('aPlace', place);
-  g.setAttribute('aAnim', anim);
-  g.setAttribute('aSide', side);
-  g.setAttribute('aFrame', frame);
-
   const boneTex = createBoneTexture(model);
   const material = createSkinnedMaterial(boneTex, false);
-  const mesh = new InstancedMesh(g, material, UNIT_CAP);
-  mesh.name = name;
-  for (let i = 0; i < UNIT_CAP; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
-  place.setXYZW(0, 0, -500, 0, 0);
-  mesh.count = 1;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  const lists = figureKind(scene, name, g, material, UNIT_CAP, true, FAR_CELL_M);
 
   return {
-    mesh,
-    place,
-    anim,
-    side,
-    frame,
+    ...lists,
     boneTex,
     material,
     fps: strike.fps,
@@ -1592,26 +1651,10 @@ function buildEnginePool(scene: Scene, name: string, model: PropModel): EnginePo
   ]);
   g.computeBoundingSphere();
 
-  const place = new InstancedBufferAttribute(new Float32Array(48 * 4), 4);
-  const anim = new InstancedBufferAttribute(new Float32Array(48 * 4), 4);
-  const side = new InstancedBufferAttribute(new Float32Array(48), 1);
-  for (const attr of [place, anim, side]) attr.setUsage(DynamicDrawUsage);
-  g.setAttribute('aPlace', place);
-  g.setAttribute('aAnim', anim);
-  g.setAttribute('aSide', side);
-
   const material = createStaticUnitMaterial();
-  const mesh = new InstancedMesh(g, material, 48);
-  mesh.name = name;
-  for (let i = 0; i < 48; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
-  place.setXYZW(0, 0, -500, 0, 0);
-  mesh.count = 1;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  const lists = figureKind(scene, name, g, material, 48, false, FAR_CELL_M);
 
-  return { mesh, place, anim, side, material, size: model.size };
+  return { ...lists, material, size: model.size };
 }
 
 function buildFolkPool(
@@ -1660,29 +1703,11 @@ function buildFolkPool(
   g.setIndex(model.triangles);
   g.computeBoundingSphere();
 
-  const place = new InstancedBufferAttribute(new Float32Array(FOLK_CAP * 4), 4);
-  const anim = new InstancedBufferAttribute(new Float32Array(FOLK_CAP * 4), 4);
-  const side = new InstancedBufferAttribute(new Float32Array(FOLK_CAP), 1);
-  const frame = new InstancedBufferAttribute(new Float32Array(FOLK_CAP), 1);
-  for (const attr of [place, anim, side, frame]) attr.setUsage(DynamicDrawUsage);
-  g.setAttribute('aPlace', place);
-  g.setAttribute('aAnim', anim);
-  g.setAttribute('aSide', side);
-  g.setAttribute('aFrame', frame);
-
   const boneTex = shared ? shared.boneTex : createBoneTexture(model);
   const material = shared ? shared.material : createSkinnedMaterial(boneTex, false);
-  const mesh = new InstancedMesh(g, material, FOLK_CAP);
-  mesh.name = name;
-  for (let i = 0; i < FOLK_CAP; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
-  place.setXYZW(0, 0, -500, 0, 0);
-  mesh.count = 1;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  const lists = figureKind(scene, name, g, material, FOLK_CAP, true, FAR_CELL_M);
 
-  return { mesh, place, side, frame, boneTex, material, clips, ownsResources: !shared, count: 0 };
+  return { ...lists, boneTex, material, clips, ownsResources: !shared };
 }
 
 function buildPropMesh(
@@ -1796,34 +1821,12 @@ function buildDraftHorsePool(scene: Scene, horse: RiggedModel): SkinnedUnitPool 
   g.computeBoundingSphere();
 
   const horseCap = CART_CAP + 64;
-  const place = new InstancedBufferAttribute(new Float32Array(horseCap * 4), 4);
-  const anim = new InstancedBufferAttribute(new Float32Array(horseCap * 4), 4);
-  const side = new InstancedBufferAttribute(new Float32Array(horseCap), 1);
-  const frame = new InstancedBufferAttribute(new Float32Array(horseCap), 1);
-  for (const attr of [place, anim, side, frame]) attr.setUsage(DynamicDrawUsage);
-  g.setAttribute('aPlace', place);
-  g.setAttribute('aAnim', anim);
-  g.setAttribute('aSide', side);
-  g.setAttribute('aFrame', frame);
-
   const boneTex = createBoneTexture(horse);
   const material = createSkinnedMaterial(boneTex, true);
-  const mesh = new InstancedMesh(g, material, horseCap);
-  mesh.name = 'MarchlandDraftAndPaddockHorses';
-  for (let i = 0; i < horseCap; i++) mesh.setMatrixAt(i, IDENTITY_MAT);
-  place.setXYZW(0, 0, -500, 0, 0);
-  mesh.count = 1;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  scene.add(mesh);
+  const lists = figureKind(scene, 'MarchlandDraftAndPaddockHorses', g, material, horseCap, true, FAR_CELL_MOUNTED_M);
 
   return {
-    mesh,
-    place,
-    anim,
-    side,
-    frame,
+    ...lists,
     boneTex,
     material,
     fps: idle.fps,
@@ -2199,34 +2202,51 @@ export async function buildMarchlandUnits(
     return pool.shield ? pool.guard : pool.reach;
   };
 
-  const cullSphere = new Sphere();
-  const isVisibleAt = (
-    cullFrustum: Frustum | null | undefined,
-    cameraPos: Vector3 | null | undefined,
-    x: number,
-    y: number,
-    z: number,
-    radiusM: number,
-    maxDistM: number,
-  ): boolean => {
-    if (!cullFrustum) return true;
-    if (cameraPos) {
-      const dx = x - cameraPos.x;
-      const dy = y - cameraPos.y;
-      const dz = z - cameraPos.z;
-      if (dx * dx + dy * dy + dz * dz > maxDistM * maxDistM) return false;
+  /** The list a figure standing here goes on (the near or the far one), with room for it; null when there is none left. */
+  const listFor = (kind: FigureKind, cull: ViewCull, x: number, y: number, z: number): FigureList | null => {
+    const list = kind.far && cull.distanceSq(x, y, z) > cull.smallFromSq(kind.farCellM, FAR_CELL_PX) ? kind.far : kind;
+    return list.count < list.capacity ? list : null;
+  };
+
+  /** Writes one figure into the next slot of a list. */
+  const put = (list: FigureList, x: number, y: number, z: number, yawRad: number, side: number, frame: number): number => {
+    const i = list.count++;
+    list.place.setXYZW(i, x, y, z, yawRad);
+    (list.side.array as Float32Array)[i] = side;
+    if (list.frame) (list.frame.array as Float32Array)[i] = frame;
+    return i;
+  };
+
+  const clearLists = (kind: FigureKind): void => {
+    kind.count = 0;
+    if (kind.far) kind.far.count = 0;
+  };
+
+  /** Hands the lists written this frame to the GPU; one with nobody on it is not drawn. */
+  const sendLists = (kind: FigureKind, posed: boolean): void => {
+    for (const list of kind.far ? [kind, kind.far] : [kind]) {
+      list.mesh.visible = list.count > 0;
+      if (list.count === 0) continue;
+      list.mesh.geometry.instanceCount = list.count;
+      sendUsed(list.count, list.place, list.side);
+      if (posed) sendUsed(list.count, list.anim);
+      if (list.frame) sendUsed(list.count, list.frame);
     }
-    cullSphere.center.set(x, y + 1.0, z);
-    cullSphere.radius = radiusM;
-    return cullFrustum.intersectsSphere(cullSphere);
+  };
+
+  const sendProps = (mesh: InstancedMesh, count: number): void => {
+    mesh.visible = count > 0;
+    if (count === 0) return;
+    mesh.count = count;
+    sendInstances(mesh);
   };
 
   const syncFromSim = (
     state: SimWorldState,
     heightAt: (x: number, z: number) => number,
     simClockS: number,
-    cullFrustum?: Frustum | null,
-    cameraPos?: Vector3 | null,
+    cull: ViewCull,
+    yards: Yards,
   ): void => {
     // Reset motion trackers cleanly if a new match/snapshot loaded (clock jumped backwards)
     if (simClockS < lastSyncClockS - 0.5) {
@@ -2244,23 +2264,14 @@ export async function buildMarchlandUnits(
     }
 
     // 1. Soldiers & Cavalry
-    const unitCounts = new Map<UnitTypeId, number>();
-    for (const k of unitPools.keys()) unitCounts.set(k, 0);
-    const engineCounts: Record<EngineKind, number> = {
-      cannon: 0,
-      mortar: 0,
-      falconet: 0,
-      culverin: 0,
-      horsegun: 0,
-      fieldgun: 0,
-    };
+    for (const pool of unitPools.values()) clearLists(pool);
+    for (const ep of engines.values()) clearLists(ep);
 
     const bldById = new Map<number, BuildingTypeId>();
     for (const b of state.buildings) bldById.set(b.id, b.type);
 
     for (const reg of state.regiments) {
       if (reg.garrisonedInBuildingId !== null) continue;
-      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, reg.x, heightAt(reg.x, reg.z), reg.z, 24.0, 265.0)) continue;
       const def = UNIT_DEFS[reg.unitType];
 
       if (def.unitClass === 'siege') {
@@ -2275,14 +2286,10 @@ export async function buildMarchlandUnits(
         const eKey = resolveEngine();
         const ep = engines.get(eKey);
         if (!ep) continue;
-        const pArr = ep.place.array as Float32Array;
-        const sArr = ep.side.array as Float32Array;
         // Limbered horse-drawn guns travel trail-first (flipped 180° relative to firing orientation)
         const limberYawOff = reg.limbered && (def.teamHorses ?? 0) > 0 ? 0 : Math.PI;
         for (const s of reg.soldiers) {
           if (!s.alive) continue;
-          const idx = engineCounts[eKey];
-          if (idx >= 48) break;
           const trKey = reg.id * 64 + s.slotIndex;
           updateTracker(soldierMotion, trKey, s.x, s.z, reg.currentSpeedMs, simClockS, 0.14, 0.06);
           const sinceAtk = s.sinceAttackS ?? 99;
@@ -2294,13 +2301,9 @@ export async function buildMarchlandUnits(
           const gx = s.x - Math.sin(s.yawRad) * back;
           const gz = s.z - Math.cos(s.yawRad) * back;
           const gy = heightAt(gx, gz);
-          if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, gx, gy, gz, 5.5, 260.0)) continue;
-          pArr[idx * 4] = gx;
-          pArr[idx * 4 + 1] = gy;
-          pArr[idx * 4 + 2] = gz;
-          pArr[idx * 4 + 3] = s.yawRad + limberYawOff;
-          sArr[idx] = reg.side;
-          engineCounts[eKey] = idx + 1;
+          if (!cull.within(gx, gy + 1, gz, REACH_ENGINE_M, 260)) continue;
+          const list = listFor(ep, cull, gx, gy, gz);
+          if (list) put(list, gx, gy, gz, s.yawRad + limberYawOff, reg.side, 0);
         }
         continue;
       }
@@ -2310,19 +2313,11 @@ export async function buildMarchlandUnits(
         reg.unitType === 'dragoons' && reg.dismounted && unitPools.has('musketeers') ? 'musketeers' : reg.unitType;
       const pool = unitPools.get(visualUnitType);
       if (!pool) continue;
-      const pArr = pool.place.array as Float32Array;
-      const aArr = pool.anim.array as Float32Array;
-      const sArr = pool.side.array as Float32Array;
-      const fArr = pool.frame.array as Float32Array;
-
       for (const s of reg.soldiers) {
         const deadS = s.deadS ?? 0;
         if (!s.alive && deadS >= BODY_SECONDS) continue;
-        const idx = unitCounts.get(visualUnitType) ?? 0;
-        if (idx >= UNIT_CAP) break;
 
         let y = heightAt(s.x, s.z);
-        if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, s.x, y, s.z, 4.5, 220.0)) continue;
         let fall = 0;
         if (!s.alive) {
           if (pool.deaths.length === 0) fall = Math.min(1, deadS / FALL_S) * (Math.PI * 0.5);
@@ -2331,7 +2326,11 @@ export async function buildMarchlandUnits(
 
         const trKey = reg.id * 64 + s.slotIndex;
         const simHint = s.alive ? Math.max(s.speedMs ?? 0, reg.currentSpeedMs * 0.85) : 0;
+        // Off screen too, so a man who walks into the picture is already in step
         const tr = updateTracker(soldierMotion, trKey, s.x, s.z, simHint, simClockS, 0.18, 0.08);
+        if (!cull.within(s.x, y + 1, s.z, REACH_FOOT_M, 220)) continue;
+        const list = listFor(pool, cull, s.x, y, s.z);
+        if (!list) continue;
         const speed = s.alive ? tr.smoothSpeed : 0;
         const isMoving = s.alive && tr.moving;
         const strideM = Math.max(s.travelM, tr.strideM);
@@ -2344,25 +2343,21 @@ export async function buildMarchlandUnits(
             ? Math.abs(Math.sin(strideM * 3.1)) * 0.085
             : 0;
 
-        pArr[idx * 4] = s.x;
-        pArr[idx * 4 + 1] = y + trotBob;
-        pArr[idx * 4 + 2] = s.z;
         // FPS/marchland soldier models face -Z; heading yawRad looks along (+sin, +cos)
-        pArr[idx * 4 + 3] = s.yawRad + Math.PI;
-
-        aArr[idx * 4] = ((strideM / (pool.mounted ? 3.2 : 1.5)) % 1) * Math.PI * 2;
-        aArr[idx * 4 + 1] = pool.walk ? 0 : Math.min(1, speed / Math.max(0.5, def.walkSpeedMs * 0.9));
+        const frame = pickSoldierFrame(pool, reg, s, speed, isMoving, strideM, simClockS);
+        const idx = put(list, s.x, y + trotBob, s.z, s.yawRad + Math.PI, reg.side, frame);
         // Couched war-lance charge: lower cavalry lances smoothly forward during gallop!
         const couchRad =
           pool.mounted && s.alive && speed > GALLOP_FROM_MS
             ? Math.min(1, (speed - GALLOP_FROM_MS) / 2.2) * 1.12
             : 0;
-        aArr[idx * 4 + 2] = Math.min(1.52, couchRad + strikeAmt * (STRIKE_RAD - couchRad * 0.5));
-        aArr[idx * 4 + 3] = fall;
-
-        sArr[idx] = reg.side;
-        fArr[idx] = pickSoldierFrame(pool, reg, s, speed, isMoving, strideM, simClockS);
-        unitCounts.set(visualUnitType, idx + 1);
+        list.anim.setXYZW(
+          idx,
+          ((strideM / (pool.mounted ? 3.2 : 1.5)) % 1) * Math.PI * 2,
+          pool.walk ? 0 : Math.min(1, speed / Math.max(0.5, def.walkSpeedMs * 0.9)),
+          Math.min(1.52, couchRad + strikeAmt * (STRIKE_RAD - couchRad * 0.5)),
+          fall,
+        );
       }
     }
 
@@ -2376,6 +2371,7 @@ export async function buildMarchlandUnits(
       const uDef = UNIT_DEFS[b.garrisonType];
       const reloadS = uDef.ranged?.reloadS ?? 6;
       const topY = heightAt(b.x, b.z) + 9.0;
+      if (!cull.within(b.x, topY + 1, b.z, REACH_FOOT_M + 2, 220)) continue;
 
       // Aim toward nearest enemy regiment in range, else toward nearest enemy Keep
       let lookX = b.x + Math.sin(b.yawRad) * 50;
@@ -2404,77 +2400,37 @@ export async function buildMarchlandUnits(
       const lookYaw = Math.atan2(lookX - b.x, lookZ - b.z);
       const cb = Math.cos(b.yawRad);
       const sb = Math.sin(b.yawRad);
-      const pArr = pool.place.array as Float32Array;
-      const aArr = pool.anim.array as Float32Array;
-      const sArr = pool.side.array as Float32Array;
-      const fArr = pool.frame.array as Float32Array;
       const slots = Math.min(4, b.garrisonCount);
 
       for (let m = 0; m < slots; m++) {
-        const idx = unitCounts.get(b.garrisonType) ?? 0;
-        if (idx >= UNIT_CAP) break;
+        const list = listFor(pool, cull, b.x, topY, b.z);
+        if (!list) break;
         const ax = (m % 2 === 0 ? -1 : 1) * 1.25;
         const az = (m < 2 ? -1 : 1) * 1.25;
-        pArr[idx * 4] = b.x + ax * cb + az * sb;
-        pArr[idx * 4 + 1] = topY;
-        pArr[idx * 4 + 2] = b.z - ax * sb + az * cb;
-        pArr[idx * 4 + 3] = lookYaw + Math.PI;
-        aArr[idx * 4] = 0;
-        aArr[idx * 4 + 1] = 0;
-        aArr[idx * 4 + 2] = 0;
-        aArr[idx * 4 + 3] = 0;
-        sArr[idx] = b.side;
+        let frame: number;
         if (pool.draw && b.fireCooldownS > 0 && b.fireCooldownS < reloadS * 0.5) {
           const drawS = pool.draw.frames / pool.fps;
           const phase = Math.max(0, Math.min(drawS, drawS * (1 - b.fireCooldownS / (reloadS * 0.5))));
-          fArr[idx] = at(pool.draw, phase, pool.fps);
+          frame = at(pool.draw, phase, pool.fps);
         } else {
-          fArr[idx] = pool.idle
+          frame = pool.idle
             ? cycle(pool.idle, simClockS / (pool.idle.frames / pool.fps) + (b.id + m) * 0.37)
             : pool.guard;
         }
-        unitCounts.set(b.garrisonType, idx + 1);
+        const idx = put(list, b.x + ax * cb + az * sb, topY, b.z - ax * sb + az * cb, lookYaw + Math.PI, b.side, frame);
+        list.anim.setXYZW(idx, 0, 0, 0, 0);
       }
     }
 
-    for (const [kind, pool] of unitPools) {
-      const cnt = unitCounts.get(kind) ?? 0;
-      if (cnt === 0) {
-        pool.place.setXYZW(0, 0, -500, 0, 0);
-        pool.mesh.count = 1;
-        pool.mesh.visible = false;
-      } else {
-        pool.mesh.visible = true;
-        pool.mesh.count = cnt;
-      }
-      pool.place.needsUpdate = true;
-      pool.anim.needsUpdate = true;
-      pool.side.needsUpdate = true;
-      pool.frame.needsUpdate = true;
-    }
-
-    for (const kind of ['cannon', 'mortar', 'falconet', 'culverin', 'horsegun', 'fieldgun'] as const) {
-      const ep = engines.get(kind);
-      if (!ep) continue;
-      const cnt = engineCounts[kind];
-      if (cnt === 0) {
-        ep.place.setXYZW(0, 0, -500, 0, 0);
-        ep.mesh.count = 1;
-        ep.mesh.visible = false;
-      } else {
-        ep.mesh.visible = true;
-        ep.mesh.count = cnt;
-      }
-      ep.place.needsUpdate = true;
-      ep.side.needsUpdate = true;
-    }
+    for (const pool of unitPools.values()) sendLists(pool, true);
+    for (const ep of engines.values()) sendLists(ep, false);
 
     // 2. Townsfolk (carriers, builders, workers) + Transport L2 Handcarts + L3 Wagons & Draft Horses + Real 3D Goods!
-    for (const fp of folkPools) fp.count = 0;
-    if (artilleryCrewPool) artilleryCrewPool.count = 0;
+    for (const fp of folkPools) clearLists(fp);
+    if (artilleryCrewPool) clearLists(artilleryCrewPool);
+    if (draftHorsePool) clearLists(draftHorsePool);
     let handcartCount = 0;
     let wagonCount = 0;
-    let draftHorseCount = 0;
     const goodCounts: Record<GoodPropKind, number> = {
       lumber: 0,
       stone: 0,
@@ -2489,7 +2445,7 @@ export async function buildMarchlandUnits(
       crate: 0,
     };
     const pushGood = (good: GoodId, wx: number, wy: number, wz: number, yawRad: number, scale: number): void => {
-      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, wx, wy, wz, 2.5, 105.0)) return;
+      if (!cull.within(wx, wy, wz, REACH_PROP_M, 105)) return;
       const kind = mapGoodToProp(good);
       const mesh = goodMeshes.get(kind);
       const cnt = goodCounts[kind];
@@ -2505,29 +2461,21 @@ export async function buildMarchlandUnits(
     for (const c of state.citizens) {
       if (folkPools.length === 0) break;
       const fp = folkPools[c.id % folkPools.length]!;
-      const idx = fp.count;
-      if (idx >= FOLK_CAP) continue;
-
       const y = heightAt(c.x, c.z);
-      if (cullFrustum && !isVisibleAt(cullFrustum, cameraPos, c.x, y, c.z, 4.5, 155.0)) continue;
-      const pArr = fp.place.array as Float32Array;
-      const sArr = fp.side.array as Float32Array;
-      const fArr = fp.frame.array as Float32Array;
+      const pathHint = c.path.length > 0 ? 1.0 : 0;
+      const ctr = updateTracker(citizenMotion, c.id, c.x, c.z, pathHint, simClockS, 0.12, 0.05);
+      // A carrier's cart, wagon and horse reach farther than he does
+      const reachM = c.carryJob !== null ? REACH_FOOT_M + 1.5 : REACH_FOOT_M;
+      if (!cull.within(c.x, y + 1, c.z, reachM, 155)) continue;
+      const list = listFor(fp, cull, c.x, y, c.z);
+      if (!list) continue;
       const clips = fp.clips;
-
-      pArr[idx * 4] = c.x;
-      pArr[idx * 4 + 1] = y;
-      pArr[idx * 4 + 2] = c.z;
-      pArr[idx * 4 + 3] = c.yawRad + Math.PI;
-      sArr[idx] = c.side;
 
       const tLvl = state.sides[c.side]?.transportLevel ?? 1;
       const isCarrier = c.role === 'carrier';
       const carrying = c.carryingGood !== null;
       const pushingCart = isCarrier && c.carryJob !== null && tLvl === 2;
       const handsForward = (carrying && (!isCarrier || tLvl === 1)) || pushingCart;
-      const pathHint = c.path.length > 0 ? 1.0 : 0;
-      const ctr = updateTracker(citizenMotion, c.id, c.x, c.z, pathHint, simClockS, 0.12, 0.05);
       const moving = ctr.moving;
       const strideM = Math.max(c.travelM, ctr.strideM);
       const bType = c.assignedBuildingId !== null ? bldById.get(c.assignedBuildingId) : undefined;
@@ -2563,8 +2511,7 @@ export async function buildMarchlandUnits(
         const iClip = handsForward ? clips.boxidle : clips.idle;
         frameVal = cycle(iClip, simClockS / (iClip.frames / iClip.fps) + c.id * 0.37);
       }
-      fArr[idx] = frameVal;
-      fp.count++;
+      put(list, c.x, y, c.z, c.yawRad + Math.PI, c.side, frameVal);
 
       const cosY = Math.cos(c.yawRad);
       const sinY = Math.sin(c.yawRad);
@@ -2630,22 +2577,16 @@ export async function buildMarchlandUnits(
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           wagonMesh.setMatrixAt(wagonCount++, TEMP_MAT);
 
-          if (draftHorsePool && draftHorseCount < CART_CAP) {
+          if (draftHorsePool) {
             const hx = c.x + 1.0 * cosY + 1.3 * sinY;
             const hz = c.z - 1.0 * sinY + 1.3 * cosY;
-            const dP = draftHorsePool.place.array as Float32Array;
-            const dF = draftHorsePool.frame.array as Float32Array;
-            const dS = draftHorsePool.side.array as Float32Array;
-            dP[draftHorseCount * 4] = hx;
-            dP[draftHorseCount * 4 + 1] = heightAt(hx, hz);
-            dP[draftHorseCount * 4 + 2] = hz;
-            dP[draftHorseCount * 4 + 3] = c.yawRad + Math.PI;
-            dS[draftHorseCount] = c.side;
+            const hy = heightAt(hx, hz);
             const hClips = draftHorsePool.horse!;
-            dF[draftHorseCount] = moving
+            const hFrame = moving
               ? cycle(hClips.walk, strideM / Math.max(0.6, hClips.walk.travelM ?? 1.2))
               : cycle(hClips.idle, simClockS / (hClips.idle.frames / draftHorsePool.fps) + c.id * 0.37);
-            draftHorseCount++;
+            const horses = listFor(draftHorsePool, cull, hx, hy, hz);
+            if (horses) put(horses, hx, hy, hz, c.yawRad + Math.PI, c.side, hFrame);
           }
         }
       }
@@ -2654,10 +2595,6 @@ export async function buildMarchlandUnits(
     // 2a-bis. Artillery Limber + Animated draft horse teams (2 or 4 horses in pairs) ahead of limbered / limbering Era 2-3 guns!
     let limberCount = 0;
     if (draftHorsePool && draftHorsePool.horse) {
-      const horseCapTotal = CART_CAP + 64;
-      const dP = draftHorsePool.place.array as Float32Array;
-      const dF = draftHorsePool.frame.array as Float32Array;
-      const dS = draftHorsePool.side.array as Float32Array;
       const hClips = draftHorsePool.horse;
       for (const reg of state.regiments) {
         if (reg.garrisonedInBuildingId !== null) continue;
@@ -2671,6 +2608,10 @@ export async function buildMarchlandUnits(
           const gunStride = tr ? Math.max(s.travelM, tr.strideM) : s.travelM;
           const dx = Math.sin(s.yawRad);
           const dz = Math.cos(s.yawRad);
+          // The team stands up to 6 m ahead of the gun
+          const mx = s.x + dx * 4;
+          const mz = s.z + dz * 4;
+          if (!cull.within(mx, heightAt(mx, mz) + 1, mz, 5.5, 260)) continue;
           // 2-wheeled Artillery Limber coupled between the gun trail and the wheel-pair horses!
           if (limberMesh && limberCount < 64) {
             const lx = s.x + dx * 1.95;
@@ -2681,18 +2622,13 @@ export async function buildMarchlandUnits(
             TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
             limberMesh.setMatrixAt(limberCount++, TEMP_MAT);
           }
-          for (let h = 0; h < teamHorses && draftHorseCount < horseCapTotal; h++) {
+          for (let h = 0; h < teamHorses; h++) {
             const along = (limberMesh ? 3.85 : 2.6) + Math.floor(h / 2) * 2.35;
             const across = h % 2 === 0 ? 0.58 : -0.58;
             const hx = s.x + dx * along + dz * across;
             const hz = s.z + dz * along - dx * across;
-            dP[draftHorseCount * 4] = hx;
-            dP[draftHorseCount * 4 + 1] = heightAt(hx, hz);
-            dP[draftHorseCount * 4 + 2] = hz;
-            dP[draftHorseCount * 4 + 3] = s.yawRad + Math.PI;
-            dS[draftHorseCount] = reg.side;
             const phaseOff = s.slotIndex * 0.41 + h * 0.23;
-            dF[draftHorseCount] =
+            const hFrame =
               gunSpd > 3.2
                 ? cycle(hClips.gallop, gunStride / GALLOP_CYCLE_M + phaseOff)
                 : gunSpd > 1.55 && hClips.trot
@@ -2700,7 +2636,9 @@ export async function buildMarchlandUnits(
                   : gunSpd > 0.22
                     ? cycle(hClips.walk, gunStride / Math.max(0.5, hClips.walk.travelM ?? 1.1) + phaseOff)
                     : cycle(hClips.idle, simClockS / (hClips.idle.frames / draftHorsePool.fps) + phaseOff);
-            draftHorseCount++;
+            const hy = heightAt(hx, hz);
+            const horses = listFor(draftHorsePool, cull, hx, hy, hz);
+            if (horses) put(horses, hx, hy, hz, s.yawRad + Math.PI, reg.side, hFrame);
           }
         }
       }
@@ -2731,18 +2669,22 @@ export async function buildMarchlandUnits(
       }
 
       let slot = 0;
+      let spots: readonly YardSpot[] | null = null;
       for (const [gKey, amt] of Object.entries(b.yard)) {
-        if (slot >= 3) break;
+        if (spots && slot >= spots.length) break;
         if (!amt || amt < 1) continue;
         const good = gKey as GoodId;
         const kind = mapGoodToProp(good);
-        const bundles = Math.min(3 - slot, Math.max(1, Math.min(3, Math.ceil(amt / 3))));
-        for (let k = 0; k < bundles && slot < 3; k++) {
-          const lx = (slot - 1) * 1.05;
-          const wx = b.x + lx * cb + frontDist * sb;
-          const wz = b.z - lx * sb + frontDist * cb;
+        spots ??= yards.goodsSpots(b);
+        const size = yards.scaleOf(b);
+        const bundles = Math.min(4, Math.ceil(amt / 3));
+        for (let k = 0; k < bundles && slot < spots.length; k++) {
+          const lx = spots[slot]!.x * size;
+          const lz = spots[slot]!.z * size;
+          const wx = b.x + lx * cb + lz * sb;
+          const wz = b.z - lx * sb + lz * cb;
           const yawJitter = (((b.id * 31 + slot * 17) % 11) - 5) * 0.12;
-          pushGood(good, wx, heightAt(wx, wz), wz, b.yawRad + yawJitter, GOOD_PROP_SCALES[kind].yard);
+          pushGood(good, wx, Math.max(yards.floorOf(b), heightAt(wx, wz)), wz, b.yawRad + yawJitter, GOOD_PROP_SCALES[kind].yard);
           slot++;
         }
       }
@@ -2750,17 +2692,7 @@ export async function buildMarchlandUnits(
 
     for (const kind of GOOD_PROP_KINDS) {
       const mesh = goodMeshes.get(kind);
-      if (!mesh) continue;
-      const cnt = goodCounts[kind];
-      if (cnt === 0) {
-        mesh.setMatrixAt(0, ZERO_MAT);
-        mesh.count = 1;
-        mesh.visible = false;
-      } else {
-        mesh.visible = true;
-        mesh.count = cnt;
-      }
-      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh) sendProps(mesh, goodCounts[kind]);
     }
 
     // 3. Animated gun crewmen beside all active siege artillery (Era 2-3 guns use uniformed artilleryman.json; Era 1 uses townsfolk!)
@@ -2776,9 +2708,6 @@ export async function buildMarchlandUnits(
           (sideEra[reg.side] ?? 1) >= 2;
         const fp = isModernGun && artilleryCrewPool ? artilleryCrewPool : folkPools[0];
         if (!fp) continue;
-        const pArr = fp.place.array as Float32Array;
-        const sArr = fp.side.array as Float32Array;
-        const fArr = fp.frame.array as Float32Array;
         const { idle, walk, pickup, putdown } = fp.clips;
         const reloadS = uDef.ranged?.reloadS ?? 10;
         const spots: readonly (readonly [number, number, number])[] =
@@ -2800,30 +2729,30 @@ export async function buildMarchlandUnits(
           const w = s.yawRad + Math.PI;
           const cosW = Math.cos(w);
           const sinW = Math.sin(w);
-          for (let k = 0; k < spots.length && fp.count < FOLK_CAP; k++) {
+          const gunY = heightAt(s.x, s.z);
+          if (!cull.within(s.x, gunY + 1, s.z, REACH_FOOT_M, 220)) continue;
+          const list = listFor(fp, cull, s.x, gunY, s.z);
+          if (!list) break;
+          for (let k = 0; k < spots.length && list.count < list.capacity; k++) {
             const sp = spots[k]!;
             const wx = s.x + sp[0] * cosW + sp[1] * sinW;
             const wz = s.z + sp[1] * cosW - sp[0] * sinW;
-            const idx = fp.count++;
-            pArr[idx * 4] = wx;
-            pArr[idx * 4 + 1] = heightAt(wx, wz);
-            pArr[idx * 4 + 2] = wz;
-            // Face straight ahead along march direction when pushing/walking; turn inward toward the gun when stationary!
-            pArr[idx * 4 + 3] = gunMoving ? w : w + sp[2];
-            sArr[idx] = reg.side;
+            let frame: number;
             const offset = s.slotIndex * 1.9 + k * 0.7;
             if (gunMoving) {
-              fArr[idx] = cycle(walk, gunStrideM / Math.max(0.5, walk.travelM ?? WALK_CYCLE_M));
+              frame = cycle(walk, gunStrideM / Math.max(0.5, walk.travelM ?? WALK_CYCLE_M));
             } else if (!reg.limbered && sinceAtk < reloadS * 0.8) {
               const pickS = pickup.frames / pickup.fps;
               const t = (sinceAtk + offset) % (pickS + putdown.frames / putdown.fps);
-              fArr[idx] =
+              frame =
                 t < pickS
                   ? pickup.start + Math.floor(t * pickup.fps)
                   : putdown.start + Math.min(putdown.frames - 1, Math.floor((t - pickS) * putdown.fps));
             } else {
-              fArr[idx] = cycle(idle, (simClockS + offset) / (idle.frames / idle.fps));
+              frame = cycle(idle, (simClockS + offset) / (idle.frames / idle.fps));
             }
+            // Face straight ahead along march direction when pushing/walking; turn inward toward the gun when stationary!
+            put(list, wx, heightAt(wx, wz), wz, gunMoving ? w : w + sp[2], reg.side, frame);
           }
         }
       }
@@ -2831,85 +2760,34 @@ export async function buildMarchlandUnits(
 
     // Animated blacksmiths working outside active smelters, smithies, and armourers (Marchland workersView.ts)
     if (smithPool) {
-      smithPool.count = 0;
+      clearLists(smithPool);
       const staffedBlds = new Set<number>();
       for (const c of state.citizens) {
         if (c.role === 'worker' && c.assignedBuildingId !== null) staffedBlds.add(c.assignedBuildingId);
       }
-      const pArr = smithPool.place.array as Float32Array;
-      const sArr = smithPool.side.array as Float32Array;
-      const fArr = smithPool.frame.array as Float32Array;
       const clip = smithPool.clips.idle;
       for (const b of state.buildings) {
-        if (smithPool.count >= FOLK_CAP) break;
         if (b.hp <= 0 || b.buildProgress < 1 || !staffedBlds.has(b.id)) continue;
         if (b.type !== 'smelter' && b.type !== 'smithy' && b.type !== 'armourer') continue;
-        const c = Math.cos(b.yawRad);
-        const s = Math.sin(b.yawRad);
+        const size = yards.scaleOf(b);
+        const c = Math.cos(b.yawRad) * size;
+        const s = Math.sin(b.yawRad) * size;
         const wx = b.x + 4.4 * s;
         const wz = b.z + 4.4 * c;
-        const idx = smithPool.count++;
-        pArr[idx * 4] = wx;
-        pArr[idx * 4 + 1] = heightAt(wx, wz);
-        pArr[idx * 4 + 2] = wz;
-        pArr[idx * 4 + 3] = b.yawRad;
-        sArr[idx] = b.side;
-        fArr[idx] = clip.start + (Math.floor(simClockS * clip.fps + b.id * 37) % Math.max(1, clip.frames));
+        const wy = Math.max(yards.floorOf(b), heightAt(wx, wz));
+        if (!cull.within(wx, wy + 1, wz, REACH_FOOT_M, 155)) continue;
+        const list = listFor(smithPool, cull, wx, wy, wz);
+        const frame = clip.start + (Math.floor(simClockS * clip.fps + b.id * 37) % Math.max(1, clip.frames));
+        if (list) put(list, wx, wy, wz, b.yawRad, b.side, frame);
       }
     }
 
-    const allFolkPools: FolkPool[] = [...folkPools];
-    if (artilleryCrewPool) allFolkPools.push(artilleryCrewPool);
-    if (smithPool) allFolkPools.push(smithPool);
-    for (const fp of allFolkPools) {
-      if (fp.count === 0) {
-        fp.place.setXYZW(0, 0, -500, 0, 0);
-        fp.mesh.count = 1;
-        fp.mesh.visible = false;
-      } else {
-        fp.mesh.visible = true;
-        fp.mesh.count = fp.count;
-      }
-      fp.place.needsUpdate = true;
-      fp.side.needsUpdate = true;
-      fp.frame.needsUpdate = true;
-    }
-
-    if (handcartMesh) {
-      if (handcartCount === 0) {
-        handcartMesh.setMatrixAt(0, ZERO_MAT);
-        handcartMesh.count = 1;
-        handcartMesh.visible = false;
-      } else {
-        handcartMesh.visible = true;
-        handcartMesh.count = handcartCount;
-      }
-      handcartMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    if (wagonMesh) {
-      if (wagonCount === 0) {
-        wagonMesh.setMatrixAt(0, ZERO_MAT);
-        wagonMesh.count = 1;
-        wagonMesh.visible = false;
-      } else {
-        wagonMesh.visible = true;
-        wagonMesh.count = wagonCount;
-      }
-      wagonMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    if (limberMesh) {
-      if (limberCount === 0) {
-        limberMesh.setMatrixAt(0, ZERO_MAT);
-        limberMesh.count = 1;
-        limberMesh.visible = false;
-      } else {
-        limberMesh.visible = true;
-        limberMesh.count = limberCount;
-      }
-      limberMesh.instanceMatrix.needsUpdate = true;
-    }
+    for (const fp of folkPools) sendLists(fp, false);
+    if (artilleryCrewPool) sendLists(artilleryCrewPool, false);
+    if (smithPool) sendLists(smithPool, false);
+    if (handcartMesh) sendProps(handcartMesh, handcartCount);
+    if (wagonMesh) sendProps(wagonMesh, wagonCount);
+    if (limberMesh) sendProps(limberMesh, limberCount);
 
     // 5. Animated Livestock & Ambient Animals: wandering pigs in Pig Farm pens + grazing horses in Stable paddocks!
     let pigCount = 0;
@@ -2918,7 +2796,6 @@ export async function buildMarchlandUnits(
       h = Math.imul(h ^ (h >>> 13), 1274126177);
       return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
     };
-    const horseCapTotal = CART_CAP + 64;
     for (const b of state.buildings) {
       if (b.hp <= 0 || b.buildProgress < 1) continue;
       if (b.type !== 'pigFarm' && b.type !== 'stable') continue;
@@ -2928,20 +2805,32 @@ export async function buildMarchlandUnits(
       const z0 = isHorse ? 0.8 : -1.2;
       const z1 = isHorse ? 2.9 : 3.2;
       const count = isHorse ? (b.level >= 2 ? 3 : 2) : 3 + b.level;
+      const clear = isHorse ? PADDOCK_CLEAR : PEN_CLEAR;
       const speedMs = isHorse ? 0.85 : 0.45;
       const legS = isHorse ? 18 : 11;
-      const cb = Math.cos(b.yawRad);
-      const sb = Math.sin(b.yawRad);
+      // The pen is drawn at its level's size: the animals keep inside its fence
+      const size = yards.scaleOf(b);
+      const cb = Math.cos(b.yawRad) * size;
+      const sb = Math.sin(b.yawRad) * size;
 
       for (let i = 0; i < count; i++) {
         const aid = b.id * 16 + i;
         const t = simClockS + hashAnimal(aid, 7, 7) * legS;
         const leg = Math.floor(t / legS);
         const into = t - leg * legS;
-        const ax = x0 + (x1 - x0) * hashAnimal(aid, leg - 1, 0);
-        const az = z0 + (z1 - z0) * hashAnimal(aid, leg - 1, 1);
-        const bx = x0 + (x1 - x0) * hashAnimal(aid, leg, 0);
-        const bz = z0 + (z1 - z0) * hashAnimal(aid, leg, 1);
+        // Clear of the trough and the hay
+        const spotOf = (n: number): readonly [number, number] => {
+          let x = x0;
+          let z = z0;
+          for (let tryN = 0; tryN < 6; tryN++) {
+            x = x0 + (x1 - x0) * hashAnimal(aid, n, tryN * 2);
+            z = z0 + (z1 - z0) * hashAnimal(aid, n, tryN * 2 + 1);
+            if (clear.every(([cx, cz, r]) => Math.hypot(x - cx, z - cz) > r)) break;
+          }
+          return [x, z];
+        };
+        const [ax, az] = spotOf(leg - 1);
+        const [bx, bz] = spotOf(leg);
         const dist = Math.hypot(bx - ax, bz - az);
         const walkS = dist / speedMs;
         const share = walkS > 0 ? Math.min(1, into / walkS) : 1;
@@ -2950,7 +2839,8 @@ export async function buildMarchlandUnits(
         const heading = (dist > 0.01 ? Math.atan2(bx - ax, bz - az) : hashAnimal(aid, leg, 9) * Math.PI * 2) + b.yawRad;
         const wx = b.x + lx * cb + lz * sb;
         const wz = b.z - lx * sb + lz * cb;
-        const wy = heightAt(wx, wz);
+        const wy = Math.max(yards.floorOf(b), heightAt(wx, wz));
+        if (!cull.within(wx, wy + 0.8, wz, REACH_FOOT_M, 155)) continue;
 
         if (!isHorse && pigMesh && pigCount < CART_CAP) {
           const bob = share < 1 ? Math.abs(Math.sin(dist * share * 7)) * 0.03 : 0;
@@ -2959,57 +2849,36 @@ export async function buildMarchlandUnits(
           TEMP_SCALE.set(1, 1, 1);
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           pigMesh.setMatrixAt(pigCount++, TEMP_MAT);
-        } else if (isHorse && draftHorsePool && draftHorsePool.horse && draftHorseCount < horseCapTotal) {
-          const pArr = draftHorsePool.place.array as Float32Array;
-          const sArr = draftHorsePool.side.array as Float32Array;
-          const fArr = draftHorsePool.frame.array as Float32Array;
-          pArr[draftHorseCount * 4] = wx;
-          pArr[draftHorseCount * 4 + 1] = wy;
-          pArr[draftHorseCount * 4 + 2] = wz;
-          pArr[draftHorseCount * 4 + 3] = heading + Math.PI;
-          sArr[draftHorseCount] = b.side;
+        } else if (isHorse && draftHorsePool && draftHorsePool.horse) {
+          const horses = listFor(draftHorsePool, cull, wx, wy, wz);
+          if (!horses) continue;
           const hc = draftHorsePool.horse;
+          let frame: number;
           if (share < 1) {
             const cycleM = Math.max(0.6, hc.walk.travelM ?? 1);
-            fArr[draftHorseCount] = cycle(hc.walk, (dist * share) / cycleM);
+            frame = cycle(hc.walk, (dist * share) / cycleM);
           } else {
             const restS = Math.max(0, into - walkS);
             const clip = hc.graze && hashAnimal(aid, leg, 3) < 0.55 ? hc.graze : hc.idle;
-            fArr[draftHorseCount] = cycle(clip, (restS + hashAnimal(aid, 5, 5) * 10) / (clip.frames / clip.fps));
+            frame = cycle(clip, (restS + hashAnimal(aid, 5, 5) * 10) / (clip.frames / clip.fps));
           }
-          draftHorseCount++;
+          put(horses, wx, wy, wz, heading + Math.PI, b.side, frame);
         }
       }
     }
 
-    if (pigMesh) {
-      if (pigCount === 0) {
-        pigMesh.setMatrixAt(0, ZERO_MAT);
-        pigMesh.count = 1;
-        pigMesh.visible = false;
-      } else {
-        pigMesh.visible = true;
-        pigMesh.count = pigCount;
-      }
-      pigMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    if (draftHorsePool) {
-      if (draftHorseCount === 0) {
-        draftHorsePool.place.setXYZW(0, 0, -500, 0, 0);
-        draftHorsePool.mesh.count = 1;
-        draftHorsePool.mesh.visible = false;
-      } else {
-        draftHorsePool.mesh.visible = true;
-        draftHorsePool.mesh.count = draftHorseCount;
-      }
-      draftHorsePool.place.needsUpdate = true;
-      draftHorsePool.side.needsUpdate = true;
-      draftHorsePool.frame.needsUpdate = true;
-    }
+    if (pigMesh) sendProps(pigMesh, pigCount);
+    if (draftHorsePool) sendLists(draftHorsePool, false);
   };
 
   const dispose = (): void => {
+    const kinds: FigureKind[] = [...unitPools.values(), ...engines.values(), ...folkPools];
+    for (const k of [artilleryCrewPool, smithPool, draftHorsePool]) if (k) kinds.push(k);
+    for (const k of kinds) {
+      if (!k.far) continue;
+      scene.remove(k.far.mesh);
+      k.far.mesh.geometry.dispose();
+    }
     for (const p of unitPools.values()) {
       scene.remove(p.mesh);
       p.mesh.geometry.dispose();

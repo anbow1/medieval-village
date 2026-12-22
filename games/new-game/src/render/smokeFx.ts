@@ -22,7 +22,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import type { PhysicalSkyUniforms } from './sky.ts';
+import { nearFade, type PhysicalSkyUniforms } from './sky.ts';
 
 export interface ChimneySmokeHandles {
   readonly mesh: InstancedMesh;
@@ -63,7 +63,7 @@ export function buildChimneySmoke(
   // Pale warm woodsmoke tracks preset EV100 automatically via sky horizon luminance
   const smokeLum = mix(skyUniforms.uHorizonColor.rgb, vec3(0.55, 0.52, 0.48), float(0.45));
   mat.colorNode = clamp(smokeLum.mul(0.85), vec3(0.08), vec3(0.9));
-  mat.opacityNode = softDisc.mul(softDisc).mul(uSmokeOpacity);
+  mat.opacityNode = softDisc.mul(softDisc).mul(uSmokeOpacity).mul(nearFade());
 
   const mesh = new InstancedMesh(geo, mat, maxInstances);
   mesh.name = 'ChimneySmokePuffs';
@@ -113,10 +113,12 @@ export function buildChimneySmoke(
     let idx = 0;
     for (let e = 0; e < emitCount; e++) {
       const origin = activeEmitters[e]!;
+      // By the chimney's place, not its number: when a neighbour's fire goes out this column goes on as it was
+      const own = Math.abs(Math.sin(origin.x * 12.9898 + origin.z * 78.233) * 437.5453) % 1;
       for (let k = 0; k < puffsPerEmitter; k++) {
         const phase = k / puffsPerEmitter;
-        const driftSeed = (e * 13.7 + k * 2.91) % 6.283;
-        const age = ((simTimeS / cycleS) + phase) % 1.0;
+        const driftSeed = (own * 13.7 + k * 2.91) % 6.283;
+        const age = (simTimeS / cycleS + own + phase) % 1.0;
         // Smooth fade-in/out scale envelope (shrinks cleanly to 0 at start & end so zero pop!)
         const env = Math.sin(age * Math.PI);
         const scale = (0.38 + age * 1.45) * Math.pow(env, 0.45);

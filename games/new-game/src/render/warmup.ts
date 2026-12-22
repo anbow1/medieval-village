@@ -30,14 +30,25 @@ function pipelineKey(o: Object3D & { material?: Material | Material[]; geometry?
   return `${o.type}|${mats.map((m) => m.uuid).join('+')}|${attrs}|${o.receiveShadow}|${o.castShadow}|${own}`;
 }
 
-/**
- * Forces one object per shader build visible, un-culled and with at least one
- * instance; returns the function that puts everything back.
- */
-export function revealOnePerPipeline(scene: Object3D): () => void {
-  const restore: (() => void)[] = [];
+/** Collects one representative object per shader build (see pipelineKey). */
+function onePerPipeline(scene: Object3D): Object3D[] {
   const seen = new Set<string>();
-  const reveal = (o: Object3D): void => {
+  const picked: Object3D[] = [];
+  scene.traverse((o) => {
+    // Objects hidden for good (a body the loaded models replaced) are never drawn: nothing to warm.
+    if (o.userData['noWarmup'] === true) return;
+    const key = pipelineKey(o);
+    if (key === null || seen.has(key)) return;
+    seen.add(key);
+    picked.push(o);
+  });
+  return picked;
+}
+
+/** Forces the given objects visible, un-culled and with at least one instance; returns the undo. */
+function reveal(objects: readonly Object3D[]): () => void {
+  const restore: (() => void)[] = [];
+  for (const o of objects) {
     for (let a: Object3D | null = o; a; a = a.parent) {
       if (a.visible) continue;
       const hidden = a;
@@ -58,19 +69,19 @@ export function revealOnePerPipeline(scene: Object3D): () => void {
         o.count = 0;
       });
     }
-  };
-  scene.traverse((o) => {
-    // Objects hidden for good (a body the loaded models replaced) are never drawn: nothing to warm.
-    if (o.userData['noWarmup'] === true) return;
-    const key = pipelineKey(o);
-    if (key === null || seen.has(key)) return;
-    seen.add(key);
-    reveal(o);
-  });
+  }
   // Undo in reverse, so an ancestor revealed for two objects ends hidden again.
   return () => {
     for (let i = restore.length - 1; i >= 0; i--) (restore[i] as () => void)();
   };
+}
+
+/**
+ * Forces one object per shader build visible, un-culled and with at least one
+ * instance; returns the function that puts everything back.
+ */
+export function revealOnePerPipeline(scene: Object3D): () => void {
+  return reveal(onePerPipeline(scene));
 }
 
 export function warmAllPipelines(scene: Object3D, render: () => void): void {
@@ -80,4 +91,36 @@ export function warmAllPipelines(scene: Object3D, render: () => void): void {
   } finally {
     restore();
   }
+}
+
+/**
+ * Same warm-up spread over several frames, `batchSize` hidden pipelines per
+ * frame. Linking 100+ programs inside one frame makes Safari's GPU process
+ * (iPad, WebGL2 on Metal) reset the context mid-link ("WebGL link failed"
+ * followed by a lost context). Objects already on screen compile in the first
+ * frame either way; the rest is revealed a slice at a time. `shouldStop` lets
+ * the caller abort once the context is gone.
+ */
+export async function warmPipelinesInBatches(
+  scene: Object3D,
+  render: () => void,
+  batchSize: number,
+  nextFrame: () => Promise<void>,
+  shouldStop: () => boolean = () => false,
+): Promise<number> {
+  const all = onePerPipeline(scene);
+  const size = Math.max(1, Math.floor(batchSize));
+  let batches = 0;
+  for (let i = 0; i < all.length; i += size) {
+    if (shouldStop()) break;
+    const restore = reveal(all.slice(i, i + size));
+    try {
+      render();
+    } finally {
+      restore();
+    }
+    batches++;
+    await nextFrame();
+  }
+  return batches;
 }

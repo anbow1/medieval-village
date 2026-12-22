@@ -14,6 +14,7 @@ import {
 import {
   abs,
   cameraPosition,
+  cameraProjectionMatrix,
   clamp,
   cos,
   dot,
@@ -25,43 +26,55 @@ import {
   length,
   max,
   mix,
+  modelViewMatrix,
   normalize,
   positionLocal,
   positionWorld,
   pow,
   reflect,
+  renderGroup,
   select,
   sin,
   smoothstep,
   uniform,
   vec2,
   vec3,
+  vec4,
 } from 'three/tsl';
 import type { LightingPresetConfig, LightingPresetId } from '../config.ts';
 import { kelvinToLinearRgb, type LinearRgb } from '../sim/lightingMath.ts';
 
+/**
+ * Puts a uniform in the group sent once per render. In the object's own group (three's default) it reaches a mesh
+ * only when that mesh changes, so static land and trees would keep the haze of the altitude they were first drawn from.
+ */
+function perFrame<T extends { setGroup: (group: typeof renderGroup) => unknown }>(node: T): T {
+  node.setGroup(renderGroup);
+  return node;
+}
+
 export function createPhysicalSkyUniforms() {
   return {
-    uSunDir: uniform(new Vector3(0.4, 0.8, 0.4)),
-    uZenithColor: uniform(new Color(0.14, 0.36, 0.86)),
-    uHorizonColor: uniform(new Color(0.68, 0.78, 0.9)),
-    uAntiSolarHorizon: uniform(new Color(0.58, 0.7, 0.86)),
-    uSunGlowColor: uniform(new Color(1.0, 0.94, 0.82)),
-    uGroundBounceColor: uniform(new Color(0.16, 0.14, 0.11)),
-    uCloudSunColor: uniform(new Color(1.0, 0.96, 0.9)),
-    uCloudShadeColor: uniform(new Color(0.52, 0.58, 0.68)),
-    uSunDiskGain: uniform(5.0),
-    uMieStrength: uniform(0.32),
-    uHazeExponent: uniform(3.0),
-    uCloudCoverage: uniform(0.4),
-    uCloudSoftness: uniform(0.4),
-    uCloudDrift: uniform(0.0),
-    uFogDensity: uniform(0.0009),
-    uFogHeightFalloff: uniform(0.014),
-    uHazeShare: uniform(1.0),
-    uSkyRadiance: uniform(0.14),
-    uContactShadowGain: uniform(0.4),
-    uWaterTimeS: uniform(0.0),
+    uSunDir: perFrame(uniform(new Vector3(0.4, 0.8, 0.4))),
+    uZenithColor: perFrame(uniform(new Color(0.14, 0.36, 0.86))),
+    uHorizonColor: perFrame(uniform(new Color(0.68, 0.78, 0.9))),
+    uAntiSolarHorizon: perFrame(uniform(new Color(0.58, 0.7, 0.86))),
+    uSunGlowColor: perFrame(uniform(new Color(1.0, 0.94, 0.82))),
+    uGroundBounceColor: perFrame(uniform(new Color(0.16, 0.14, 0.11))),
+    uCloudSunColor: perFrame(uniform(new Color(1.0, 0.96, 0.9))),
+    uCloudShadeColor: perFrame(uniform(new Color(0.52, 0.58, 0.68))),
+    uSunDiskGain: perFrame(uniform(5.0)),
+    uMieStrength: perFrame(uniform(0.32)),
+    uHazeExponent: perFrame(uniform(3.0)),
+    uCloudCoverage: perFrame(uniform(0.4)),
+    uCloudSoftness: perFrame(uniform(0.4)),
+    uCloudDrift: perFrame(uniform(0.0)),
+    uFogDensity: perFrame(uniform(0.0009)),
+    uFogHeightFalloff: perFrame(uniform(0.014)),
+    uHazeShare: perFrame(uniform(1.0)),
+    uSkyRadiance: perFrame(uniform(0.14)),
+    uContactShadowGain: perFrame(uniform(0.4)),
+    uWaterTimeS: perFrame(uniform(0.0)),
   };
 }
 
@@ -279,8 +292,20 @@ function buildFullSkyNode(
   return mix(lowerFinal, upperFinal, smoothstep(float(-0.02), float(0.025), dir.y));
 }
 
-/** Sky dome material (rendered on layer 0 around the camera, fog disabled). */
-export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false): MeshBasicNodeMaterial {
+/** 0–1: thins smoke and dust that come up to the camera, which would else fill the picture with one flat puff. */
+export function nearFade() {
+  return smoothstep(float(NEAR_GONE_M), float(NEAR_WHOLE_M), length(positionWorld.sub(cameraPosition)));
+}
+
+/** A puff is gone this close to the camera (m) and whole from this far. */
+const NEAR_GONE_M = 5;
+const NEAR_WHOLE_M = 16;
+
+/**
+ * Sky dome material (rendered on layer 0 around the camera, fog disabled). Its depth is the far plane's, so it can be
+ * drawn after the land and only the pixels it shows in are worked out: looking down on the village, none.
+ */
+export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false, reversedDepth = false): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({
     side: BackSide,
     depthWrite: false,
@@ -289,6 +314,8 @@ export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false): Me
   mat.name = 'PhysicalSkyDomeMaterial';
   const dir = normalize(positionLocal);
   mat.colorNode = vec3(buildFullSkyNode(dir, u, { includeSunDisk: true, clampSunGlowForProbe: false, cheap }));
+  const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(positionLocal, 1.0));
+  mat.vertexNode = vec4(clip.xy, reversedDepth ? float(0.0) : clip.w, clip.w);
   return mat;
 }
 

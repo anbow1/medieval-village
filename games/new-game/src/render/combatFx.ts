@@ -25,6 +25,7 @@ import {
   InstancedMesh,
   Matrix4,
   MeshBasicNodeMaterial,
+  MeshLambertNodeMaterial,
   MeshStandardNodeMaterial,
   Quaternion,
   RingGeometry,
@@ -52,8 +53,9 @@ import {
 } from 'three/tsl';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
+import { nearFade } from './sky.ts';
 import { BUILDING_DEFS, buildingFootprintL5CenterAndRadius, COMBAT, GUNS, STANCES, UNIT_DEFS, type BuildingTypeId, type GoodId } from '../config.ts';
-import type { FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
+import type { BuildingEntity, FormationKind, FxEvent, SimWorldState } from '../sim/types.ts';
 import { computeFormationSlotOffset, countAliveSoldiers } from '../sim/combat.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
 import { KEEP_LEVEL_METRICS } from './marchlandBuildings.ts';
@@ -109,6 +111,12 @@ interface PuffParticle {
   color: Color;
 }
 
+/** Where the flags on the roofs stand (simRenderer.ts knows the buildings' models). */
+export interface Roofs {
+  readonly floorOf: (b: BuildingEntity) => number;
+  readonly flagAt: (b: BuildingEntity, out: Vector3) => Vector3;
+}
+
 export interface CombatFxHandles {
   readonly spawnFxEvents: (events: readonly FxEvent[]) => void;
   readonly update: (
@@ -122,6 +130,7 @@ export interface CombatFxHandles {
     placementGhost: PlacementGhostPreview | null,
     paused: boolean,
     skipProceduralUnits?: boolean,
+    roofs?: Roofs,
   ) => void;
   readonly dispose: () => void;
 }
@@ -513,14 +522,14 @@ function makeInstanced(
   scene: Scene,
   name: string,
   geo: BufferGeometry,
-  mat: MeshStandardNodeMaterial | MeshBasicNodeMaterial,
+  mat: MeshStandardNodeMaterial | MeshLambertNodeMaterial | MeshBasicNodeMaterial,
   maxCount: number,
   castShadow = false,
 ): InstancedMesh {
   const im = new InstancedMesh(geo, mat, maxCount);
   im.name = name;
   im.castShadow = castShadow;
-  im.receiveShadow = !castShadow && mat instanceof MeshStandardNodeMaterial;
+  im.receiveShadow = !castShadow && !(mat instanceof MeshBasicNodeMaterial);
   im.frustumCulled = false;
   im.instanceMatrix.setUsage(DynamicDrawUsage);
   markStaticInstances(im);
@@ -541,6 +550,7 @@ function finalizeBatch(im: InstancedMesh, count: number): void {
   } else {
     im.count = count;
   }
+  im.visible = count > 0;
   im.instanceMatrix.clearUpdateRanges();
   im.instanceMatrix.addUpdateRange(0, uploadCount * 16);
   im.instanceMatrix.needsUpdate = true;
@@ -551,9 +561,28 @@ function finalizeBatch(im: InstancedMesh, count: number): void {
   }
 }
 
-export function buildCombatFx(scene: Scene): CombatFxHandles {
+/** A horse raises dust above this pace (m/s: the gallop), so many puffs a second, no farther than this from the eye (m). */
+const DUST_FROM_MS = 4.5;
+const DUST_PER_S = 1.1;
+const DUST_REACH_M = 170;
+/** Clods of thrown earth at once, and how long one lasts (s). */
+const CLOD_CAP = 90;
+const CLOD_S = 1.5;
+const CLOD_AXIS = new Vector3(0.6, 0.3, 0.74).normalize();
+const COL_EARTH = new Color(0x4a3826);
+
+/**
+ * `lite` (minimal / veryLow presets): no dust behind the horses (see-through layers cost them most), and banners use a Lambert cloth material. The
+ * PBR + environment-probe build is a ~26k-char fragment shader per banner pool
+ * that iPad Safari (WebGL2 on Metal) failed to link during warm-up.
+ */
+export function buildCombatFx(
+  scene: Scene,
+  lite = false,
+  isWet: (x: number, z: number) => boolean = () => false,
+): CombatFxHandles {
   const geos: BufferGeometry[] = [];
-  const mats: (MeshStandardNodeMaterial | MeshBasicNodeMaterial)[] = [];
+  const mats: (MeshStandardNodeMaterial | MeshLambertNodeMaterial | MeshBasicNodeMaterial)[] = [];
 
   // Shared solid PBR material supporting per-instance colour (1 compiled shader family for horses, cannons, crates, arrows, banners!)
   const solidMat = new MeshStandardNodeMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.16 });
@@ -580,7 +609,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   smokeMat.name = 'MarchlandCombatFxSmoke';
   {
     const facing = pow(abs(dot(normalView, vec3(0, 0, 1))), float(1.6));
-    smokeMat.opacityNode = attribute('aFade', 'float').mul(facing).mul(float(0.54));
+    smokeMat.opacityNode = attribute('aFade', 'float').mul(facing).mul(float(0.54)).mul(nearFade());
   }
   mats.push(smokeMat);
 
@@ -656,12 +685,14 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
 
   // 7. Realistic Wind-Rippling Heraldic Standards per faction (Side 0 gonfalon, Side 1 swallowtail, Side 2 guidon; cap 64 each)
   const uBannerTime = uniform(0);
-  const bannerMat = new MeshStandardNodeMaterial({
-    color: 0xffffff,
-    roughness: 0.78,
-    metalness: 0.08,
-    side: DoubleSide,
-  });
+  const bannerMat = lite
+    ? new MeshLambertNodeMaterial({ color: 0xffffff, side: DoubleSide })
+    : new MeshStandardNodeMaterial({
+        color: 0xffffff,
+        roughness: 0.78,
+        metalness: 0.08,
+        side: DoubleSide,
+      });
   bannerMat.name = 'MarchlandCombatFxClothBanner';
   {
     const clothInfo = attribute('aCloth', 'vec2');
@@ -707,7 +738,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     geo.setAttribute('aTint', tintAttr);
     geo.setAttribute('aWind', windAttr);
     geos.push(geo);
-    const mesh = makeInstanced(scene, name, geo, bannerMat, 64, true);
+    const mesh = makeInstanced(scene, name, geo, bannerMat, 64, !lite);
     return { mesh, tintAttr, windAttr };
   };
 
@@ -770,6 +801,46 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   }
   const sparks: SparkParticle[] = [];
   let dmgSmokeAccumS = 0;
+
+  /** Earth thrown up where a ball or a bomb comes down (after Marchland's groundEffects.ts). */
+  interface ClodParticle {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    size: number;
+    spin: number;
+    ageS: number;
+  }
+  const clods: ClodParticle[] = [];
+  /** Small steady noise for the looks alone; the simulation has its own. */
+  let noiseState = 1;
+  const noise = (): number => {
+    noiseState = (Math.imul(noiseState, 1103515245) + 12345) & 0x7fffffff;
+    return noiseState / 0x80000000;
+  };
+
+  const throwEarth = (x: number, y: number, z: number, count: number): void => {
+    if (isWet(x, z)) return;
+    for (let i = 0; i < count; i++) {
+      if (clods.length >= CLOD_CAP) clods.shift();
+      const a = noise() * Math.PI * 2;
+      const out = 0.8 + noise() * 2.6;
+      clods.push({
+        x,
+        y: y + 0.1,
+        z,
+        vx: Math.cos(a) * out,
+        vy: 3.2 + noise() * 3.8,
+        vz: Math.sin(a) * out,
+        size: 0.35 + noise() * 0.6,
+        spin: (noise() - 0.5) * 16,
+        ageS: 0,
+      });
+    }
+  };
 
   const spawnSpark = (
     x: number,
@@ -841,6 +912,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         }
       } else if (ev.kind === 'mortarImpact' || ev.kind === 'wallCollapse') {
         const count = ev.kind === 'wallCollapse' ? 10 : 7;
+        if (ev.kind === 'mortarImpact') throwEarth(ev.x, ev.y, ev.z, 14);
         spawnFlash(ev.x, ev.y + 0.65, ev.z, ev.kind === 'wallCollapse' ? 1.45 : 1.25, 0.16);
         for (let i = 0; i < count; i++) {
           const ang = (i / count) * Math.PI * 2 + ev.z * 0.3;
@@ -899,7 +971,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
   const update = (
     dtS: number,
     state: SimWorldState,
-    _cameraPos: Vector3,
+    cameraPos: Vector3,
     heightAt: (x: number, z: number) => number,
     selectedRegimentIds: ReadonlySet<number>,
     selectedBuildingId: number | null,
@@ -907,6 +979,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
     placementGhost: PlacementGhostPreview | null,
     paused: boolean,
     skipProceduralUnits = false,
+    roofs?: Roofs,
   ): void => {
     if (!paused && dtS > 0) {
       animClockS += dtS;
@@ -929,6 +1002,32 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       const alive = countAliveSoldiers(reg);
       if (alive <= 0) continue;
       const def = UNIT_DEFS[reg.unitType];
+
+      // Dust behind horses at the gallop
+      if (!lite && !paused && dtS > 0 && def.unitClass === 'cavalry' && !reg.dismounted) {
+        for (const s of reg.soldiers) {
+          if (!s.alive || noise() >= DUST_PER_S * dtS) continue;
+          const pace = Math.max(s.speedMs ?? 0, reg.currentSpeedMs * 0.85);
+          if (pace < DUST_FROM_MS) continue;
+          const y = heightAt(s.x, s.z);
+          const away = Math.hypot(s.x - cameraPos.x, y - cameraPos.y, s.z - cameraPos.z);
+          if (away > DUST_REACH_M || isWet(s.x, s.z)) continue;
+          const hx = Math.sin(s.yawRad);
+          const hz = Math.cos(s.yawRad);
+          spawnPuff(
+            s.x - hx * 0.9,
+            y + 0.25,
+            s.z - hz * 0.9,
+            hx * pace * 0.25 + 0.3,
+            0.4 + noise() * 0.35,
+            hz * pace * 0.25 + 0.12,
+            2.6,
+            0.4 + noise() * 0.2,
+            1.5,
+            COL_DUST,
+          );
+        }
+      }
 
       // Sculpted Cavalry Warhorses (skipped when 40-bone marchland warhorses are active or Dragoons are dismounted)
       if (!skipProceduralUnits && def.unitClass === 'cavalry' && !reg.dismounted) {
@@ -1035,7 +1134,7 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
       const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
       let wx = b.x;
       let wz = b.z;
-      let wy = heightAt(b.x, b.z);
+      let wy = roofs ? roofs.floorOf(b) : heightAt(b.x, b.z);
       let scale = 0.92;
       if (b.type === 'keep' && !b.isFortressDonzon) {
         const km = KEEP_LEVEL_METRICS[kl];
@@ -1050,7 +1149,12 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
         scale = 1.25;
       } else {
         // Watchtower rooftop faction banner (grows taller with tower level L1..L5)
-        wy += 8.6 + (kl - 1) * 0.85;
+        if (roofs) {
+          const top = roofs.flagAt(b, TEMP_POS);
+          wx = top.x;
+          wy = top.y - 0.15;
+          wz = top.z;
+        } else wy += 8.6 + (kl - 1) * 0.85;
         scale = 0.78 + (kl - 1) * 0.05;
       }
       const flagYaw = Math.atan2(-windZ, windX) + Math.sin(animClockS * 1.9 + b.id * 2.1) * 0.09;
@@ -1764,6 +1868,36 @@ export function buildCombatFx(scene: Scene): CombatFxHandles {
           bannerCounts[0] = bIdx + 1;
         }
       }
+    }
+
+    // Thrown earth, in the same draw call as the crates: it falls, lies a moment and shrinks away
+    for (let i = clods.length - 1; i >= 0; i--) {
+      const cl = clods[i]!;
+      if (!paused && dtS > 0) {
+        cl.ageS += dtS;
+        cl.vy -= 9.81 * dtS;
+        cl.x += cl.vx * dtS;
+        cl.z += cl.vz * dtS;
+        const ground = heightAt(cl.x, cl.z);
+        cl.y = Math.max(ground, cl.y + cl.vy * dtS);
+        if (cl.y === ground) {
+          cl.vx = 0;
+          cl.vz = 0;
+          cl.spin = 0;
+        }
+      }
+      if (cl.ageS >= CLOD_S) {
+        clods.splice(i, 1);
+        continue;
+      }
+      if (crateCount >= 140) continue;
+      TEMP_POS.set(cl.x, cl.y, cl.z);
+      TEMP_QUAT.setFromAxisAngle(CLOD_AXIS, cl.size * 9 + cl.spin * cl.ageS);
+      TEMP_SCALE.setScalar(cl.size * Math.min(1, (CLOD_S - cl.ageS) / 0.3));
+      TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
+      crateMesh.setMatrixAt(crateCount, TEMP_MAT);
+      crateMesh.setColorAt(crateCount, COL_EARTH);
+      crateCount++;
     }
 
     finalizeBatch(horseMesh, horseCount);

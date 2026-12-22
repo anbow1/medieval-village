@@ -20,7 +20,6 @@ import {
   DynamicDrawUsage,
   Euler,
   Float32BufferAttribute,
-  Frustum,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
@@ -35,7 +34,7 @@ import {
   Sphere,
   SphereGeometry,
   Vector3,
-  type Camera,
+  type PerspectiveCamera,
   type Material,
   type Scene,
   type Texture,
@@ -102,6 +101,8 @@ import { buildLeafyBushGeometry, createLeafCardMaterial } from './foliage.ts';
 import { buildGrassField, type GrassFieldHandles } from './grassField.ts';
 import { markStaticInstances } from './instancing.ts';
 import { buildLakeWater, type LakeWaterHandles } from './lakeWater.ts';
+import { clusteredIndex } from './farGeometry.ts';
+import { ViewCull } from './viewCull.ts';
 import { SHADOW_ONLY_LAYER } from './lighting.ts';
 import {
   buildSimWorldRenderer,
@@ -121,6 +122,12 @@ import {
 } from './unitInstancer.ts';
 import { buildMarchlandUnits, type MarchlandUnitsHandles } from './marchlandUnits.ts';
 import { loadMarchlandBuildingLevels } from './marchlandBuildings.ts';
+
+/** The cube a far fern's vertices are gathered in, and how high a fern stands (m). */
+const FERN_CELL_M = 0.09;
+const FERN_HIGH_M = 0.55;
+/** The ferns' squares of the map: small, so that the far ones can be thinned while those at the camera stay whole (m). */
+const FERN_CHUNK_M = 60;
 
 interface SubMeshPart {
   readonly geometry: BufferGeometry;
@@ -193,7 +200,9 @@ export interface WorldHandles {
     formationGhost: FormationGhostPreview | null,
     placementGhost: PlacementGhostPreview | null,
     paused: boolean,
-    camera?: Camera,
+    camera?: PerspectiveCamera,
+    /** Height of the drawn picture in device pixels: how small a far figure is on the screen. */
+    viewportHeightPx?: number,
   ) => void;
   readonly getLodSummary: () => Record<string, number>;
   readonly getWorldMetrics: () => {
@@ -812,6 +821,23 @@ function buildCapturePointMarkers(
 }
 
 /** Helper building a multi-LOD GPU InstancedMesh batch (trees, mossy rocks, walls, cannons, repeated buildings). */
+/**
+ * One impostor material per billboard texture: a material per chunk gave every
+ * tree chunk its own shader build (48 extra programs on a 4×4 chunk map).
+ */
+const impostorMatByTex = new WeakMap<Texture, MeshStandardNodeMaterial>();
+
+/**
+ * Re-uploads only the instances in use. Tree batches are marked static (see
+ * shareStaticInstanceShaders) so their matrices come as an attribute sized past
+ * the uniform-buffer limit; without a range every LOD swap would upload all of it.
+ */
+function uploadInstances(m: InstancedMesh): void {
+  m.instanceMatrix.clearUpdateRanges();
+  m.instanceMatrix.addUpdateRange(0, Math.max(1, m.count) * 16);
+  m.instanceMatrix.needsUpdate = true;
+}
+
 function createMultiLodBatch(
   scene: Scene,
   namePrefix: string,
@@ -852,6 +878,7 @@ function createMultiLodBatch(
       im.setMatrixAt(0, ZERO_MATRIX);
       im.count = 1;
       im.instanceMatrix.needsUpdate = true;
+      markStaticInstances(im);
       scene.add(im);
       lodBuckets[li]!.push(im);
     }
@@ -872,14 +899,18 @@ function createMultiLodBatch(
     }
     impUv.needsUpdate = true;
     impostorGeo.translate(0, ih * 0.5 - sink, 0);
-    impostorMat = new MeshStandardNodeMaterial({
-      map: tpl.impostorTex,
-      alphaTest: 0.45,
-      roughness: 0.94,
-      metalness: 0.0,
-      side: DoubleSide,
-    });
-    impostorMat.name = `${namePrefix}_impostorMat`;
+    impostorMat = impostorMatByTex.get(tpl.impostorTex) ?? null;
+    if (!impostorMat) {
+      impostorMat = new MeshStandardNodeMaterial({
+        map: tpl.impostorTex,
+        alphaTest: 0.45,
+        roughness: 0.94,
+        metalness: 0.0,
+        side: DoubleSide,
+      });
+      impostorMat.name = `${namePrefix.replace(/_-?\d+:-?\d+$/, '')}_impostorMat`;
+      impostorMatByTex.set(tpl.impostorTex, impostorMat);
+    }
     impostorMesh = new InstancedMesh(impostorGeo, impostorMat, maxC);
     impostorMesh.name = `${namePrefix}_impostors`;
     impostorMesh.castShadow = false;
@@ -888,6 +919,7 @@ function createMultiLodBatch(
     impostorMesh.setMatrixAt(0, ZERO_MATRIX);
     impostorMesh.count = 1;
     impostorMesh.instanceMatrix.needsUpdate = true;
+    markStaticInstances(impostorMesh);
     scene.add(impostorMesh);
   }
 
@@ -903,6 +935,7 @@ function createMultiLodBatch(
     shadowMesh.setMatrixAt(0, ZERO_MATRIX);
     shadowMesh.count = 1;
     shadowMesh.instanceMatrix.needsUpdate = true;
+    markStaticInstances(shadowMesh);
     scene.add(shadowMesh);
   }
 
@@ -1936,6 +1969,7 @@ export async function buildStage5World(
     sourceRoot: Object3D,
     items: readonly { readonly x: number; readonly z: number; readonly yawRad: number; readonly scale: number; readonly yOverride?: number }[],
     castShadow = false,
+    chunkM?: number,
   ): void => {
     if (items.length === 0) return;
     const parts = extractStaticParts(sourceRoot);
@@ -1951,7 +1985,7 @@ export async function buildStage5World(
         TEMP_SCALE.set(it.scale, it.scale, it.scale);
         mats[i] = new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
       }
-      const chunks = chunkedInstances(part.geometry, part.material, { matrices: mats }, `${name}_p${pi}`, castShadow, true);
+      const chunks = chunkedInstances(part.geometry, part.material, { matrices: mats }, `${name}_p${pi}`, castShadow, true, chunkM);
       for (const ch of chunks) {
         scene.add(ch);
         staticInstancedMeshes.push(ch);
@@ -1959,13 +1993,40 @@ export async function buildStage5World(
     }
   };
 
+  const ferns: { readonly mesh: InstancedMesh; readonly full: BufferGeometry; readonly far: BufferGeometry }[] = [];
+  const fernFar = new Map<BufferGeometry, BufferGeometry>();
   if (fernGltf) {
     const fernsBefore = staticInstancedMeshes.length;
-    addStaticBatch('PolyHavenFerns', fernGltf.scene, layout.ferns, false);
+    addStaticBatch('PolyHavenFerns', fernGltf.scene, layout.ferns, false, FERN_CHUNK_M);
     for (let fi = fernsBefore; fi < staticInstancedMeshes.length; fi++) {
-      clearings.add(staticInstancedMeshes[fi]!, 0.85);
+      const near = staticInstancedMeshes[fi]!;
+      clearings.add(near, 0.85);
+      // The same fern from afar: its vertices gathered in cubes of 9 cm, a fraction of its 879 triangles
+      const full = near.geometry as BufferGeometry;
+      let far = fernFar.get(full);
+      if (!far) {
+        far = new BufferGeometry();
+        for (const [name, attribute] of Object.entries(full.attributes)) far.setAttribute(name, attribute);
+        far.setIndex(clusteredIndex(full, FERN_CELL_M));
+        disposableGeos.push(far);
+        fernFar.set(full, far);
+      }
+      near.computeBoundingSphere();
+      ferns.push({ mesh: near, full, far });
     }
   }
+  /** Thins the ferns that stand far off, and leaves out the farthest: under two pixels they only shimmer. */
+  const thinFerns = (cull: ViewCull): void => {
+    const thinSq = cull.smallFromSq(FERN_CELL_M, 1.6);
+    const goneSq = cull.smallFromSq(FERN_HIGH_M, 3);
+    for (const f of ferns) {
+      const ball = f.mesh.boundingSphere!;
+      const nearest = Math.max(0, Math.sqrt(cull.distanceSq(ball.center.x, ball.center.y, ball.center.z)) - ball.radius);
+      const geometry = nearest * nearest > thinSq ? f.far : f.full;
+      if (f.mesh.geometry !== geometry) f.mesh.geometry = geometry;
+      f.mesh.visible = nearest * nearest < goneSq;
+    }
+  };
   const propSources: Record<string, Object3D | undefined> = {
     barrel: barrelGltf?.scene,
     crate: crateGltf?.scene,
@@ -2174,7 +2235,7 @@ export async function buildStage5World(
               m.count = c[li]!;
               m.visible = true;
             }
-            m.instanceMatrix.needsUpdate = true;
+            uploadInstances(m);
           }
         }
         if (batch.impostorMesh) {
@@ -2186,7 +2247,7 @@ export async function buildStage5World(
             batch.impostorMesh.count = impCount;
             batch.impostorMesh.visible = true;
           }
-          batch.impostorMesh.instanceMatrix.needsUpdate = true;
+          uploadInstances(batch.impostorMesh);
         }
         if (batch.shadowMesh) {
           if (shCount === 0) {
@@ -2197,7 +2258,7 @@ export async function buildStage5World(
             batch.shadowMesh.count = shCount;
             batch.shadowMesh.visible = true;
           }
-          batch.shadowMesh.instanceMatrix.needsUpdate = true;
+          uploadInstances(batch.shadowMesh);
         }
       }
     }
@@ -2258,7 +2319,7 @@ export async function buildStage5World(
     unitInstancer = await buildUnitInstancer(scene, loader, unitSpawns, tracker, quality);
   }
   onStage?.('preparing world…', 0.94);
-  const combatFx = buildCombatFx(scene);
+  const combatFx = buildCombatFx(scene, quality === 'minimal' || quality === 'veryLow', (x, z) => terrain.isWater(x, z));
   const simRenderer = buildSimWorldRenderer({
     scene,
     terrain,
@@ -2281,8 +2342,7 @@ export async function buildStage5World(
     treeHooks,
   });
 
-  const cullProjView = new Matrix4();
-  const cullFrustum = new Frustum();
+  const viewCull = new ViewCull();
 
   const syncSimWorld: WorldHandles['syncSimWorld'] = (
     dtS,
@@ -2295,21 +2355,23 @@ export async function buildStage5World(
     placementGhost,
     paused,
     camera,
+    viewportHeightPx = 1080,
   ) => {
     simDrivenUnits = true;
     const hAt = (x: number, z: number): number => terrain.heightAt(x, z);
     simRenderer.sync(state, placementGhost);
     clearings.sync(state);
+    // A shadow reaches the farther into the picture the lower the sun stands
+    const sun = skyUniforms.uSunDir.value;
+    const shadowReachM = enableShadows ? Math.min(14, (3 * Math.hypot(sun.x, sun.z)) / Math.max(0.1, sun.y)) : 0;
+    if (camera) {
+      viewCull.set(camera, viewportHeightPx, shadowReachM, !enableShadows);
+      simRenderer.look(viewCull, shadowReachM);
+      thinFerns(viewCull);
+    }
     if (marchlandUnits) {
       unitInstancer.setVisible(false);
-      let activeFrustum: Frustum | null = null;
-      if (!enableShadows && camera) {
-        camera.updateMatrixWorld();
-        cullProjView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-        cullFrustum.setFromProjectionMatrix(cullProjView);
-        activeFrustum = cullFrustum;
-      }
-      marchlandUnits.syncFromSim(state, hAt, state.timeS, activeFrustum, cameraPos);
+      marchlandUnits.syncFromSim(state, hAt, state.timeS, viewCull, simRenderer);
     } else {
       unitInstancer.setVisible(true);
       unitInstancer.syncFromSim(state, cameraPos, hAt, state.timeS);
@@ -2325,6 +2387,7 @@ export async function buildStage5World(
       placementGhost,
       paused,
       marchlandUnits !== null,
+      simRenderer,
     );
     update(dtS, cameraPos, cameraDir, paused);
   };

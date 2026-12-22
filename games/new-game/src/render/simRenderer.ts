@@ -6,6 +6,7 @@
 // so ZERO GPU pipelines are ever compiled during live gameplay.
 
 import {
+  Box3,
   BoxGeometry,
   BufferAttribute,
   BufferGeometry,
@@ -32,7 +33,8 @@ import {
   type Scene,
 } from 'three/webgpu';
 import { abs, clamp, float, length, max, smoothstep, uv, vec2, vec3 } from 'three/tsl';
-import { BUILDING_DEFS, type QualityPreset } from '../config.ts';
+import { BUILDING_DEFS,
+  UNIT_DEFS, type QualityPreset } from '../config.ts';
 import { computeBuildingStripTransform } from '../sim/economy.ts';
 import type { GroundWorksMap } from '../sim/groundWorks.ts';
 import type { BuildingKind } from '../sim/maps.ts';
@@ -40,6 +42,7 @@ import type { TerrainField } from '../sim/terrain.ts';
 import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import type { PlacementGhostPreview } from './combatFx.ts';
 import {
+  buildingModelOf,
   FORTRESS_DONZON_KEY,
   INVADER_CAMP_KEY,
   KEEP_LEVEL_METRICS,
@@ -47,10 +50,15 @@ import {
   WINDMILL_SAILS_KEY,
   WINDMILL_SAIL_PIVOT,
   type MarchlandBuildingLevelKey,
+  type SmokePoint,
 } from './marchlandBuildings.ts';
+import type { ViewCull } from './viewCull.ts';
+import { PATINA_SHARE, SIDE_STEP } from './surfaces.ts';
+import { type YardSpot, yardSpots } from './yardSpots.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
+import { liftDecal } from './decals.ts';
 
 export interface SimBuildingTemplate {
   readonly lod0: Object3D;
@@ -79,8 +87,72 @@ export interface StaticBuildingHook {
 
 export interface SimRendererHandles {
   readonly sync: (state: SimWorldState, placementGhost?: PlacementGhostPreview | null) => void;
+  /** Each frame, after `sync`: leaves out the models none of whose buildings show, and thins those that stand far off. */
+  readonly look: (cull: ViewCull, shadowReachM: number) => void;
+  /** Where goods can lie before a building, in the world's metres from its middle by the plot's own axes. */
+  readonly goodsSpots: (b: BuildingEntity) => readonly YardSpot[];
+  /** How much larger than its model a building is drawn. */
+  readonly scaleOf: (b: BuildingEntity) => number;
+  /** The height a building stands at: on a slope, above the bare ground. */
+  readonly floorOf: (b: BuildingEntity) => number;
+  /** Where the flag on a watchtower's roof stands. */
+  readonly flagAt: (b: BuildingEntity, out: Vector3) => Vector3;
   readonly dispose: () => void;
 }
+
+/** One model's instanced mesh, with the thinned model it shows when all of its buildings stand far off. */
+interface LevelPool {
+  readonly mesh: InstancedMesh;
+  readonly eraAttr: InstancedBufferAttribute;
+  readonly cap: number;
+  readonly near: BufferGeometry;
+  readonly far: BufferGeometry | null;
+  isFar: boolean;
+  readonly radiusM: number;
+  /** How many buildings it holds now. */
+  placed: number;
+}
+
+/** A building this many pixels to the metre is drawn thinned: the thinned models leave out what is under 0.15 m or so. */
+const FAR_DETAIL_M = 0.15;
+const FAR_DETAIL_PX = 1.4;
+/** Back to the full model this much nearer, so that it does not flicker between the two. */
+const FAR_HYSTERESIS = 0.88;
+/** A tall building's shadow reaches farther than a man's: this much on top of the reach the men get. */
+const TALL_SHADOW = 3;
+
+/** How much wider than its plot a building's soft shade is, both sides together (m): its rim is faint. */
+const SHADE_RIM_M = 5;
+/** A plinth is built where the ground under a building falls by more than this, m. */
+const PLINTH_FROM_M = 0.08;
+
+/** Every house is up to 5% wider, higher or deeper than its neighbour, so that a street looks built by hand. */
+function varied(b: BuildingEntity): readonly [number, number, number] {
+  if (b.type !== 'house') return [1, 1, 1];
+  return [0.95 + ((b.id * 17) % 11) * 0.01, 0.96 + ((b.id * 13) % 9) * 0.01, 0.95 + ((b.id * 31) % 11) * 0.01];
+}
+
+/** How a building sits on its ground. */
+interface Seat {
+  readonly type: BuildingEntity['type'];
+  readonly level: number;
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  /** The height it stands at. */
+  readonly y: number;
+  /** Half the side of its plinth. */
+  readonly halfSpan: number;
+  /** The lowest ground under it. */
+  readonly lowestM: number;
+}
+
+/** A workshop's chimney smokes on for this long after its last job, s. */
+const SMOKE_AFTER_S = 12;
+/** Fires that are never let out. */
+const CHIMNEY_ALWAYS: ReadonlySet<string> = new Set(['smelter', 'tavern', 'manufactory']);
+/** At most this many bundles of goods lie before a building. */
+const GOODS_SPOTS = 6;
 
 const ZERO_MAT = new Matrix4().makeScale(0, 0, 0);
 const TEMP_MAT = new Matrix4();
@@ -351,6 +423,13 @@ function createPreWarmedPool(
   return out;
 }
 
+/** The soft shade under a figure where there are no shadow maps, across and along (m, edge to edge; the outer half is the fade). */
+const SHADE_MAN = [1.5, 1.5] as const;
+const SHADE_HORSE = [2.2, 4.6] as const;
+const SHADE_GUN = [3.0, 4.6] as const;
+/** How far off from the sun it lies, as a share of its width. */
+const SHADE_AWAY = 0.16;
+
 function commitPool(meshes: readonly InstancedMesh[], count: number): void {
   const uploadCount = Math.max(1, count);
   for (const m of meshes) {
@@ -460,10 +539,16 @@ export function buildSimWorldRenderer(opts: {
     geo.setAttribute('aEra', attr);
     return attr;
   };
-  const buildingVisualEra = (b: BuildingEntity): number => {
-    if (b.level >= 5 || b.type === 'manufactory') return 3;
-    if (b.level === 4 || b.type === 'gunsmith' || b.type === 'powderMill' || b.type === 'townHall') return 2;
-    return 1;
+  /** What an instance wears: its owner's colour and its age, in one number for the shader (surfaces.ts). */
+  const dressOf = (b: BuildingEntity): number => {
+    const era =
+      b.level >= 5 || b.type === 'manufactory'
+        ? 3
+        : b.level === 4 || b.type === 'gunsmith' || b.type === 'powderMill' || b.type === 'townHall'
+          ? 2
+          : 1;
+    // The fraction gives each building a tint of its own (surfaces.ts)
+    return b.side * SIDE_STEP + era + ((b.id * 0.618) % 1) * PATINA_SHARE;
   };
 
   const disposableGeos: BufferGeometry[] = [];
@@ -535,8 +620,9 @@ export function buildSimWorldRenderer(opts: {
   // 1b. Pre-warmed high-detail L1/L2/L3 architectural pools from FPS/marchland with per-instance ERA_LOOK!
   const marchlandLevelPools = new Map<
     MarchlandBuildingLevelKey,
-    { mesh: InstancedMesh; eraAttr: InstancedBufferAttribute; cap: number }
+    LevelPool
   >();
+  const hasPool = (key: MarchlandBuildingLevelKey): boolean => marchlandLevelPools.has(key);
   let marchlandSailPool: {
     mesh: InstancedMesh;
     eraAttr: InstancedBufferAttribute;
@@ -589,7 +675,21 @@ export function buildSimWorldRenderer(opts: {
       im.instanceMatrix.needsUpdate = true;
       scene.add(im);
       allMeshes.push(im);
-      marchlandLevelPools.set(key, { mesh: im, eraAttr, cap });
+      const far = geo.userData['far'] as BufferGeometry | undefined;
+      if (far) {
+        far.setAttribute('aEra', eraAttr);
+        disposableGeos.push(far);
+      }
+      marchlandLevelPools.set(key, {
+        mesh: im,
+        eraAttr,
+        cap,
+        near: geo,
+        far: far ?? null,
+        isFar: false,
+        radiusM: geo.boundingSphere?.radius ?? 12,
+        placed: 0,
+      });
     }
   }
 
@@ -804,16 +904,15 @@ export function buildSimWorldRenderer(opts: {
   contactQuadGeo.rotateX(-Math.PI / 2);
   disposableGeos.push(contactQuadGeo);
 
+  const noShadowMaps = quality === 'minimal' || quality === 'veryLow';
   const contactGainNode = skyUniforms ? skyUniforms.uContactShadowGain : float(0.45);
   const bldContactMat = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     fog: true,
-    polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 2,
   });
   bldContactMat.name = 'MarchlandDynBuildingContactMat';
+  liftDecal(bldContactMat);
   {
     const lp = uv(0).mul(2.0).sub(vec2(1.0));
     const inner = float(0.62);
@@ -821,7 +920,12 @@ export function buildSimWorldRenderer(opts: {
     const d = length(excess).div(float(1.0).sub(inner));
     const fall = float(1.0).sub(smoothstep(float(0.0), float(1.0), d));
     bldContactMat.colorNode = vec3(0.025, 0.02, 0.015);
-    bldContactMat.opacityNode = clamp(fall.mul(fall).mul(contactGainNode).mul(0.88), 0.0, 0.56);
+    // Without shadow maps this shade stands for the building's shadow too: darker
+    bldContactMat.opacityNode = clamp(
+      fall.mul(fall).mul(contactGainNode).mul(noShadowMaps ? 1.35 : 0.88),
+      0.0,
+      noShadowMaps ? 0.7 : 0.56,
+    );
   }
   const DYN_BLD_CONTACT_CAP = 240;
   const dynBldContactMesh = new InstancedMesh(contactQuadGeo, bldContactMat, DYN_BLD_CONTACT_CAP);
@@ -837,25 +941,32 @@ export function buildSimWorldRenderer(opts: {
   scene.add(dynBldContactMesh);
   allMeshes.push(dynBldContactMesh);
 
+  /** The way shadows fall on the ground, by how long they are at most one unit. */
+  const shadeAway = (): { x: number; z: number } => {
+    const sun = skyUniforms?.uSunDir.value;
+    if (!sun) return { x: 0, z: 0 };
+    const flat = Math.hypot(sun.x, sun.z);
+    const reach = Math.min(1, flat / Math.max(0.2, sun.y)) / Math.max(1e-3, flat);
+    return { x: -sun.x * reach, z: -sun.z * reach };
+  };
+
   let unitContactMat: MeshBasicNodeMaterial | null = null;
   let dynUnitContactMesh: InstancedMesh | null = null;
-  const DYN_UNIT_CONTACT_CAP = 320;
-  if (quality === 'minimal' || quality === 'veryLow') {
+  const DYN_UNIT_CONTACT_CAP = 640;
+  if (noShadowMaps) {
     // On Minimal preset (iPad 7, shadow maps OFF), soft radial ground shadows under troops & villagers
     // eliminate floating silhouettes at just 1 tiny instanced draw call!
     unitContactMat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
       fog: true,
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
     });
     unitContactMat.name = 'MarchlandMinimalUnitContactMat';
+    liftDecal(unitContactMat);
     const lp = uv(0).mul(2.0).sub(vec2(1.0));
     const fall = float(1.0).sub(smoothstep(float(0.15), float(1.0), length(lp)));
     unitContactMat.colorNode = vec3(0.02, 0.018, 0.014);
-    unitContactMat.opacityNode = clamp(fall.mul(fall).mul(0.46), 0.0, 0.46);
+    unitContactMat.opacityNode = fall.mul(0.5);
 
     dynUnitContactMesh = new InstancedMesh(contactQuadGeo, unitContactMat, DYN_UNIT_CONTACT_CAP);
     dynUnitContactMesh.name = 'DynMinimalUnitContactShadows';
@@ -872,22 +983,188 @@ export function buildSimWorldRenderer(opts: {
     allMeshes.push(dynUnitContactMesh);
   }
 
-  const CHIMNEY_TYPES = new Set<string>([
-    'keep',
-    'house',
-    'bakery',
-    'tavern',
-    'brewery',
-    'smelter',
-    'smithy',
-    'armourer',
-    'gunsmith',
-    'gunFoundry',
-    'manufactory',
-    'butcher',
-    'hunter',
-  ]);
   const chimneyEmitters: Vector3[] = [];
+  /** The chimneys of the plain templates, from the `smoke` point each carries. */
+  const templateSmoke = new Map<BuildingKind, readonly SmokePoint[]>();
+  for (const [kind, tpl] of buildingTemplates) {
+    tpl.lod0.updateMatrixWorld(true);
+    tpl.lod0.traverse((o) => {
+      if (templateSmoke.has(kind) || !o.name.toLowerCase().includes('smoke')) return;
+      o.getWorldPosition(TEMP_POS);
+      templateSmoke.set(kind, [[TEMP_POS.x, TEMP_POS.y, TEMP_POS.z]]);
+    });
+  }
+  /** Where a building's chimneys are, or undefined for the models built in code, which do not say. */
+  const HEARTHS: ReadonlySet<string> = new Set(['house', 'bakery', 'tavern', 'brewery', 'smelter', 'smithy', 'armourer', 'gunsmith', 'gunFoundry', 'manufactory', 'butcher', 'hunter']);
+  const smokeOf = (key: MarchlandBuildingLevelKey | null, b: BuildingEntity): readonly SmokePoint[] | undefined =>
+    key
+      ? (marchlandLevelPools.get(key)?.near.userData['smoke'] as readonly SmokePoint[] | undefined)
+      : templateSmoke.get(BUILDING_DEFS[b.type].modelKind);
+
+  const spotsByGeometry = new WeakMap<BufferGeometry, readonly YardSpot[]>();
+  const spotsAnywhere = yardSpots(null, GOODS_SPOTS);
+  const goodsSpots = (b: BuildingEntity): readonly YardSpot[] => {
+    const { key } = buildingModelOf(hasPool, b);
+    const geo = key
+      ? marchlandLevelPools.get(key)?.near
+      : dynamicBuildingPools.get(BUILDING_DEFS[b.type].modelKind)?.meshes[0]?.geometry;
+    if (!geo) return spotsAnywhere;
+    let spots = spotsByGeometry.get(geo);
+    if (!spots) {
+      spots = yardSpots(geo, GOODS_SPOTS);
+      spotsByGeometry.set(geo, spots);
+    }
+    return spots;
+  };
+  const wallBoxes = new WeakMap<BufferGeometry, Box3>();
+  /** The box about a model's walls and roof: about whatever stands above 45% of its height, down to the ground. */
+  const wallsOf = (geo: BufferGeometry): Box3 => {
+    let box = wallBoxes.get(geo);
+    if (!box) {
+      box = new Box3();
+      const at = geo.getAttribute('position');
+      const from = (geo.boundingBox?.max.y ?? 6) * 0.45;
+      for (let i = 0; i < at.count; i++) {
+        if (at.getY(i) >= from) box.expandByPoint(TEMP_POS.set(at.getX(i), at.getY(i), at.getZ(i)));
+      }
+      if (box.isEmpty()) box.set(new Vector3(-3, 0, -3), new Vector3(3, 6, 3));
+      box.min.y = 0;
+      wallBoxes.set(geo, box);
+    }
+    return box;
+  };
+
+  const flagTops = new WeakMap<BufferGeometry, Vector3>();
+  /** Where a watchtower's flag flies: on its model's highest point, in the world. */
+  const flagAt = (b: BuildingEntity, out: Vector3): Vector3 => {
+    const { key, scale } = buildingModelOf(hasPool, b);
+    const geo = key
+      ? marchlandLevelPools.get(key)?.near
+      : dynamicBuildingPools.get(BUILDING_DEFS[b.type].modelKind)?.meshes[0]?.geometry;
+    let top = geo ? flagTops.get(geo) : undefined;
+    if (!top) {
+      top = new Vector3(0, 0, 0);
+      const at = geo?.getAttribute('position');
+      for (let i = 0; at && i < at.count; i++) if (at.getY(i) > top.y) top.set(at.getX(i), at.getY(i), at.getZ(i));
+      if (geo) flagTops.set(geo, top);
+    }
+    const c = Math.cos(b.yawRad) * scale;
+    const s = Math.sin(b.yawRad) * scale;
+    return out.set(b.x + top.x * c + top.z * s, floorOf(b) + top.y * scale, b.z - top.x * s + top.z * c);
+  };
+
+  const seats = new Map<number, Seat>();
+  /** Where a building stands: on the highest ground under it, on a plinth down to the lowest. Worked out once for each level. */
+  const seatOf = (b: BuildingEntity): Seat => {
+    const known = seats.get(b.id);
+    if (known && known.type === b.type && known.level === b.level && known.x === b.x && known.z === b.z && known.yawRad === b.yawRad) return known;
+    const keepTier = b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : 0;
+    const mul = keepTier
+      ? [0.64, 0.68, 0.72, 0.86, 0.96][keepTier - 1]!
+      : b.level >= 4 ? 0.96 : b.level === 3 ? 0.9 : b.level === 2 ? 0.84 : 0.78;
+    const halfSpan = Math.max(2.4, BUILDING_DEFS[b.type].radiusM * mul);
+    const centerY = terrain.heightAt(b.x, b.z);
+    let lowestM = centerY;
+    let highestM = centerY;
+    if (b.type !== 'fisher') {
+      const cb = Math.cos(b.yawRad);
+      const sb = Math.sin(b.yawRad);
+      for (const sx of [-halfSpan, 0, halfSpan]) {
+        for (const sz of [-halfSpan, 0, halfSpan]) {
+          const h = terrain.heightAt(b.x + sx * cb + sz * sb, b.z - sx * sb + sz * cb);
+          lowestM = Math.min(lowestM, h);
+          highestM = Math.max(highestM, h);
+        }
+      }
+    }
+    // Lifted no more than this, so that it never looks perched on a steep edge, nor buried in the slope above it
+    const y = b.type === 'fisher' ? centerY : Math.min(centerY + 0.85, highestM);
+    const seat = { type: b.type, level: b.level, x: b.x, z: b.z, yawRad: b.yawRad, y, halfSpan, lowestM };
+    seats.set(b.id, seat);
+    return seat;
+  };
+  const floorOf = (b: BuildingEntity): number => seatOf(b).y;
+  const scaleOf = (b: BuildingEntity): number => buildingModelOf(hasPool, b).scale;
+
+  /** When each building last had someone at home or at work (the game's clock). */
+  const busyAtS = new Map<number, number>();
+  const smoking = new Set<number>();
+  let smokeSignature = '';
+  /** Smoke tells which houses are lived in and which workshops are at work; it hangs on a while between two jobs. */
+  const syncSmoke = (state: SimWorldState): void => {
+    if (!syncDynamicChimneys) return;
+    let signature = `${state.visualRevision}`;
+    smoking.clear();
+    for (const b of state.buildings) {
+      if (b.hp <= 0 || b.buildProgress < 1 || b.type === 'ruin') continue;
+      const busy = b.type === 'house' ? b.residents > 0 : b.type === 'keep' || CHIMNEY_ALWAYS.has(b.type) || b.status === 'working';
+      if (busy) busyAtS.set(b.id, state.timeS);
+      const last = busyAtS.get(b.id);
+      if (last === undefined || state.timeS < last || state.timeS - last > SMOKE_AFTER_S) continue;
+      smoking.add(b.id);
+      signature += `,${b.id}`;
+    }
+    if (signature === smokeSignature) return;
+    smokeSignature = signature;
+    chimneyEmitters.length = 0;
+    for (const b of state.buildings) {
+      if (b.buildProgress >= 1 && smoking.has(b.id) && chimneyEmitters.length < 48) {
+        const y = floorOf(b);
+        if (b.type === 'keep' && !b.isFortressDonzon) {
+          const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+          const km = KEEP_LEVEL_METRICS[kl];
+          const c = Math.cos(b.yawRad);
+          const s = Math.sin(b.yawRad);
+          chimneyEmitters.push(
+            new Vector3(b.x + km.chimneyX * c + km.chimneyZ * s, y + km.chimneyY, b.z - km.chimneyX * s + km.chimneyZ * c),
+          );
+        } else {
+          const { key, scale } = buildingModelOf(hasPool, b);
+          const smoke = smokeOf(key, b);
+          if (smoke) {
+            const vary = varied(b);
+            const c = Math.cos(b.yawRad) * scale;
+            const s = Math.sin(b.yawRad) * scale;
+            for (const [sx, sy, sz] of smoke) {
+              if (chimneyEmitters.length >= 48) break;
+              const lx = sx * vary[0];
+              const lz = sz * vary[2];
+              chimneyEmitters.push(new Vector3(b.x + lx * c + lz * s, y + sy * scale * vary[1], b.z - lx * s + lz * c));
+            }
+          } else if (HEARTHS.has(b.type)) {
+            const roofH = b.type === 'manufactory' ? 12.7 : b.type === 'tavern' ? 7.0 : b.level >= 2 ? 6.6 : 5.4;
+            const off = b.type === 'manufactory' ? -4.8 : 0.95;
+            chimneyEmitters.push(new Vector3(b.x + Math.cos(b.yawRad) * off, y + roofH, b.z - Math.sin(b.yawRad) * off));
+          }
+        }
+      }
+    }
+    syncDynamicChimneys(chimneyEmitters);
+  };
+
+  const look = (cull: ViewCull, shadowReachM: number): void => {
+    const nearSq = cull.smallFromSq(FAR_DETAIL_M, FAR_DETAIL_PX);
+    for (const pool of marchlandLevelPools.values()) {
+      if (pool.placed === 0) continue;
+      const at = pool.mesh.instanceMatrix.array;
+      let seen = false;
+      let nearestSq = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < pool.placed; i++) {
+        const x = at[i * 16 + 12]!;
+        const y = at[i * 16 + 13]!;
+        const z = at[i * 16 + 14]!;
+        seen ||= cull.sees(x, y, z, pool.radiusM * 1.12 + shadowReachM * (TALL_SHADOW - 1));
+        nearestSq = Math.min(nearestSq, cull.distanceSq(x, y, z));
+      }
+      pool.mesh.visible = seen;
+      if (!seen || !pool.far) continue;
+      const far = nearestSq > nearSq * (pool.isFar ? FAR_HYSTERESIS ** 2 : 1);
+      if (far !== pool.isFar) {
+        pool.isFar = far;
+        pool.mesh.geometry = far ? pool.far : pool.near;
+      }
+    }
+  };
 
   // Track which static animated Stage 5 buildings (windmill, gate) exist at boot so we never double-render them
   const matchStaticBuilding = (x: number, z: number): StaticBuildingHook | null => {
@@ -980,12 +1257,8 @@ export function buildSimWorldRenderer(opts: {
         // Skip only if handled by a visible un-upgraded static Stage 5 windmill actor
         if (matchStaticBuilding(b.x, b.z) && b.upgradingToLevel === null && b.level === 1) continue;
 
-        const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
-        const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
-        const hasMarchlandBody =
-          !b.isFortressDonzon &&
-          (marchlandLevelPools.has(`${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey) ||
-            marchlandLevelPools.has(`${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey));
+        const { key: millKey, scale: sc } = buildingModelOf(hasPool, b);
+        const hasMarchlandBody = millKey !== null;
         // Dedicated Era 2-3 procedural powderMill mesh has its own architecture (no windmill sails);
         // only attach native windmill sails when falling back to `windmill_l1` on minimal preset.
         if (b.type === 'powderMill' && hasMarchlandBody) continue;
@@ -995,13 +1268,11 @@ export function buildSimWorldRenderer(opts: {
         const angle = prevAngle - dtSim * speed;
         windmillAngles.set(b.id, angle);
 
-        const y = terrain.heightAt(b.x, b.z);
-        const era = buildingVisualEra(b);
+        const y = floorOf(b);
+        const era = dressOf(b);
         if (b.type === 'windmill' && hasMarchlandBody && marchlandSailPool) {
-          const sc = b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
           pushSail(true, b.x, y, b.z, b.yawRad, sc, angle, era);
         } else if (nativeSailPool) {
-          const sc = b.level >= 5 ? 1.32 : b.level === 4 ? 1.25 : b.level === 3 ? 1.18 : b.level === 2 ? 1.09 : 1.0;
           pushSail(false, b.x, y, b.z, b.yawRad, sc, angle, era);
         }
       }
@@ -1032,42 +1303,38 @@ export function buildSimWorldRenderer(opts: {
       }
     }
 
+    syncSmoke(state);
+
     // Minimal preset (no shadow maps): keep soft grounding discs under live troops & villagers every frame
     if (dynUnitContactMesh) {
       let uc = 0;
-      TEMP_QUAT.identity();
+      const away = shadeAway();
+      const at = (x: number, z: number): number => terrain.heightAt(x, z);
+      const lay = (x: number, z: number, yaw: number, across: number, along: number): void => {
+        if (uc >= DYN_UNIT_CONTACT_CAP) return;
+        // His shadow starts at his feet and falls away from the sun
+        const cx = x + away.x * SHADE_AWAY * across;
+        const cz = z + away.z * SHADE_AWAY * across;
+        const s = Math.sin(yaw) * along;
+        const c = Math.cos(yaw) * along;
+        const wx = Math.cos(yaw) * across;
+        const wz = -Math.sin(yaw) * across;
+        // The two sides follow the ground's slope, so the edges neither sink nor hover
+        const riseW = at(cx + wx / 2, cz + wz / 2) - at(cx - wx / 2, cz - wz / 2);
+        const riseL = at(cx + s / 2, cz + c / 2) - at(cx - s / 2, cz - c / 2);
+        TEMP_MAT.set(wx, 0, s, cx, riseW, 1, riseL, at(cx, cz) + 0.05, wz, 0, c, cz, 0, 0, 0, 1);
+        dynUnitContactMesh.setMatrixAt(uc++, TEMP_MAT);
+      };
       for (const reg of state.regiments) {
         if (reg.garrisonedInBuildingId !== null) continue;
-        const isBig =
-          reg.unitType === 'lightCav' ||
-          reg.unitType === 'heavyCav' ||
-          reg.unitType === 'cuirassiers' ||
-          reg.unitType === 'dragoons' ||
-          reg.unitType === 'hussars' ||
-          reg.unitType === 'cannon' ||
-          reg.unitType === 'mortar' ||
-          reg.unitType === 'falconets' ||
-          reg.unitType === 'culverins' ||
-          reg.unitType === 'horseGuns' ||
-          reg.unitType === 'fieldGuns';
-        const rad = isBig ? 2.15 : 1.15;
+        const cls = UNIT_DEFS[reg.unitType].unitClass;
+        const [across, along] =
+          cls === 'siege' ? SHADE_GUN : cls === 'cavalry' && !reg.dismounted ? SHADE_HORSE : SHADE_MAN;
         for (const s of reg.soldiers) {
-          if (!s.alive || uc >= DYN_UNIT_CONTACT_CAP) continue;
-          const y = terrain.heightAt(s.x, s.z);
-          TEMP_POS.set(s.x, y + 0.04, s.z);
-          TEMP_SCALE.set(rad, 1, rad);
-          TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
-          dynUnitContactMesh.setMatrixAt(uc++, TEMP_MAT);
+          if (s.alive) lay(s.x, s.z, s.yawRad, across, along);
         }
       }
-      for (const v of state.citizens) {
-        if (uc >= DYN_UNIT_CONTACT_CAP) break;
-        const y = terrain.heightAt(v.x, v.z);
-        TEMP_POS.set(v.x, y + 0.04, v.z);
-        TEMP_SCALE.set(1.05, 1, 1.05);
-        TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
-        dynUnitContactMesh.setMatrixAt(uc++, TEMP_MAT);
-      }
+      for (const v of state.citizens) lay(v.x, v.z, v.yawRad, SHADE_MAN[0], SHADE_MAN[1]);
       commitPool([dynUnitContactMesh], uc);
     }
 
@@ -1184,32 +1451,10 @@ export function buildSimWorldRenderer(opts: {
 
       // 9-point rotated footprint ground sampling (Marchland townView.ts groundUnder):
       // seat building at uphill max height so walls never bury into slopes, with stone plinth down to min height!
-      const keepTier = (b.type === 'keep' && !b.isFortressDonzon ? Math.max(1, Math.min(5, b.level)) : null) as 1 | 2 | 3 | 4 | 5 | null;
-      const keepPlinthMul = keepTier ? (keepTier === 1 ? 0.64 : keepTier === 2 ? 0.68 : keepTier === 3 ? 0.72 : keepTier === 4 ? 0.86 : 0.96) : 1.0;
-      const levelPlinthMul = keepTier ? keepPlinthMul : b.level >= 4 ? 0.96 : b.level === 3 ? 0.90 : b.level === 2 ? 0.84 : 0.78;
-      const halfSpan = Math.max(2.4, BUILDING_DEFS[b.type].radiusM * levelPlinthMul);
-      const centerY = terrain.heightAt(b.x, b.z);
-      let minCornerH = centerY;
-      let maxCornerH = centerY;
-      if (b.type !== 'fisher') {
-        const cb = Math.cos(b.yawRad);
-        const sb = Math.sin(b.yawRad);
-        for (const sx of [-halfSpan, 0, halfSpan]) {
-          for (const sz of [-halfSpan, 0, halfSpan]) {
-            if (sx === 0 && sz === 0) continue;
-            const wx = b.x + sx * cb + sz * sb;
-            const wz = b.z - sx * sb + sz * cb;
-            const ch = terrain.heightAt(wx, wz);
-            if (ch < minCornerH) minCornerH = ch;
-            if (ch > maxCornerH) maxCornerH = ch;
-          }
-        }
-      }
-      // Clamp lift slightly so steep edges never look perched, while preventing uphill wall burial
-      const y = b.type === 'fisher' ? centerY : Math.min(centerY + 0.85, maxCornerH);
+      const { y, halfSpan, lowestM } = seatOf(b);
       if (plinthCount < 160 && b.type !== 'fisher') {
-        const drop = y - minCornerH;
-        if (drop > 0.08) {
+        const drop = y - lowestM;
+        if (drop > PLINTH_FROM_M) {
           const span = halfSpan * 2.02;
           TEMP_POS.set(b.x, y + 0.08, b.z);
           TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
@@ -1266,32 +1511,13 @@ export function buildSimWorldRenderer(opts: {
       }
 
       const scaleY = b.buildProgress < 1 ? 0.22 + 0.78 * b.buildProgress : 1.0;
-      const clampedLvl5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
-      const clampedLvl3 = (b.level >= 3 ? 3 : b.level === 2 ? 2 : 1) as 1 | 2 | 3;
-      const useAltHouse = b.type === 'house' && ((Math.floor(b.x * 0.5) + Math.floor(b.z * 0.5)) & 1) === 1;
-      const houseSuffix = useAltHouse ? 'b' : '';
-      const exactKey: MarchlandBuildingLevelKey = b.isFortressDonzon
-        ? FORTRESS_DONZON_KEY
-        : (`${b.type}_${clampedLvl5}${houseSuffix}` as MarchlandBuildingLevelKey);
-      const fallbackKey: MarchlandBuildingLevelKey = b.isFortressDonzon
-        ? FORTRESS_DONZON_KEY
-        : (`${b.type}_${clampedLvl3}${houseSuffix}` as MarchlandBuildingLevelKey);
-      const plainExactKey = `${b.type}_${clampedLvl5}` as MarchlandBuildingLevelKey;
-      const plainFallbackKey = `${b.type}_${clampedLvl3}` as MarchlandBuildingLevelKey;
-      const mKey: MarchlandBuildingLevelKey = marchlandLevelPools.has(exactKey)
-        ? exactKey
-        : marchlandLevelPools.has(plainExactKey)
-          ? plainExactKey
-          : marchlandLevelPools.has(fallbackKey)
-            ? fallbackKey
-            : plainFallbackKey;
-      const hasExactMesh = marchlandLevelPools.has(exactKey) || marchlandLevelPools.has(plainExactKey);
-      const mPool = marchlandLevelPools.get(mKey);
+      const model = buildingModelOf(hasPool, b);
+      const mKey = model.key;
+      const levelScale = model.scale;
+      const mPool = mKey ? marchlandLevelPools.get(mKey) : undefined;
 
       // Course-by-course shader construction clipping for active construction sites!
-      const bEra = buildingVisualEra(b);
-      // Dedicated L4/L5 meshes (e.g., Keep L4/L5, Fortress Donżon) already have authentic larger footprints/heights — skip artificial lift!
-      const eraLift = b.isFortressDonzon || (hasExactMesh && b.level >= 4) ? 1.0 : b.level >= 5 ? 1.12 : b.level === 4 ? 1.06 : 1.0;
+      const bEra = dressOf(b);
       if (b.buildProgress < 1 && siteSlotIdx < siteSlots.length) {
         const kind: BuildingKind = b.isFortressDonzon ? 'fortress_donzon' : BUILDING_DEFS[b.type].modelKind;
         const fallbackPool = dynamicBuildingPools.get(kind);
@@ -1301,7 +1527,6 @@ export function buildSimWorldRenderer(opts: {
           slot.geometry = siteGeo;
           slot.position.set(b.x, y, b.z);
           slot.rotation.set(0, b.yawRad, 0);
-          const levelScale = mPool ? eraLift : b.level >= 5 ? 1.32 : b.level === 4 ? 1.25 : b.level === 3 ? 1.18 : b.level === 2 ? 1.09 : 1.0;
           slot.scale.set(levelScale, levelScale, levelScale);
           const topH = (siteGeo.boundingBox?.max.y ?? 6.5) * levelScale;
           const footingM = 0.35;
@@ -1312,16 +1537,13 @@ export function buildSimWorldRenderer(opts: {
           slot.userData['era'] = bEra;
           slot.visible = true;
         }
-      } else if (mPool) {
+      } else if (mPool && mKey) {
         const idx = marchlandCounts.get(mKey) ?? 0;
         if (idx < mPool.cap) {
           TEMP_POS.set(b.x, y, b.z);
           TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
-          // Organic village variety: deterministic ±5% footprint/height variation on houses so streets feel hand-built
-          const hxVar = b.type === 'house' ? 0.95 + ((b.id * 17) % 11) * 0.01 : 1.0;
-          const hzVar = b.type === 'house' ? 0.95 + ((b.id * 31) % 11) * 0.01 : 1.0;
-          const hyVar = b.type === 'house' ? 0.96 + ((b.id * 13) % 9) * 0.01 : 1.0;
-          TEMP_SCALE.set(eraLift * hxVar, scaleY * eraLift * hyVar, eraLift * hzVar);
+          const [hxVar, hyVar, hzVar] = varied(b);
+          TEMP_SCALE.set(levelScale * hxVar, scaleY * levelScale * hyVar, levelScale * hzVar);
           TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
           mPool.mesh.setMatrixAt(idx, TEMP_MAT);
           mPool.eraAttr.setX(idx, bEra);
@@ -1333,9 +1555,7 @@ export function buildSimWorldRenderer(opts: {
         if (!pool) continue;
         const idx = poolCounts.get(kind) ?? 0;
         if (idx >= pool.cap) continue;
-        const levelScale = b.level >= 5 ? 1.32 : b.level === 4 ? 1.25 : b.level === 3 ? 1.18 : b.level === 2 ? 1.09 : 1.0;
-        const hxVar = b.type === 'house' ? 0.95 + ((b.id * 17) % 11) * 0.01 : 1.0;
-        const hzVar = b.type === 'house' ? 0.95 + ((b.id * 31) % 11) * 0.01 : 1.0;
+        const [hxVar, , hzVar] = varied(b);
         TEMP_POS.set(b.x, y, b.z);
         TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
         TEMP_SCALE.set(levelScale * hxVar, scaleY * levelScale, levelScale * hzVar);
@@ -1348,12 +1568,24 @@ export function buildSimWorldRenderer(opts: {
       }
 
       if ((b.buildProgress < 1 || b.upgradingToLevel !== null) && scafCount < 24) {
-        const scafLevelMul = b.level >= 4 ? 1.22 : b.level === 3 ? 1.15 : b.level === 2 ? 1.07 : 1.0;
-        const r = BUILDING_DEFS[b.type].radiusM * 1.45 * scafLevelMul;
+        // About the walls themselves (not the yard's fences and stalls), and ahead of the courses laid
+        const model = buildingModelOf(hasPool, b);
+        const geo = model.key
+          ? marchlandLevelPools.get(model.key)?.near
+          : dynamicBuildingPools.get(b.isFortressDonzon ? 'fortress_donzon' : BUILDING_DEFS[b.type].modelKind)?.meshes[0]?.geometry;
+        const box = geo ? wallsOf(geo) : null;
+        const plain = BUILDING_DEFS[b.type].radiusM * 1.45;
+        const wide = box ? (box.max.x - box.min.x) * model.scale + 1.1 : plain;
+        const deep = box ? (box.max.z - box.min.z) * model.scale + 1.1 : plain;
+        const full = box ? Math.max(3.2, box.max.y * model.scale * 0.85) : 6;
+        const midX = box ? ((box.max.x + box.min.x) / 2) * model.scale : 0;
+        const midZ = box ? ((box.max.z + box.min.z) / 2) * model.scale : 0;
         const prog = b.buildProgress < 1 ? b.buildProgress : 0.75;
-        TEMP_POS.set(b.x, y, b.z);
+        const cy = Math.cos(b.yawRad);
+        const sy = Math.sin(b.yawRad);
+        TEMP_POS.set(b.x + midX * cy + midZ * sy, y, b.z - midX * sy + midZ * cy);
         TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
-        TEMP_SCALE.set(r, 3.6 + 2.4 * prog, r);
+        TEMP_SCALE.set(wide, Math.min(full, full * (0.45 + 0.75 * prog)), deep);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         dynScafMesh.setMatrixAt(scafCount++, TEMP_MAT);
       }
@@ -1379,7 +1611,7 @@ export function buildSimWorldRenderer(opts: {
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         for (let pi = 0; pi < gatePool.meshes.length; pi++) {
           gatePool.meshes[pi]!.setMatrixAt(idx, TEMP_MAT);
-          gatePool.eraAttrs[pi]?.setX(idx, 1);
+          gatePool.eraAttrs[pi]?.setX(idx, g.side * SIDE_STEP + 1);
         }
         poolCounts.set('gate_l1', idx + 1);
       }
@@ -1447,13 +1679,14 @@ export function buildSimWorldRenderer(opts: {
         TEMP_SCALE.set(1, 1, 1);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         campPool.mesh.setMatrixAt(0, TEMP_MAT);
-        campPool.eraAttr.setX(0, 0);
+        campPool.eraAttr.setX(0, SIDE_STEP);
         marchlandCounts.set(INVADER_CAMP_KEY, 1);
       }
     }
 
     for (const [key, pool] of marchlandLevelPools) {
-      commitPool([pool.mesh], marchlandCounts.get(key) ?? 0);
+      pool.placed = marchlandCounts.get(key) ?? 0;
+      commitPool([pool.mesh], pool.placed);
       pool.eraAttr.needsUpdate = true;
     }
     commitPool([dynPlinthMesh], plinthCount);
@@ -1470,9 +1703,8 @@ export function buildSimWorldRenderer(opts: {
       syncDynamicFarms(state.buildings);
     }
 
-    // Sync dynamic grounding contact shadows for all active built buildings + dynamic chimney smoke emitters!
+    // Sync dynamic grounding contact shadows for all active built buildings 
     let bldContactCount = 0;
-    chimneyEmitters.length = 0;
     for (const b of state.buildings) {
       if (b.hp <= 0 || b.type === 'ruin') continue;
       if (b.buildProgress >= 0.25 && bldContactCount < DYN_BLD_CONTACT_CAP && !matchStaticBuilding(b.x, b.z)) {
@@ -1483,44 +1715,31 @@ export function buildSimWorldRenderer(opts: {
         const rad = BUILDING_DEFS[b.type].radiusM * tierMul;
         const span = Math.max(3.4, rad * 2.15);
         const y = terrain.heightAt(b.x, b.z);
-        TEMP_POS.set(b.x, y + 0.035, b.z);
+        // Where it is the only shadow, it is drawn off from the sun and reaches farther
+        const off = noShadowMaps ? shadeAway() : null;
+        // Under the level models it follows the model's own plot, which is wider than the walls
+        const { key, scale } = buildingModelOf(hasPool, b);
+        const box = off && key ? marchlandLevelPools.get(key)?.near.boundingBox : null;
+        const seat = seatOf(b);
+        const least = off ? Math.max(span + 1.6, seat.y - seat.lowestM > PLINTH_FROM_M ? seat.halfSpan * 2 + SHADE_RIM_M : 0) : span;
+        const wide = box ? Math.max(least, (box.max.x - box.min.x) * scale + SHADE_RIM_M) : least;
+        const deep = box ? Math.max(least, (box.max.z - box.min.z) * scale + SHADE_RIM_M) : least;
+        const midX = box ? ((box.max.x + box.min.x) / 2) * scale : 0;
+        const midZ = box ? ((box.max.z + box.min.z) / 2) * scale : 0;
+        const cy = Math.cos(b.yawRad);
+        const sy = Math.sin(b.yawRad);
+        TEMP_POS.set(
+          b.x + midX * cy + midZ * sy + (off ? off.x * 0.9 : 0),
+          y + 0.035,
+          b.z - midX * sy + midZ * cy + (off ? off.z * 0.9 : 0),
+        );
         TEMP_QUAT.setFromAxisAngle(UP, b.yawRad);
-        TEMP_SCALE.set(span, 1, span);
+        TEMP_SCALE.set(wide, 1, deep);
         TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
         dynBldContactMesh.setMatrixAt(bldContactCount++, TEMP_MAT);
       }
-      if (b.buildProgress >= 1 && CHIMNEY_TYPES.has(b.type) && chimneyEmitters.length < 48) {
-        const y = terrain.heightAt(b.x, b.z);
-        if (b.type === 'keep' && !b.isFortressDonzon) {
-          const kl = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
-          const km = KEEP_LEVEL_METRICS[kl];
-          const c = Math.cos(b.yawRad);
-          const s = Math.sin(b.yawRad);
-          chimneyEmitters.push(
-            new Vector3(b.x + km.chimneyX * c + km.chimneyZ * s, y + km.chimneyY, b.z - km.chimneyX * s + km.chimneyZ * c),
-          );
-        } else {
-          const roofH =
-            b.type === 'manufactory'
-              ? 12.7
-              : b.type === 'keep'
-                ? 9.2 + (b.level >= 4 ? 1.8 : 0)
-                : b.type === 'tavern'
-                  ? 7.0
-                  : b.level >= 2
-                    ? 6.6
-                    : 5.4;
-          const off = b.type === 'manufactory' ? -4.8 : b.type === 'keep' ? 1.8 : 0.95;
-          chimneyEmitters.push(
-            new Vector3(b.x + Math.cos(b.yawRad) * off, y + roofH, b.z - Math.sin(b.yawRad) * off),
-          );
-        }
-      }
     }
     commitPool([dynBldContactMesh], bldContactCount);
-    if (syncDynamicChimneys) {
-      syncDynamicChimneys(chimneyEmitters);
-    }
 
     // 4. All active walls (smoothed along neighbor principal axis + crumbling vertically with damage) + masonry rubble heaps!
     if (dynWallMeshes.length > 0) {
@@ -1649,6 +1868,11 @@ export function buildSimWorldRenderer(opts: {
 
   return {
     sync,
+    look,
+    goodsSpots,
+    scaleOf,
+    floorOf,
+    flagAt,
     dispose() {
       for (const m of allMeshes) scene.remove(m);
       for (const sm of siteSlots) scene.remove(sm);

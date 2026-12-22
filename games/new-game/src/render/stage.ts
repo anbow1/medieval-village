@@ -48,8 +48,10 @@ import { CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type To
 import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
+import { noteReversedDepth } from './decals.ts';
 import { PassTimer } from './perf.ts';
-import { warmAllPipelines } from './warmup.ts';
+import { warmAllPipelines, warmPipelinesInBatches } from './warmup.ts';
+import { webglContextLost } from '../ui/gfxReport.ts';
 
 export interface StageOptions {
   readonly container: HTMLElement;
@@ -78,6 +80,10 @@ export class RenderStage {
 
   private baseDpr = 1;
   private renderScale = 1;
+  /** The canvas takes its new size at the next frame, just before it is drawn: setting it clears the picture, and between two frames that shows as a black flash. */
+  private resizePending = false;
+  /** Called when the picture's shape changed (the shadow cascades follow it). */
+  onResized: (() => void) | null = null;
   private lastWidth = 0;
   private lastHeight = 0;
   private readonly tmpVec3 = new Vector3();
@@ -280,6 +286,7 @@ export class RenderStage {
     renderer.inspector = passTimer;
 
     await renderer.init();
+    noteReversedDepth(renderer.reversedDepthBuffer);
 
     const isWebGPU = 'isWebGPUBackend' in (renderer.backend as object);
     if (isWebGPU && !explicitWebGPU) {
@@ -317,38 +324,71 @@ export class RenderStage {
     return 'isWebGPUBackend' in (this.renderer.backend as object) ? 'WebGPU' : 'WebGL2';
   }
 
+  /** Height of the drawn picture in device pixels. */
+  get pictureHeightPx(): number {
+    return this.uViewportSize.value.y;
+  }
+
   get currentRenderScale(): number {
     return this.renderScale;
   }
 
-  /** Shares shaders across static instanced meshes and warms every pipeline via one real frame. */
+  /** True when the WebGL context backing this stage is gone (GPU-process reset on Safari/iPad). */
+  isContextLost(): boolean {
+    if (webglContextLost()) return true;
+    const gl = (this.renderer.backend as { gl?: WebGL2RenderingContext }).gl;
+    return gl?.isContextLost?.() === true;
+  }
+
+  /**
+   * Weak presets and Safari's WebGL2 (ANGLE on Metal, which resets its GPU
+   * process when one frame links too many programs) warm up a slice per frame.
+   */
+  private warmUpInBatches(): boolean {
+    if (this.quality === 'minimal' || this.quality === 'veryLow') return true;
+    if (this.backendName !== 'WebGL2') return false;
+    const ua = navigator.userAgent;
+    return /AppleWebKit/.test(ua) && !/Chrome|Chromium|CriOS|Edg|Android/.test(ua);
+  }
+
+  /** Shares shaders across static instanced meshes and warms every pipeline via real frames. */
   async warmUp(): Promise<{ sharedInstances: number }> {
     const sharedInstances = shareStaticInstanceShaders(this.renderer, this.scene);
     // Playbook §11: wait for a real animation frame so PassNode renders and builds every pipeline (with hidden-tab fallback).
-    await new Promise<void>((resolve) => {
-      if (document.hidden) {
-        window.setTimeout(resolve, 16);
-        return;
-      }
-      let settled = false;
-      const done = (): void => {
-        if (settled) return;
-        settled = true;
-        resolve();
-      };
-      const tid = window.setTimeout(done, 250);
-      requestAnimationFrame(() => {
-        window.clearTimeout(tid);
-        done();
+    const nextFrame = (): Promise<void> =>
+      new Promise<void>((resolve) => {
+        if (document.hidden) {
+          window.setTimeout(resolve, 16);
+          return;
+        }
+        let settled = false;
+        const done = (): void => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const tid = window.setTimeout(done, 250);
+        requestAnimationFrame(() => {
+          window.clearTimeout(tid);
+          done();
+        });
       });
-    });
-    warmAllPipelines(this.scene, () => {
+    await nextFrame();
+    const render = (): void => {
       if (this.pipeline) {
         this.pipeline.render();
       } else {
         this.renderer.render(this.scene, this.camera);
       }
-    });
+    };
+    if (this.warmUpInBatches()) {
+      await warmPipelinesInBatches(this.scene, render, this.quality === 'veryLow' ? 6 : 12, nextFrame, () => this.isContextLost());
+    } else {
+      warmAllPipelines(this.scene, render);
+    }
+    if (this.isContextLost()) {
+      throw new Error('WebGL context lost while compiling shaders (GPU reset)');
+    }
     return { sharedInstances };
   }
 
@@ -361,7 +401,7 @@ export class RenderStage {
     }
     if (Math.abs(step.renderScale - this.renderScale) > 0.001) {
       this.renderScale = step.renderScale;
-      this.applyPixelSize();
+      this.resizePending = true;
     }
   }
 
@@ -398,6 +438,23 @@ export class RenderStage {
     this.uSunShaftWeight.value = presetStrength * fade * 0.32;
   }
 
+  /** Fits the picture to the page at the next frame. */
+  requestResize(): void {
+    this.resizePending = true;
+  }
+
+  /** The canvas may also change size with no event reaching us (an iPad turned round while the page slept). */
+  private fitToPage(): void {
+    const host = this.renderer.domElement.parentElement;
+    const w = Math.floor(host?.clientWidth || window.innerWidth);
+    const h = Math.floor(host?.clientHeight || window.innerHeight);
+    const reshaped = w > 0 && h > 0 && (w !== this.lastWidth || h !== this.lastHeight);
+    if (!reshaped && !this.resizePending) return;
+    this.resizePending = false;
+    this.resize(w, h);
+    this.onResized?.();
+  }
+
   resize(width: number, height: number): void {
     this.lastWidth = Math.max(1, Math.floor(width));
     this.lastHeight = Math.max(1, Math.floor(height));
@@ -419,6 +476,7 @@ export class RenderStage {
   }
 
   render(): void {
+    this.fitToPage();
     if (this.pipeline) {
       this.pipeline.render();
     } else {

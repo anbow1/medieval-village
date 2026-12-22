@@ -23,6 +23,12 @@ import { Game } from './app/game.ts';
 // Install graphics & WebGL2 shader-link diagnostics before renderer creation.
 watchGraphics();
 
+// Safari zooms the whole page when two fingers land outside the map (on a panel, between the buttons); the
+// page then stays zoomed over the game. It ignores user-scalable=no, but not this.
+for (const event of ['gesturestart', 'gesturechange'] as const) {
+  document.addEventListener(event, (e) => e.preventDefault());
+}
+
 function normalizeQuality(raw: string | null): QualityPreset | null {
   if (!raw) return null;
   const low = raw.trim().toLowerCase();

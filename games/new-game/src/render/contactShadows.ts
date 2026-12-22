@@ -21,6 +21,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
+import { liftDecal } from './decals.ts';
 import type { FloatUniform } from './sky.ts';
 
 interface ContactQuadSpec {
@@ -124,12 +125,9 @@ export class ContactShadowBatch {
       transparent: true,
       depthWrite: false,
       fog: true,
-      polygonOffset: true,
-      // Positive polygonOffset pushes toward camera under reversedDepthBuffer: true (playbook §11).
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
     });
     mat.name = 'MarchlandContactShadowMat';
+    liftDecal(mat);
 
     const localP = uv(0).mul(2.0).sub(vec2(1.0));
     const aContact = attribute('aContact', 'vec3');

@@ -20,8 +20,10 @@ import {
   type Object3D,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { BuildingTypeId, QualityPreset } from '../config.ts';
+import { BUILDING_DEFS, type BuildingTypeId, type QualityPreset } from '../config.ts';
+import type { BuildingEntity } from '../sim/types.ts';
 import type { AssetLoader } from './assetLoader.ts';
+import { BUILDING_SMOKE } from './buildingSmoke.ts';
 
 /** Maps mediveal-village BuildingTypeId -> marchland/buildings/ filename prefix (all 35 Blender GLB models). */
 const MARCHLAND_BUILDING_PREFIX: Partial<Record<BuildingTypeId, string>> = {
@@ -80,6 +82,8 @@ function resolveSurfaceTag(matName: string): {
   isIron: boolean;
   isEmber: boolean;
   isGlass: boolean;
+  /** Cloth in the owner's colour, given by the shader. */
+  isTeam: boolean;
   r: number;
   g: number;
   b: number;
@@ -119,7 +123,7 @@ function resolveSurfaceTag(matName: string): {
     linen: { layer: 11, isIron: false, defaultHex: 0xd8cfb8, uvScale: 0.55 },
     cloth: { layer: 11, isIron: false, defaultHex: 0xd4c8b0, uvScale: 0.55 },
     sack: { layer: 11, isIron: false, defaultHex: 0xc9b48a, uvScale: 0.6 },
-    team: { layer: 11, isIron: false, defaultHex: 0x3a64ad, uvScale: 0.55 },
+    team: { layer: 11, isIron: false, defaultHex: 0xffffff, uvScale: 0.55 },
     brick: { layer: 12, isIron: false, defaultHex: 0xffffff, uvScale: 0.42 },
     slate: { layer: 13, isIron: false, defaultHex: 0xffffff, uvScale: 0.46 },
     iron: { layer: 8, isIron: true, defaultHex: 0x565a60, uvScale: 0.5 },
@@ -158,6 +162,7 @@ function resolveSurfaceTag(matName: string): {
     isIron: entry.isIron,
     isEmber,
     isGlass,
+    isTeam: baseRaw === 'team',
     r: lift(col.r),
     g: lift(col.g),
     b: lift(col.b),
@@ -235,7 +240,7 @@ function convertMarchlandGlbToBuildingGeometry(
     const col = new Float32Array(count * 3);
 
     const layerEnc = tag.layer / 15.0;
-    const flagEnc = tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isTeam ? 4.0 : tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const x = pos.getX(i);
@@ -564,7 +569,7 @@ function buildProceduralBuildingGeometry(specs: readonly PartBox[]): BufferGeome
     const uv1 = new Float32Array(count * 2);
     const col = new Float32Array(count * 3);
     const layerEnc = tag.layer / 15.0;
-    const flagEnc = tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
+    const flagEnc = tag.isTeam ? 4.0 : tag.isGlass ? 3.0 : tag.isEmber ? 2.0 : tag.isIron ? 0.0 : 1.0;
 
     for (let i = 0; i < count; i++) {
       const px = pos.getX(i);
@@ -2091,6 +2096,148 @@ function buildArmyYardPropGeos(
   return out;
 }
 
+/** Every kind and level whose thinned model there is, as its key and its file's name. */
+function thinnedModels(): { readonly key: MarchlandBuildingLevelKey; readonly file: string }[] {
+  const out: { key: MarchlandBuildingLevelKey; file: string }[] = [];
+  for (const level of [1, 2, 3] as const) {
+    for (const [bType, prefix] of Object.entries(MARCHLAND_BUILDING_PREFIX) as [BuildingTypeId, string][]) {
+      out.push({ key: `${bType}_${level}`, file: `${prefix}_${level}` });
+    }
+    out.push({ key: `house_${level}b`, file: `house_${level}b` });
+  }
+  return out;
+}
+
+/** Loads the thinned `_far` models that `wanted` asks for, a few at a time. A missing one is left out. */
+async function loadFarModels(
+  loader: AssetLoader,
+  concurrency: number,
+  wanted: (key: MarchlandBuildingLevelKey) => boolean = () => true,
+  onProgress?: (done: number, total: number) => void,
+): Promise<Map<MarchlandBuildingLevelKey, BufferGeometry>> {
+  const out = new Map<MarchlandBuildingLevelKey, BufferGeometry>();
+  const jobs = thinnedModels().filter((j) => wanted(j.key));
+  let next = 0;
+  let done = 0;
+  const worker = async (): Promise<void> => {
+    while (next < jobs.length) {
+      const job = jobs[next++]!;
+      try {
+        const gltf = await loader.loadGlb(`assets/marchland/buildings/${job.file}_far.glb`);
+        const geo = convertMarchlandGlbToBuildingGeometry(gltf.scene, 'all');
+        disposeRaw(gltf.scene);
+        if (geo) {
+          geo.computeBoundingBox();
+          out.set(job.key, geo);
+        }
+      } catch {
+        // The full model, or the level below, stands in for it
+      }
+      done++;
+      onProgress?.(done, jobs.length);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  return out;
+}
+
+function disposeRaw(root: Object3D): void {
+  root.traverse((o) => {
+    if (o instanceof Mesh) (o.geometry as BufferGeometry).dispose();
+  });
+}
+
+/** The trade's things before the door, so a thinned model tells its trade as the full one does. */
+function withYardProps(geo: BufferGeometry, bType: BuildingTypeId): BufferGeometry {
+  geo.computeBoundingBox();
+  const frontZ = Math.min(5.2, Math.max(2.6, (geo.boundingBox?.max.z ?? 3.6) + 0.55));
+  const parts = buildYardSignatureProps(bType, frontZ);
+  if (parts.length === 0) return geo;
+  const merged = mergeExtraGeometries(geo, [buildProceduralBuildingGeometry(parts)]);
+  merged.computeBoundingBox();
+  return merged;
+}
+
+/**
+ * The weak presets: levels 2 and 3 of every kind that has no light model of its own here, as the thinned models.
+ * Without them a raised building was the same house a little larger. Levels 4 and 5 are level 3 with their age's look.
+ */
+async function loadThinnedLevels(
+  loader: AssetLoader,
+  result: Map<MarchlandBuildingLevelKey, BufferGeometry>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<void> {
+  const [far, mill] = await Promise.all([
+    loadFarModels(loader, 6, (key) => !/_1b?$/.test(key) && !result.has(key), onProgress),
+    loader.loadGlb('assets/marchland/buildings/windmill_1.glb').catch(() => null),
+  ]);
+  const sails = mill ? convertMarchlandGlbToBuildingGeometry(mill.scene, 'onlySails') : null;
+  if (mill) disposeRaw(mill.scene);
+  for (const [key, geo] of far) {
+    // A mill without its sails would be a tower
+    if (key.startsWith('windmill') && !sails) geo.dispose();
+    else result.set(key, withYardProps(geo, key.slice(0, key.lastIndexOf('_')) as BuildingTypeId));
+  }
+  if (sails) result.set(WINDMILL_SAILS_KEY, sails);
+  noteSmoke(result, new Set(far.keys()));
+}
+
+/** Notes on each loaded model where its chimneys are (`userData.smoke`); models built here in code have none noted. */
+function noteSmoke(models: Map<MarchlandBuildingLevelKey, BufferGeometry>, only?: ReadonlySet<string>): void {
+  for (const { key, file } of thinnedModels()) {
+    const geo = models.get(key);
+    if (geo && (!only || only.has(key))) geo.userData['smoke'] = BUILDING_SMOKE[file] ?? [];
+  }
+}
+
+/** What a level 4 or 5 building takes over from its level 3 body: the thinned body with the same front, and the chimneys. */
+function composeFront(
+  merged: BufferGeometry,
+  base: BufferGeometry,
+  front: BufferGeometry,
+  bType: BuildingTypeId,
+  level: 4 | 5,
+): void {
+  const far = base.userData['far'] as BufferGeometry | undefined;
+  merged.userData = {
+    smoke: [
+      ...((base.userData['smoke'] as readonly SmokePoint[] | undefined) ?? []),
+      ...(BUILDING_SMOKE[`${MARCHLAND_BUILDING_PREFIX[bType]}_${level}`] ?? []),
+    ],
+  };
+  const mergedFar = far ? mergeGeometries([far, front], false) : null;
+  if (mergedFar) merged.userData['far'] = mergedFar;
+}
+
+/** A chimney's mouth in the model's own metres. */
+export type SmokePoint = readonly [number, number, number];
+
+/** How a building is drawn: its model (null: the kind's plain template) and how much larger than that model. */
+export interface BuildingModel {
+  readonly key: MarchlandBuildingLevelKey | null;
+  readonly scale: number;
+}
+
+/**
+ * A building's size at levels 1 to 5, on top of its own model: a small first house, a grander last one. Fields, towers
+ * and the keep stay as they are: their land and their reach are fixed; so do the great buildings, which have one level.
+ */
+const LEVEL_SIZE = [0.88, 0.95, 1, 1.03, 1.06] as const;
+
+/** The model a building of this kind and level is drawn with, of those loaded. */
+export function buildingModelOf(has: (key: MarchlandBuildingLevelKey) => boolean, b: BuildingEntity): BuildingModel {
+  if (b.isFortressDonzon) return { key: has(FORTRESS_DONZON_KEY) ? FORTRESS_DONZON_KEY : null, scale: 1 };
+  const l5 = Math.max(1, Math.min(5, b.level)) as 1 | 2 | 3 | 4 | 5;
+  const l3 = Math.min(3, l5) as 1 | 2 | 3;
+  const second = b.type === 'house' && ((Math.floor(b.x * 0.5) + Math.floor(b.z * 0.5)) & 1) === 1 ? 'b' : '';
+  const own = [`${b.type}_${l5}${second}`, `${b.type}_${l5}`] as MarchlandBuildingLevelKey[];
+  const fixed = b.type === 'keep' || b.type === 'watchtower' || b.type === 'farm' || b.type === 'vineyard' || BUILDING_DEFS[b.type].maxLevel === 1;
+  for (const key of own) if (has(key)) return { key, scale: fixed ? 1 : LEVEL_SIZE[l5 - 1]! };
+  const below = [`${b.type}_${l3}${second}`, `${b.type}_${l3}`] as MarchlandBuildingLevelKey[];
+  for (const key of below) if (has(key)) return { key, scale: l5 >= 5 ? 1.12 : 1.06 };
+  return { key: null, scale: [1.0, 1.09, 1.18, 1.25, 1.32][l5 - 1]! };
+}
+
 /**
  * Loads L1/L2/L3 high-detail architectural GLB meshes from `assets/marchland/buildings/`
  * with bounded concurrency (avoids Safari/WebKit connection starvation on iPad/mobile)
@@ -2105,7 +2252,10 @@ export async function loadMarchlandBuildingLevels(
   const result = new Map<MarchlandBuildingLevelKey, BufferGeometry>();
   // Always register procedural Era 2-3 & Great Building meshes (tiny, zero extra textures/shaders!)
   registerAgesProceduralBuildings(result);
-  if (quality === 'minimal' || quality === 'veryLow') return result;
+  if (quality === 'minimal' || quality === 'veryLow') {
+    await loadThinnedLevels(loader, result, onProgress);
+    return result;
+  }
 
   // Fetch real high-detail army, artillery, workshop & market 3D props in parallel with GLBs
   const propsPromise: Promise<WorkshopPropLibrary> = Promise.all([
@@ -2136,10 +2286,11 @@ export async function loadMarchlandBuildingLevels(
     crate,
   }));
 
-  // On `low` (tablets / 3 GB RAM), load L1 architectural overrides (20 GLBs instead of 60)
-  // to save ~10 MB download and ~40 MB geometry RAM while keeping detailed L1 town architecture.
+  // On `low` (tablets / 3 GB RAM), only L1 comes at full detail; L2 and L3 come as the thinned `_far` models
+  // (a quarter of the triangles, 1.4 MB for both levels), so a raised building still changes its shape.
   const levels: readonly (1 | 2 | 3)[] = quality === 'low' ? [1] : [1, 2, 3];
   const jobs: { key: MarchlandBuildingLevelKey; bType: BuildingTypeId; url: string }[] = [];
+  const farPromise = loadFarModels(loader, quality === 'low' ? 4 : 8);
   for (const [bType, prefix] of Object.entries(MARCHLAND_BUILDING_PREFIX) as [BuildingTypeId, string][]) {
     for (const level of levels) {
       jobs.push({
@@ -2501,21 +2652,9 @@ export async function loadMarchlandBuildingLevels(
 
   // Download Era 2 & Era 3 front machine attachments (`*_4.glb` / `*_5.glb`) concurrently, then merge onto L3/L1 bases!
   const FRONT_SKIP = new Set<string>(['smithy', 'tower']);
-  const LOW_FRONT_ALLOW = new Set<BuildingTypeId>([
-    'house',
-    'barracks',
-    'gunFoundry',
-    'gunsmith',
-    'powderMill',
-    'townHall',
-    'manufactory',
-    'market',
-    'storehouse',
-  ]);
   const frontJobs: { bType: BuildingTypeId; prefix: string; lvl: 4 | 5 }[] = [];
   for (const [bType, prefix] of Object.entries(MARCHLAND_BUILDING_PREFIX) as [BuildingTypeId, string][]) {
     if (FRONT_SKIP.has(prefix)) continue;
-    if (quality === 'low' && !LOW_FRONT_ALLOW.has(bType)) continue;
     frontJobs.push({ bType, prefix, lvl: 4 }, { bType, prefix, lvl: 5 });
   }
   const frontGeos = new Map<string, { bType: BuildingTypeId; lvl: 4 | 5; geo: BufferGeometry }>();
@@ -2642,6 +2781,21 @@ export async function loadMarchlandBuildingLevels(
     fortressPromise,
   ]);
 
+  // The thinned models: what stands far off draws them, and on `low` levels 2 and 3 have nothing else
+  const farGeos = await farPromise;
+  for (const [key, thinned] of farGeos) {
+    const bType = key.slice(0, key.lastIndexOf('_')) as BuildingTypeId;
+    const far = withYardProps(thinned, bType);
+    const full = quality === 'low' && !/_1b?$/.test(key) ? undefined : result.get(key);
+    if (full) {
+      full.userData['far'] = far;
+    } else {
+      result.get(key)?.dispose();
+      result.set(key, far);
+    }
+  }
+  noteSmoke(result);
+
   // Compose Era 2 & Era 3 front attachments onto each building's L3 (or L1 on low) base
   for (const { bType, lvl, geo: frontGeo } of frontGeos.values()) {
     const base = result.get(`${bType}_3` as MarchlandBuildingLevelKey) ?? result.get(`${bType}_1` as MarchlandBuildingLevelKey);
@@ -2650,6 +2804,7 @@ export async function loadMarchlandBuildingLevels(
       if (merged) {
         merged.computeBoundingBox();
         merged.computeBoundingSphere();
+        composeFront(merged, base, frontGeo, bType, lvl);
         result.set(`${bType}_${lvl}` as MarchlandBuildingLevelKey, merged);
       }
       if (bType === 'house') {
@@ -2657,6 +2812,7 @@ export async function loadMarchlandBuildingLevels(
         if (altBase) {
           const mergedAlt = mergeGeometries([altBase.clone(), frontGeo.clone()], false);
           if (mergedAlt) {
+            composeFront(mergedAlt, altBase, frontGeo, bType, lvl);
             mergedAlt.computeBoundingBox();
             mergedAlt.computeBoundingSphere();
             result.set(`house_${lvl}b` as MarchlandBuildingLevelKey, mergedAlt);

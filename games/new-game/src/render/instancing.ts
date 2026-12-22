@@ -48,3 +48,22 @@ export function shareStaticInstanceShaders(renderer: WebGPURenderer, root: Objec
   });
   return changed;
 }
+
+/**
+ * Sends the GPU the first `count` instances of attributes refilled every frame, not their whole room: the
+ * lists of men have room for the largest army, and most frames show a fraction of it.
+ */
+export function sendUsed(count: number, ...attributes: readonly InstancedBufferAttribute[]): void {
+  if (count === 0) return;
+  for (const a of attributes) {
+    a.clearUpdateRanges();
+    a.addUpdateRange(0, count * a.itemSize);
+    a.needsUpdate = true;
+  }
+}
+
+/** The same for a mesh whose matrices (and tints) were written afresh and its `count` set. */
+export function sendInstances(mesh: InstancedMesh): void {
+  if (mesh.instanceColor) sendUsed(mesh.count, mesh.instanceMatrix, mesh.instanceColor);
+  else sendUsed(mesh.count, mesh.instanceMatrix);
+}

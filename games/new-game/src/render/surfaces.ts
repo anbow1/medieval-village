@@ -31,6 +31,7 @@ import {
   round,
   sin,
   smoothstep,
+  step,
   texture,
   uniform,
   uv,
@@ -245,6 +246,12 @@ export async function loadSurfaceLibrary(
   };
 }
 
+/** How far apart the owners' numbers stand in an instance's `aEra` (the age is 0 to 3 within it). */
+export const SIDE_STEP = 8;
+/** The part of `aEra` between two ages that tells one building from another (its tint). */
+export const PATINA_SHARE = 0.4;
+/** The sides' cloth: blue, red, ochre (the soldiers' colours, linear, brightened as the other tints are). */
+const TEAM_CLOTH = [vec3(0.16, 0.34, 0.66), vec3(0.66, 0.12, 0.1), vec3(0.76, 0.5, 0.1)] as const;
 const UNCUT_Y = 1e6;
 
 function createBuildingSurfaceMaterial(
@@ -278,12 +285,16 @@ function createBuildingSurfaceMaterial(
   // Era visual remapping (marchland surfaceModel.ts ERA_LOOK):
   //   Era 2 (L4 Early Modern): thatch/shingles -> terracotta red tile, plaster -> limewashed white, rubble -> ashlar
   //   Era 3 (L5 19th Century): thatch/shingles -> CC0 dark slate (13), plaster -> CC0 red brick (12), rubble -> ashlar, timber -> painted slate
-  const eraNode =
+  const dressNode =
     mode === 'instancedEra'
       ? attribute('aEra', 'float')
       : mode === 'site'
         ? uniform(1.0).onObjectUpdate((frame) => (frame.object?.userData['era'] as number | undefined) ?? 1.0)
         : float(1.0);
+  // An instance carries its owner with its age: side * SIDE_STEP + era (dressOf in simRenderer.ts)
+  const sideNode = floor(dressNode.add(0.5).div(SIDE_STEP));
+  const eraNode = dressNode.sub(sideNode.mul(SIDE_STEP));
+  const ownShare = fract(eraNode).div(PATINA_SHARE);
   const era2Mask = smoothstep(float(1.5), float(1.95), eraNode).mul(float(1.0).sub(smoothstep(float(2.5), float(2.95), eraNode)));
   const era3Mask = smoothstep(float(2.5), float(2.95), eraNode);
 
@@ -335,8 +346,10 @@ function createBuildingSurfaceMaterial(
     albSample = mix(albSample, ktxAlb.mul(vec3(0.76, 0.34, 0.24)), isBrickLayer);
     albSample = mix(albSample, ktxAlb.mul(vec3(0.52, 0.56, 0.62)), isSlateLayer);
   }
-  const glassMask = smoothstep(float(2.4), float(2.85), uv1.y);
-  const emberMask = smoothstep(float(1.35), float(1.85), uv1.y).mul(float(1.0).sub(glassMask));
+  // 4: cloth in the owner's colour (banners, awnings, shields on the wall)
+  const teamMask = smoothstep(float(3.4), float(3.85), uv1.y);
+  const glassMask = smoothstep(float(2.4), float(2.85), uv1.y).mul(float(1.0).sub(teamMask));
+  const emberMask = smoothstep(float(1.35), float(1.85), uv1.y).mul(float(1.0).sub(glassMask)).mul(float(1.0).sub(teamMask));
 
   // Calibrate Poly Haven KTX2 albedos for crisp sunlit RTS readability so wood grain, masonry,
   // roofs, and yard props stay luminous & detailed instead of crushing into muddy shadows.
@@ -392,7 +405,8 @@ function createBuildingSurfaceMaterial(
 
   // Forged iron door hinges, steel tools/anvils & straps override albedo/roughness/metalness.
   const ironOrDielectric = mix(eraTinted, vec3(0.42, 0.44, 0.48), ironMask);
-  const baseAlb = mix(ironOrDielectric, leadedGlassAlb, glassMask);
+  const teamCloth = mix(mix(TEAM_CLOTH[0], TEAM_CLOTH[1], step(float(0.5), sideNode)), TEAM_CLOTH[2], step(float(1.5), sideNode));
+  const baseAlb = mix(mix(ironOrDielectric, leadedGlassAlb, glassMask), plasterLifted.mul(teamCloth), teamMask);
 
   // Multiply by vertex tint/AO (COLOR_0) + crisp micro-AO from ORM.r.
   const vcol = vertexColor().rgb;
@@ -414,8 +428,10 @@ function createBuildingSurfaceMaterial(
 
   // Per-building organic patina variation (Manor Lords style: neighboring cottages never share identical tint!)
   const plotCell = floor(positionWorld.xz.div(10.5));
-  const plotHash = fract(sin(dot(plotCell, vec2(127.1, 311.7))).mul(43758.5453));
-  const plotHashB = fract(sin(dot(plotCell, vec2(269.5, 183.3))).mul(43758.5453));
+  // An instance brings its own number: by the ground's squares a wall that crosses two of them would change its tint halfway
+  const instanced = mode === 'instancedEra';
+  const plotHash = instanced ? ownShare : fract(sin(dot(plotCell, vec2(127.1, 311.7))).mul(43758.5453));
+  const plotHashB = instanced ? fract(ownShare.mul(7.3)) : fract(sin(dot(plotCell, vec2(269.5, 183.3))).mul(43758.5453));
   const patinaTint = mix(vec3(0.95, 0.97, 0.99), vec3(1.06, 1.03, 0.97), plotHash).mul(
     float(0.96).add(plotHashB.mul(0.08)),
   );

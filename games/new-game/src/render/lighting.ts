@@ -62,6 +62,24 @@ export interface ShadowConfigSummary {
   readonly initialized: boolean;
 }
 
+/**
+ * three r186's CSMShadowNode builds its cascade lookup afresh for every material:
+ * a new `reference('_cascades')` array uniform each time, declared in GLSL under
+ * its own node id. So every lit material compiled a program of its own that only
+ * differed in that name (Low preset: 666 programs at load, 64 distinct ones).
+ * Reusing the first output node keeps the names identical; the shader function
+ * itself is still built per program, since TSL keeps Fn output per builder.
+ */
+function shareCsmShaderNode(csm: CSMShadowNode): void {
+  const node = csm as unknown as { setup: (builder: unknown) => unknown };
+  const baseSetup = node.setup.bind(csm);
+  let shared: unknown = null;
+  node.setup = (builder: unknown): unknown => {
+    shared ??= baseSetup(builder);
+    return shared;
+  };
+}
+
 export class LightingRig {
   readonly sun: DirectionalLight;
   readonly csm: CSMShadowNode | null;
@@ -77,7 +95,12 @@ export class LightingRig {
 
   state: LightingState;
 
-  constructor(scene: Scene, quality: QualityPresetConfig, initialPreset: LightingPresetId = 'lateAutumn') {
+  constructor(
+    scene: Scene,
+    quality: QualityPresetConfig,
+    initialPreset: LightingPresetId = 'lateAutumn',
+    reversedDepth = false,
+  ) {
     this.hostScene = scene;
     this.quality = quality;
     this.skyUniforms = createPhysicalSkyUniforms();
@@ -109,6 +132,7 @@ export class LightingRig {
         },
       });
       this.csm.fade = true;
+      shareCsmShaderNode(this.csm);
       this.sun.shadow.shadowNode = this.csm;
     } else {
       this.sun.castShadow = false;
@@ -125,11 +149,12 @@ export class LightingRig {
 
     // 3. Single analytic sky dome (fog disabled; follows camera position; wraps outside 1120 m distant horizon hills).
     const isVeryLow = quality.id === 'veryLow';
-    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow);
+    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow, reversedDepth);
     this.skyDome = new Mesh(new SphereGeometry(1140, isVeryLow ? 16 : 32, isVeryLow ? 10 : 20), skyMat);
     this.skyDome.name = 'SkyDome';
     this.skyDome.frustumCulled = false;
-    this.skyDome.renderOrder = -1000;
+    // After every other opaque thing (they go by this order), before the water and the smoke
+    this.skyDome.renderOrder = 1000;
     scene.add(this.skyDome);
 
     // 4. Lightweight probe scene sharing the exact same sky + warm ground-bounce uniforms for PMREM.

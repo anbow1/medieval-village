@@ -2,6 +2,31 @@
 
 > Newest entries first (`GUIDE.md` §1, §6). Every measurement includes date, commit, exact method (script, preset, view, alternating before/after runs), Before | After table (pipelines, draw calls / triangles, texture memory, ready / GPU idle, build size), screenshot comparison crops in `games/new-game/results/<date>/`, and the decision + number behind it. Reverted attempts are logged too.
 
+## 2026-12-22 · Marchland's techniques on every preset; building solutions exchanged between the two games
+
+Contains the unmerged branch `claude/wonderful-noether-jnxnx9` (iPad boot crash, batched warm-up, shared shaders, recovery from a lost GPU).
+
+- **Measured how:** production builds, map `crossing`, paused after 2 s, 960×540, WebGL2 on SwiftShader; **draw calls / million triangles** per frame. No fps on a real iPad or PC was measured: only a software GPU is at hand.
+
+| View | Low before | Low after | Minimal before | Minimal after | High before | High after |
+|---|---|---|---|---|---|---|
+| town | 245 / 2.14 | **210 / 0.84** | 84 / 0.19 | 74 / 0.18 | 338 / 2.83 | **293 / 1.11** |
+| battle | 269 / 2.13 | **236 / 1.12** | 107 / 0.38 | 98 / 0.28 | 356 / 2.81 | **308 / 1.61** |
+| close | 262 / 2.17 | **227 / 1.35** | 106 / 0.40 | 92 / 0.39 | 350 / 2.86 | **308 / 1.82** |
+| whole map | 255 / 2.13 | **228 / 0.93** | 120 / 0.37 | 110 / 0.25 | 345 / 2.71 | **315 / 1.18** |
+
+  Shader programs: Low 765 → 111, Minimal 414 → 61 (most of it from the merged branch: 159 and 83). Very Low: 72 → 63 calls in town, 47 programs, triangles as before (it has no skinned men). "High before" is the merged branch, the others are `main`.
+- **Drawing less:** `viewCull.ts` (men outside the picture never reach the instance buffer), `farGeometry.ts` (far men, ferns and houses share vertices in small cubes), ferns in 60 m chunks.
+- **Buildings, from Marchland:** 27 kinds of new models, so that levels 1 to 5 can be told apart, also on Minimal and Very Low; a size per level; cloth in the colour of its side (the enemy had blue flags on barracks and towers); smoke only from lived-in and working buildings, at their real chimneys; scaffolds fitted to the walls; watchtower flags on the top of the model; goods and animals that keep clear of the doors and each other; everything seated on the building's plinth on slopes.
+- **Buildings, to Marchland:** side and back windows, glowing embers and glass, a tint and footing of each building's own, houses of slightly different size, smoke and fire from damaged buildings.
+- **Picture:** lake foam, dust and thrown earth, soft shades on presets without shadow maps, smoke that thins before the camera.
+- **Old faults fixed:** men placed by the shader gave no motion vectors, so TRAA never smoothed them; ground shades lay under the ground except on High WebGPU; still objects kept the light and fog of their first frame.
+- **Placement:** the reserved footprints of 9 kinds grew by 0.3 to 1.3 m to hold the new models (`config.ts`, caught by `economy.test.ts`); all mission maps still fit (`maps.test.ts`). Buildings already standing in a saved game stay where they are.
+- **High on WebGPU (software, 480×270): town 281 / 0.85, battle 290 / 1.07, no console errors.**
+- **Not done:** GTAO on High: its cost could not be judged without a real GPU.
+
+Levels 1 to 5 (`results/2026-12-22/levels-low-veryLow-high.jpg`): Low twice, Very Low, High; the second building of a row is under construction, all in the enemy's red.
+
 ## 2026-11-24 · Close camera rides over roofs (ported from anbow1/FPS marchland)
 
 - **What:** the RTS orbit eye (`src/app/rtsCamera.ts` `syncCamera`) now stays at least 2.5 m above the ground under it and half-way to its target, and above any building it passes over (`obstacleTopAt`, set in `game.ts` from `BUILDING_DEFS[type].radiusM`: an 11 m ridge, 22 m for the keep, easing off over the 6 m outside the footprint). Free bench spots are untouched.

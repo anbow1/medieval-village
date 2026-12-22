@@ -387,6 +387,14 @@ Measured on the forest map (SwiftShader, 640×360): 516 → ~130 draw calls,
    them), which is the cheap "invisible proxy" the high-end pipelines add
    separately. Impostors therefore need no collision of their own.
 
+9. **Pools of buildings and men: skip, thin, but do not shuffle** (medieval-village `render/viewCull.ts`,
+   `render/farGeometry.ts`; the same in Marchland). Men are written into their instance buffers only
+   when a sphere round them is in the picture (or can throw a shadow into it), and those a few pixels
+   high go to a second pool drawn with an index made at load by joining vertices that share a 10 cm cube.
+   For still things such as houses do **not** rewrite the instance matrices per view: three keeps
+   last frame's matrices for the motion vectors, so a slot that changes hands reads as a leap. Hide the
+   whole pool when none of its buildings show, and swap `mesh.geometry` for the thinned one when all are far.
+
 ### 5.6 Grass from real blades (`render/grassField.ts`, shared by all four games)
 
 Grass cards (a few crossed quads per tuft) read as paper on a phone at any
@@ -2597,6 +2605,9 @@ Condensed from the "Real-Time Coastal Simulator" prompt in
 | Most parked cars the same colour (the palette's fallback) | `hash >> n` on a hash above 2³¹ is negative in JS; `negative % len` stays negative and the array lookup is `undefined` | shift hashes with `>>>`; clamp indices with `Math.abs` |
 | A baked model's shared materials get darker each time another model is baked | the AO bake multiplies a material's `colorNode` by grime per bake | mark materials once (`WeakSet`) |
 | Road paint, bullet holes, tracks and scorch marks never show | the renderer uses a reversed depth buffer (near = 1), and three.js passes `polygonOffset` to the GPU unflipped: a negative bias pushes the decal *behind* its surface | with `reversedDepthBuffer: true`, use positive `polygonOffsetFactor` / `Units` |
+| Shades under houses and men show on one preset and are gone on the others | the same bias, with one sign for all: only High on WebGPU has the reversed depth buffer | ask the renderer once and pick the sign from it (medieval-village `render/decals.ts`, `liftDecal`) |
+| Soldiers placed by the vertex shader (identity instance matrices) shimmer while the rest is smooth under TRAA | last frame's position is the model's own, at the map's middle, so their history is thrown away | in the `positionNode`, when `builder.needsPreviousData()`, also assign `positionPrevious` |
+| An object that never moves keeps the fog and light of its first frame | object-group uniforms are refreshed only when the object itself changes | put sun, sky and fog uniforms in `renderGroup` |
 | A `CSMShadowNode` throws "Cannot read properties of undefined (reading 'oneMinus')" and nothing renders | setting `csm.camera` by hand before the first render skips its `_init`, so it has no cascade lights | leave `camera` unset; the node takes the rendering camera on first use (call `updateFrustums()` only once it has one) |
 | `motionBlur(traa(...), …)` fails with "sample is not a function" | the blur samples its input at offset uvs; a TRAA node is not a texture node | `motionBlur(convertToTexture(aa), velocityUv, samples)` |
 | Skinned figures smear under TRAA and motion blur | the velocity pass compares the skinned position with `positionPrevious`, the unskinned bind pose | assign `positionPrevious` in the `positionNode` from last frame's bone matrices |

@@ -39,6 +39,8 @@ import {
   loadGameFromSlot,
   recordMissionVictory,
   saveGameToSlot,
+  saveRecoverySnapshot,
+  takeRecoverySnapshot,
 } from '../ui/campaignStore.ts';
 import {
   clearLastErrors,
@@ -383,7 +385,12 @@ export class Game {
     markStage('renderer');
 
     ui.setLoadingStage('sky reflection probe', 0.08);
-    const lighting = new LightingRig(stage.scene, QUALITY_PRESETS[resolvedOpts.quality], resolvedOpts.lighting);
+    const lighting = new LightingRig(
+      stage.scene,
+      QUALITY_PRESETS[resolvedOpts.quality],
+      resolvedOpts.lighting,
+      stage.renderer.reversedDepthBuffer,
+    );
     await lighting.initSkyProbe(stage.renderer);
     markStage('sky-probe');
 
@@ -518,10 +525,16 @@ export class Game {
       game.exposeDebugApi();
     }
 
+    if (!resolvedOpts.autoBench) {
+      game.watchGpuLoss();
+    }
+
     if (resolvedOpts.autostart || resolvedOpts.autoBench) {
       game.enterPlay();
       if (resolvedOpts.autoBench) {
         game.startBenchmark(resolvedOpts.fastBench);
+      } else {
+        game.resumeAfterGpuLoss();
       }
     } else {
       ui.showStartMenu();
@@ -729,6 +742,79 @@ export class Game {
     this.sound.playUi('uiClick');
   }
 
+  private gpuLost = false;
+
+  /**
+   * iPad Safari drops the WebGL context when the app is backgrounded or under memory
+   * pressure; WebGPU can lose its device. three cannot rebuild a WebGPURenderer after
+   * that, so the canvas would just freeze. Instead: stop the loop, write a recovery
+   * snapshot of the match and offer a reload that resumes it.
+   */
+  watchGpuLoss(): void {
+    const canvas = this.stage.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', () => this.onGpuLost(), false);
+    const renderer = this.stage.renderer as unknown as { onDeviceLost?: (info: unknown) => void };
+    const original = renderer.onDeviceLost?.bind(renderer);
+    renderer.onDeviceLost = (info: unknown): void => {
+      original?.(info);
+      this.onGpuLost();
+    };
+  }
+
+  private onGpuLost(): void {
+    if (this.gpuLost || this.disposed) return;
+    this.gpuLost = true;
+    cancelAnimationFrame(this.rafId);
+    this.disposed = true;
+    let saved = false;
+    if (this.playing) {
+      try {
+        saved = saveRecoverySnapshot(this.sim.toSnapshot(), this.world.mapId);
+      } catch {
+        saved = false;
+      }
+    }
+    try {
+      this.sound.setPaused(true);
+    } catch {
+      // Audio may already be suspended
+    }
+    const pl = this.opts.lang === 'pl';
+    const box = document.createElement('div');
+    box.className = 'gfxReport gpu-lost';
+    const text = document.createElement('p');
+    text.textContent = pl
+      ? `System zresetował grafikę (utrata kontekstu GPU).${saved ? ' Stan bitwy został zapisany.' : ''}`
+      : `The system reset the graphics (GPU context lost).${saved ? ' The battle has been saved.' : ''}`;
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary';
+    btn.textContent = saved ? (pl ? 'Wznów grę' : 'Resume game') : pl ? 'Uruchom ponownie' : 'Restart';
+    btn.addEventListener('click', () => {
+      const url = new URL(window.location.href);
+      if (saved) {
+        const sc = this.sim.state.scenario;
+        url.searchParams.set('autostart', '1');
+        url.searchParams.set('map', this.world.mapId);
+        url.searchParams.set('mode', sc.mode);
+        url.searchParams.set('resume', '1');
+      }
+      window.location.href = url.toString();
+    });
+    box.append(text, btn);
+    document.body.appendChild(box);
+  }
+
+  /** After a reload triggered by GPU loss, restores the recovery snapshot (same map only). */
+  resumeAfterGpuLoss(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has('resume')) return;
+    params.delete('resume');
+    const qs = params.toString();
+    history.replaceState(null, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
+    const snap = takeRecoverySnapshot(this.world.mapId);
+    if (snap) this.importSaveJson(snap);
+  }
+
   private loadSlot(slot: 1 | 2 | 3): void {
     const snap = loadGameFromSlot(slot);
     if (!snap) return;
@@ -862,10 +948,11 @@ export class Game {
     window.addEventListener('pointerdown', unlockOnce, { once: true });
     window.addEventListener('keydown', unlockOnce, { once: true });
 
-    window.addEventListener('resize', () => {
-      this.stage.resize(this.opts.container.clientWidth || window.innerWidth, this.opts.container.clientHeight || window.innerHeight);
-      this.lighting.onCameraResize();
-    });
+    // An iPad turned round or brought back from sleep may send only one of the last two
+    for (const event of ['resize', 'orientationchange', 'pageshow'] as const) {
+      window.addEventListener(event, () => this.stage.requestResize());
+    }
+    this.stage.onResized = () => this.lighting.onCameraResize();
     let ctrlSoloDown = false;
     window.addEventListener('blur', () => {
       ctrlSoloDown = false;
@@ -1097,6 +1184,7 @@ export class Game {
       this.inputCtrl.getPlacementGhost(),
       paused,
       this.stage.camera,
+      this.stage.pictureHeightPx,
     );
     this.ui.updateTouchPlacementOverlay(this.inputCtrl.getTouchPendingPlacement());
 
