@@ -48,6 +48,7 @@ import { CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type To
 import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
+import { noteReversedDepth } from './decals.ts';
 import { PassTimer } from './perf.ts';
 import { warmAllPipelines, warmPipelinesInBatches } from './warmup.ts';
 import { webglContextLost } from '../ui/gfxReport.ts';
@@ -79,6 +80,10 @@ export class RenderStage {
 
   private baseDpr = 1;
   private renderScale = 1;
+  /** The canvas takes its new size at the next frame, just before it is drawn: setting it clears the picture, and between two frames that shows as a black flash. */
+  private resizePending = false;
+  /** Called when the picture's shape changed (the shadow cascades follow it). */
+  onResized: (() => void) | null = null;
   private lastWidth = 0;
   private lastHeight = 0;
   private readonly tmpVec3 = new Vector3();
@@ -281,6 +286,7 @@ export class RenderStage {
     renderer.inspector = passTimer;
 
     await renderer.init();
+    noteReversedDepth(renderer.reversedDepthBuffer);
 
     const isWebGPU = 'isWebGPUBackend' in (renderer.backend as object);
     if (isWebGPU && !explicitWebGPU) {
@@ -316,6 +322,11 @@ export class RenderStage {
 
   get backendName(): 'WebGPU' | 'WebGL2' {
     return 'isWebGPUBackend' in (this.renderer.backend as object) ? 'WebGPU' : 'WebGL2';
+  }
+
+  /** Height of the drawn picture in device pixels. */
+  get pictureHeightPx(): number {
+    return this.uViewportSize.value.y;
   }
 
   get currentRenderScale(): number {
@@ -390,7 +401,7 @@ export class RenderStage {
     }
     if (Math.abs(step.renderScale - this.renderScale) > 0.001) {
       this.renderScale = step.renderScale;
-      this.applyPixelSize();
+      this.resizePending = true;
     }
   }
 
@@ -427,6 +438,23 @@ export class RenderStage {
     this.uSunShaftWeight.value = presetStrength * fade * 0.32;
   }
 
+  /** Fits the picture to the page at the next frame. */
+  requestResize(): void {
+    this.resizePending = true;
+  }
+
+  /** The canvas may also change size with no event reaching us (an iPad turned round while the page slept). */
+  private fitToPage(): void {
+    const host = this.renderer.domElement.parentElement;
+    const w = Math.floor(host?.clientWidth || window.innerWidth);
+    const h = Math.floor(host?.clientHeight || window.innerHeight);
+    const reshaped = w > 0 && h > 0 && (w !== this.lastWidth || h !== this.lastHeight);
+    if (!reshaped && !this.resizePending) return;
+    this.resizePending = false;
+    this.resize(w, h);
+    this.onResized?.();
+  }
+
   resize(width: number, height: number): void {
     this.lastWidth = Math.max(1, Math.floor(width));
     this.lastHeight = Math.max(1, Math.floor(height));
@@ -448,6 +476,7 @@ export class RenderStage {
   }
 
   render(): void {
+    this.fitToPage();
     if (this.pipeline) {
       this.pipeline.render();
     } else {

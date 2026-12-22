@@ -17,11 +17,12 @@ export function chunkedInstances(
   name: string,
   shadows = true,
   receiveShadow = true,
+  chunkM = CHUNK_M,
 ): InstancedMesh[] {
   const buckets = new Map<string, number[]>();
   for (let i = 0; i < scatter.matrices.length; i++) {
     const m = scatter.matrices[i]!;
-    const key = `${Math.floor(m.elements[12]! / CHUNK_M)}:${Math.floor(m.elements[14]! / CHUNK_M)}`;
+    const key = `${Math.floor(m.elements[12]! / chunkM)}:${Math.floor(m.elements[14]! / chunkM)}`;
     let list = buckets.get(key);
     if (!list) {
       list = [];

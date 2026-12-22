@@ -13,9 +13,9 @@
  },
  "armourer:3": {
   "file": "armourer_3.glb",
-  "triangles": 4858,
+  "triangles": 5438,
   "far": "armourer_3_far.glb",
-  "farTriangles": 1068
+  "farTriangles": 1196
  },
  "armourer:4": {
   "file": "armourer_4.glb",
@@ -69,9 +69,9 @@
  },
  "barracks:3": {
   "file": "barracks_3.glb",
-  "triangles": 4944,
+  "triangles": 5220,
   "far": "barracks_3_far.glb",
-  "farTriangles": 1087
+  "farTriangles": 1148
  },
  "barracks:4": {
   "file": "barracks_4.glb",
@@ -119,15 +119,15 @@
  },
  "butcher:2": {
   "file": "butcher_2.glb",
-  "triangles": 3924,
+  "triangles": 3960,
   "far": "butcher_2_far.glb",
-  "farTriangles": 863
+  "farTriangles": 871
  },
  "butcher:3": {
   "file": "butcher_3.glb",
-  "triangles": 3968,
+  "triangles": 6484,
   "far": "butcher_3_far.glb",
-  "farTriangles": 872
+  "farTriangles": 1426
  },
  "butcher:4": {
   "file": "butcher_4.glb",
@@ -213,9 +213,9 @@
  },
  "farm:3": {
   "file": "farm_3.glb",
-  "triangles": 3152,
+  "triangles": 3464,
   "far": "farm_3_far.glb",
-  "farTriangles": 693
+  "farTriangles": 762
  },
  "farm:4": {
   "file": "farm_4.glb",
@@ -229,21 +229,21 @@
  },
  "fisher:1": {
   "file": "fisher_1.glb",
-  "triangles": 2612,
+  "triangles": 2852,
   "far": "fisher_1_far.glb",
-  "farTriangles": 574
+  "farTriangles": 627
  },
  "fisher:2": {
   "file": "fisher_2.glb",
-  "triangles": 3432,
+  "triangles": 4004,
   "far": "fisher_2_far.glb",
-  "farTriangles": 755
+  "farTriangles": 880
  },
  "fisher:3": {
   "file": "fisher_3.glb",
-  "triangles": 4252,
+  "triangles": 5700,
   "far": "fisher_3_far.glb",
-  "farTriangles": 935
+  "farTriangles": 1254
  },
  "fisher:4": {
   "file": "fisher_4.glb",
@@ -263,15 +263,15 @@
  },
  "fletcher:2": {
   "file": "fletcher_2.glb",
-  "triangles": 3512,
+  "triangles": 4332,
   "far": "fletcher_2_far.glb",
-  "farTriangles": 772
+  "farTriangles": 953
  },
  "fletcher:3": {
   "file": "fletcher_3.glb",
-  "triangles": 3540,
+  "triangles": 6516,
   "far": "fletcher_3_far.glb",
-  "farTriangles": 778
+  "farTriangles": 1433
  },
  "fletcher:4": {
   "file": "fletcher_4.glb",
@@ -323,15 +323,15 @@
  },
  "foundry:2": {
   "file": "foundry_2.glb",
-  "triangles": 1596,
+  "triangles": 1924,
   "far": "foundry_2_far.glb",
-  "farTriangles": 351
+  "farTriangles": 423
  },
  "foundry:3": {
   "file": "foundry_3.glb",
-  "triangles": 1912,
+  "triangles": 2824,
   "far": "foundry_3_far.glb",
-  "farTriangles": 420
+  "farTriangles": 621
  },
  "foundry:4": {
   "file": "foundry_4.glb",
@@ -425,15 +425,15 @@
  },
  "hunter:2": {
   "file": "hunter_2.glb",
-  "triangles": 1052,
+  "triangles": 1332,
   "far": "hunter_2_far.glb",
   "farTriangles": 300
  },
  "hunter:3": {
   "file": "hunter_3.glb",
-  "triangles": 1420,
+  "triangles": 2600,
   "far": "hunter_3_far.glb",
-  "farTriangles": 312
+  "farTriangles": 572
  },
  "hunter:4": {
   "file": "hunter_4.glb",
@@ -459,9 +459,9 @@
  },
  "ironMine:3": {
   "file": "ironMine_3.glb",
-  "triangles": 2788,
+  "triangles": 3396,
   "far": "ironMine_3_far.glb",
-  "farTriangles": 613
+  "farTriangles": 747
  },
  "ironMine:4": {
   "file": "ironMine_4.glb",
@@ -557,15 +557,15 @@
  },
  "pigFarm:2": {
   "file": "pigFarm_2.glb",
-  "triangles": 756,
+  "triangles": 888,
   "far": "pigFarm_2_far.glb",
   "farTriangles": 300
  },
  "pigFarm:3": {
   "file": "pigFarm_3.glb",
-  "triangles": 756,
+  "triangles": 2520,
   "far": "pigFarm_3_far.glb",
-  "farTriangles": 300
+  "farTriangles": 554
  },
  "pigFarm:4": {
   "file": "pigFarm_4.glb",
@@ -613,15 +613,15 @@
  },
  "quarry:2": {
   "file": "quarry_2.glb",
-  "triangles": 1896,
+  "triangles": 2604,
   "far": "quarry_2_far.glb",
-  "farTriangles": 417
+  "farTriangles": 572
  },
  "quarry:3": {
   "file": "quarry_3.glb",
-  "triangles": 2028,
+  "triangles": 3288,
   "far": "quarry_3_far.glb",
-  "farTriangles": 446
+  "farTriangles": 723
  },
  "quarry:4": {
   "file": "quarry_4.glb",
@@ -675,9 +675,9 @@
  },
  "smelter:3": {
   "file": "smelter_3.glb",
-  "triangles": 2168,
+  "triangles": 2436,
   "far": "smelter_3_far.glb",
-  "farTriangles": 476
+  "farTriangles": 535
  },
  "smelter:4": {
   "file": "smelter_4.glb",
@@ -703,9 +703,9 @@
  },
  "smithy:3": {
   "file": "smithy_3.glb",
-  "triangles": 12000,
+  "triangles": 11999,
   "far": "smithy_3_far.glb",
-  "farTriangles": 2638
+  "farTriangles": 2639
  },
  "stable:1": {
   "file": "stable_1.glb",
@@ -715,15 +715,15 @@
  },
  "stable:2": {
   "file": "stable_2.glb",
-  "triangles": 952,
+  "triangles": 1068,
   "far": "stable_2_far.glb",
   "farTriangles": 300
  },
  "stable:3": {
   "file": "stable_3.glb",
-  "triangles": 952,
+  "triangles": 3664,
   "far": "stable_3_far.glb",
-  "farTriangles": 300
+  "farTriangles": 806
  },
  "stable:4": {
   "file": "stable_4.glb",
@@ -777,9 +777,9 @@
  },
  "tannery:3": {
   "file": "tannery_3.glb",
-  "triangles": 1644,
+  "triangles": 1920,
   "far": "tannery_3_far.glb",
-  "farTriangles": 361
+  "farTriangles": 422
  },
  "tannery:4": {
   "file": "tannery_4.glb",
@@ -873,15 +873,15 @@
  },
  "vineyard:2": {
   "file": "vineyard_2.glb",
-  "triangles": 1820,
+  "triangles": 2572,
   "far": "vineyard_2_far.glb",
-  "farTriangles": 400
+  "farTriangles": 565
  },
  "vineyard:3": {
   "file": "vineyard_3.glb",
-  "triangles": 1876,
+  "triangles": 5048,
   "far": "vineyard_3_far.glb",
-  "farTriangles": 412
+  "farTriangles": 1110
  },
  "vineyard:4": {
   "file": "vineyard_4.glb",
@@ -929,15 +929,15 @@
  },
  "windmill:2": {
   "file": "windmill_2.glb",
-  "triangles": 6636,
+  "triangles": 6800,
   "far": "windmill_2_far.glb",
-  "farTriangles": 473
+  "farTriangles": 508
  },
  "windmill:3": {
   "file": "windmill_3.glb",
-  "triangles": 6724,
+  "triangles": 6888,
   "far": "windmill_3_far.glb",
-  "farTriangles": 492
+  "farTriangles": 528
  },
  "windmill:4": {
   "file": "windmill_4.glb",
@@ -963,9 +963,9 @@
  },
  "winery:3": {
   "file": "winery_3.glb",
-  "triangles": 3012,
+  "triangles": 5888,
   "far": "winery_3_far.glb",
-  "farTriangles": 662
+  "farTriangles": 1295
  },
  "winery:4": {
   "file": "winery_4.glb",

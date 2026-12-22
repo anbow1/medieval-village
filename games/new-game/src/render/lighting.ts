@@ -95,7 +95,12 @@ export class LightingRig {
 
   state: LightingState;
 
-  constructor(scene: Scene, quality: QualityPresetConfig, initialPreset: LightingPresetId = 'lateAutumn') {
+  constructor(
+    scene: Scene,
+    quality: QualityPresetConfig,
+    initialPreset: LightingPresetId = 'lateAutumn',
+    reversedDepth = false,
+  ) {
     this.hostScene = scene;
     this.quality = quality;
     this.skyUniforms = createPhysicalSkyUniforms();
@@ -144,11 +149,12 @@ export class LightingRig {
 
     // 3. Single analytic sky dome (fog disabled; follows camera position; wraps outside 1120 m distant horizon hills).
     const isVeryLow = quality.id === 'veryLow';
-    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow);
+    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow, reversedDepth);
     this.skyDome = new Mesh(new SphereGeometry(1140, isVeryLow ? 16 : 32, isVeryLow ? 10 : 20), skyMat);
     this.skyDome.name = 'SkyDome';
     this.skyDome.frustumCulled = false;
-    this.skyDome.renderOrder = -1000;
+    // After every other opaque thing (they go by this order), before the water and the smoke
+    this.skyDome.renderOrder = 1000;
     scene.add(this.skyDome);
 
     // 4. Lightweight probe scene sharing the exact same sky + warm ground-bounce uniforms for PMREM.

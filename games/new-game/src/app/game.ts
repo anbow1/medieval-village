@@ -385,7 +385,12 @@ export class Game {
     markStage('renderer');
 
     ui.setLoadingStage('sky reflection probe', 0.08);
-    const lighting = new LightingRig(stage.scene, QUALITY_PRESETS[resolvedOpts.quality], resolvedOpts.lighting);
+    const lighting = new LightingRig(
+      stage.scene,
+      QUALITY_PRESETS[resolvedOpts.quality],
+      resolvedOpts.lighting,
+      stage.renderer.reversedDepthBuffer,
+    );
     await lighting.initSkyProbe(stage.renderer);
     markStage('sky-probe');
 
@@ -943,10 +948,11 @@ export class Game {
     window.addEventListener('pointerdown', unlockOnce, { once: true });
     window.addEventListener('keydown', unlockOnce, { once: true });
 
-    window.addEventListener('resize', () => {
-      this.stage.resize(this.opts.container.clientWidth || window.innerWidth, this.opts.container.clientHeight || window.innerHeight);
-      this.lighting.onCameraResize();
-    });
+    // An iPad turned round or brought back from sleep may send only one of the last two
+    for (const event of ['resize', 'orientationchange', 'pageshow'] as const) {
+      window.addEventListener(event, () => this.stage.requestResize());
+    }
+    this.stage.onResized = () => this.lighting.onCameraResize();
     let ctrlSoloDown = false;
     window.addEventListener('blur', () => {
       ctrlSoloDown = false;
@@ -1178,6 +1184,7 @@ export class Game {
       this.inputCtrl.getPlacementGhost(),
       paused,
       this.stage.camera,
+      this.stage.pictureHeightPx,
     );
     this.ui.updateTouchPlacementOverlay(this.inputCtrl.getTouchPendingPlacement());
 
