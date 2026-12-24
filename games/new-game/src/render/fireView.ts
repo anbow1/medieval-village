@@ -22,7 +22,7 @@ import {
   Vector3,
   type Scene,
 } from 'three/webgpu';
-import { abs, attribute, float, length, mix, pow, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import { abs, attribute, dot, float, length, mix, normalFlat, positionViewDirection, pow, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
 import type { BuildingEntity, SimWorldState } from '../sim/types.ts';
 import { liftDecal } from './decals.ts';
 import { markStaticInstances } from './instancing.ts';
@@ -102,13 +102,16 @@ export function createFireView(scene: Scene, boxOf: (b: BuildingEntity) => Box3,
   const at = vec2(uv().x.mul(0.42).add(heat.y), up.mul(0.5).add(heat.y.mul(3.7)));
   const sway = texture(noise, at.mul(0.6).sub(vec2(0, uTime.mul(0.35)))).r.sub(0.5).mul(up).mul(0.9);
   const lick = texture(noise, at.sub(vec2(sway.mul(-0.2), uTime.mul(0.95)))).r;
-  // A body that narrows to a point, eaten away by the noise from the tip down
-  const body = float(1).sub(pow(abs(across.add(sway)).div(float(1.02).sub(up.mul(0.72))), float(1.7)));
+  // A body rounded at the foot that narrows to a point, eaten away by the noise from the tip down
+  const girth = float(1.02).sub(up.mul(0.72)).mul(smoothstep(float(-0.22), float(0.24), up));
+  const body = float(1).sub(pow(abs(across.add(sway)).div(girth), float(1.7)));
   const flame = body.mul(0.9).sub(up.mul(1.05)).add(lick.mul(2.1)).sub(0.8);
-  const shape = smoothstep(float(0), float(0.3), flame).mul(smoothstep(float(0), float(0.07), up)).mul(smoothstep(float(0), float(0.12), body));
+  const shape = smoothstep(float(0), float(0.3), flame).mul(smoothstep(float(0), float(0.24), up)).mul(smoothstep(float(0), float(0.12), body));
   const core = smoothstep(float(0.15), float(0.95), flame);
   flameMat.colorNode = mix(vec3(0.9, 0.13, 0.012), vec3(1.0, 0.56, 0.1), core).mul(core.mul(1.25).add(0.8));
-  flameMat.opacityNode = shape.mul(core.mul(0.35).add(0.6)).mul(smoothstep(float(0), float(0.12), heat.x));
+  // A card seen from its edge would be a bright line
+  const turned = smoothstep(float(0.12), float(0.5), abs(dot(normalFlat, positionViewDirection)));
+  flameMat.opacityNode = shape.mul(core.mul(0.35).add(0.6)).mul(smoothstep(float(0), float(0.12), heat.x)).mul(turned);
 
   const flameGeo = crossedCards();
   const heats = new InstancedBufferAttribute(new Float32Array(FLAME_CAP * 2), 2);
