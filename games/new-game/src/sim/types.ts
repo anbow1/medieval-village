@@ -280,6 +280,8 @@ export interface RegimentEntity {
   refitTimerS: number;
   /** Reinforcement accumulator (s). */
   reinforceTimerS: number;
+  /** Where the last search found no way to, and until when not to try again. */
+  noWay?: { readonly x: number; readonly z: number; readonly untilS: number };
   /** Garrisoned inside Watchtower or Keep ID (null if on field). */
   garrisonedInBuildingId: number | null;
   /** True for Defence wave units or scenario units that pay no gold upkeep. */

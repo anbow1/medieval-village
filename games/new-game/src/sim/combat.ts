@@ -2396,6 +2396,10 @@ function sampleSnakeTrail(
   return { x: px - fx * rem, z: pz - fz * rem, fx, fz };
 }
 
+/** A regiment that found no way to a place stands this long before it looks again, if the place is still the same. */
+const NO_WAY_RETRY_S = 1;
+const NO_WAY_SAME_M = 6;
+
 const pacedAs = (cls: ReturnType<typeof effectiveUnitClass>): 'foot' | 'horse' | 'guns' =>
   cls === 'cavalry' ? 'horse' : cls === 'siege' ? 'guns' : 'foot';
 
@@ -2418,6 +2422,13 @@ function moveRegimentAlongPath(
     if (nav.hasSafeClearLine(reg.x, reg.z, destX, destZ, walkerOf(reg))) {
       reg.path = [{ x: destX, z: destZ }];
     } else {
+      // No way there a moment ago: the whole map was searched for nothing, so do not search it again every tick
+      const shut = reg.noWay;
+      if (shut && state.timeS < shut.untilS && Math.hypot(destX - shut.x, destZ - shut.z) < NO_WAY_SAME_M) {
+        reg.currentSpeedMs = 0;
+        reg.waitingAtCrossing = false;
+        return true;
+      }
       const planned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, walkerOf(reg), 16_000, 600);
       if (planned === null) {
         // Global per-frame A* budget reached: defer replanning to the next tick cleanly without cancelling order!
@@ -2425,6 +2436,9 @@ function moveRegimentAlongPath(
         return false;
       }
       reg.path = planned;
+      const end = planned[planned.length - 1];
+      const nowhere = !end || (Math.hypot(end.x - reg.x, end.z - reg.z) < 1.5 && Math.hypot(destX - reg.x, destZ - reg.z) > 4);
+      reg.noWay = nowhere ? { x: destX, z: destZ, untilS: state.timeS + NO_WAY_RETRY_S } : undefined;
     }
   }
 
