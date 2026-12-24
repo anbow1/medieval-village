@@ -80,6 +80,9 @@ function shareCsmShaderNode(csm: CSMShadowNode): void {
   };
 }
 
+/** Share of the sky probe's light that reaches surfaces (the hemisphere light brings the rest). */
+const SKY_PROBE_GAIN = 0.95;
+
 export class LightingRig {
   readonly sun: DirectionalLight;
   readonly csm: CSMShadowNode | null;
@@ -149,7 +152,7 @@ export class LightingRig {
 
     // 3. Single analytic sky dome (fog disabled; follows camera position; wraps outside 1120 m distant horizon hills).
     const isVeryLow = quality.id === 'veryLow';
-    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow, reversedDepth);
+    const skyMat = createSkyDomeMaterial(this.skyUniforms, isVeryLow, reversedDepth, quality.shadowCascades > 0);
     this.skyDome = new Mesh(new SphereGeometry(1140, isVeryLow ? 16 : 32, isVeryLow ? 10 : 20), skyMat);
     this.skyDome.name = 'SkyDome';
     this.skyDome.frustumCulled = false;
@@ -190,7 +193,8 @@ export class LightingRig {
     this.rebakeSkyProbe();
     // Balanced IBL gives realistic sky + warm ground-bounce reflection on kettle helms, mail, swords,
     // cottage eaves, and barrel hoops while hemisphere + IBL diffuse stays anchored to physical skyLux.
-    this.hostScene.environmentIntensity = 0.55;
+    // High enough that a wall in the shade still shows its stones.
+    this.hostScene.environmentIntensity = SKY_PROBE_GAIN;
     this.applyPreset(this.state.presetId);
   }
 

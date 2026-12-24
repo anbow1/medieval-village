@@ -34,10 +34,31 @@ import {
   type NodeBuilder,
   type Scene,
 } from 'three/webgpu';
-import { abs, attribute, cos, float, Fn, int, ivec2, max, min, mix, normalLocal, positionPrevious, sin, textureLoad, vec3, vec4 } from 'three/tsl';
+import {
+  abs,
+  attribute,
+  cos,
+  float,
+  Fn,
+  fract,
+  int,
+  ivec2,
+  max,
+  min,
+  mix,
+  normalLocal,
+  positionPrevious,
+  sin,
+  smoothstep,
+  textureLoad,
+  vec3,
+  vec4,
+  vertexStage,
+} from 'three/tsl';
 import { BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId, type GoodId, type QualityPreset, type UnitTypeId } from '../config.ts';
 import type { BuildingEntity, RegimentEntity, SimWorldState, SoldierEntity } from '../sim/types.ts';
 import { clusteredIndex } from './farGeometry.ts';
+import { dressFolk } from './folkClothes.ts';
 import type { YardSpot } from './yardSpots.ts';
 import { sendInstances, sendUsed } from './instancing.ts';
 import { ViewCull } from './viewCull.ts';
@@ -408,6 +429,15 @@ function teamColourNode(side: Node<'float'>): Node<'vec3'> {
   return mix(first, vec3(t2.r, t2.g, t2.b), max(side.sub(1), float(0)));
 }
 
+/** The dyes a medieval town had: undyed fleece, madder, woad and weld, and everything a second bath makes of them. */
+function dyeColourNode(pick: Node<'float'>): Node<'vec3'> {
+  const a = smoothstep(float(-0.35), float(0.35), sin(pick.mul(Math.PI * 2)));
+  const b = smoothstep(float(-0.35), float(0.35), sin(pick.mul(Math.PI * 4).add(0.6)));
+  const warm = mix(vec3(0.23, 0.165, 0.105), vec3(0.23, 0.07, 0.045), a);
+  const cool = mix(vec3(0.075, 0.105, 0.165), vec3(0.2, 0.165, 0.055), a);
+  return mix(warm, cool, b);
+}
+
 /** Whether this build writes motion vectors (three r186's own check, missing from its types). */
 const movesInVelocity = (builder: NodeBuilder): boolean =>
   (builder as unknown as { needsPreviousData: () => boolean }).needsPreviousData();
@@ -464,7 +494,9 @@ function createSkinnedMaterial(bones: DataTexture, mounted = false): MeshStandar
     if (movesInVelocity(builder)) positionPrevious.assign(placed);
     return placed;
   })();
-  m.colorNode = mix(attribute('color', 'vec3'), teamColourNode(side), surface.z);
+  // Townsfolk's cloth (`surface.z` below 0, see folkClothes.ts) takes its wearer's dye, carried in the frame's fraction
+  const cloth = mix(attribute('color', 'vec3'), teamColourNode(side), max(surface.z, float(0)));
+  m.colorNode = cloth.mul(mix(vec3(1), dyeColourNode(vertexStage(fract(frame))), max(surface.z.negate(), float(0))));
   m.metalnessNode = surface.x;
   m.roughnessNode = max(surface.y, surface.x.mul(0.52));
   return m;
@@ -2010,7 +2042,8 @@ export async function buildMarchlandUnits(
   // Townsfolk models: load in parallel batches, then pack all matching-rig bodies into ONE shared boneTexture + 1 shared material (1 shader family!)
   const rawFolkModels: (RiggedModel | null)[] = new Array(folkFiles.length).fill(null);
   await runLimited(folkFiles, unitConcurrency, async (file, idx) => {
-    rawFolkModels[idx] = await fetchJson<RiggedModel>(`${base}/people/${file}`);
+    const body = await fetchJson<RiggedModel>(`${base}/people/${file}`);
+    rawFolkModels[idx] = body && dressFolk(body, file);
     stepDone();
   });
   const validFolks = rawFolkModels.filter((m): m is RiggedModel => m !== null && m.bones.length > 0);
@@ -2511,7 +2544,7 @@ export async function buildMarchlandUnits(
         const iClip = handsForward ? clips.boxidle : clips.idle;
         frameVal = cycle(iClip, simClockS / (iClip.frames / iClip.fps) + c.id * 0.37);
       }
-      put(list, c.x, y, c.z, c.yawRad + Math.PI, c.side, frameVal);
+      put(list, c.x, y, c.z, c.yawRad + Math.PI, c.side, Math.floor(frameVal) + ((c.id * 0.618) % 1) * 0.98 + 0.01);
 
       const cosY = Math.cos(c.yawRad);
       const sinY = Math.sin(c.yawRad);

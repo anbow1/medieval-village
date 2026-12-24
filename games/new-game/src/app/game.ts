@@ -1201,6 +1201,7 @@ export class Game {
     if (!this.benchSession && this.playing && !this.ui.isPauseMenuOpen()) {
       this.camCtrl.update(realDtS);
       this.governor.update(realDtS);
+      if (this.governor.enabled) this.stage.watchFrames(realDtS);
     }
 
     this.syncVisualFrame(realDtS, this.loop.paused || !this.playing);

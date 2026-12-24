@@ -21,6 +21,8 @@ import {
   RedFormat,
   RepeatWrapping,
   UnsignedByteType,
+  type Node,
+  type Texture,
 } from 'three/webgpu';
 import {
   abs,
@@ -225,6 +227,22 @@ export function buildTerrainMesh(
   };
 }
 
+/**
+ * The drone pasture is the meadow's base colour: its yellow spots are held back so it stays green, and the blue the
+ * photo lost (a third of what living grass reflects) is given back, or the meadow is a dark olive no lawn has.
+ */
+function pastureGreenOf(pasture: Node<'vec3'>): Node<'vec3'> {
+  return vec3(min(pasture.x, pasture.y.mul(0.82)), pasture.y, clamp(pasture.z, pasture.y.mul(0.32), pasture.y.mul(0.58)));
+}
+const MEADOW_TINT = [1.32, 1.36, 1.3] as const;
+
+/** The meadow's average colour, for what grows on it (the grass blades). Without the photos, their usual green. */
+export function meadowMeanNode(groundAlbedo: Texture | null): Node<'vec3'> {
+  if (!groundAlbedo) return vec3(0.11, 0.15, 0.06);
+  const mean = texture(groundAlbedo, vec2(0.5, 0.5)).depth(int(1)).level(float(FLAT_MIP)).rgb;
+  return pastureGreenOf(mean).mul(vec3(...MEADOW_TINT));
+}
+
 function createTerrainMaterial(
   terrain: TerrainField,
   groundWorks: GroundWorksMap,
@@ -332,7 +350,7 @@ function createTerrainMaterial(
     const pastureMix = cheap
       ? pastureRaw
       : mix(pastureMean, pastureRaw, float(1.0).sub(smoothstep(float(12.0), float(42.0), camDistM)).mul(0.5).add(0.06));
-    const pastureGreen = vec3(min(pastureMix.x, pastureMix.y.mul(0.82)), pastureMix.y, min(pastureMix.z, pastureMix.y.mul(0.58)));
+    const pastureGreen = pastureGreenOf(pastureMix);
     const meadowDetail = detailRatio(gAlbArr, 2.8, 0, 0.0);
     const dryDetail = detailRatio(gAlbArr, 3.3, 2, 0.19);
     const meadowCol = pastureGreen.mul(mix(vec3(1.0), meadowDetail, detailShare));
@@ -352,7 +370,7 @@ function createTerrainMaterial(
     sere.mul(float(1.0).sub(lush)).mul(0.14),
   );
   const meadowTint = (photo
-    ? vec3(0.98, 1.02, 0.92)
+    ? vec3(...MEADOW_TINT)
     : mix(vec3(0.62, 0.98, 0.44), vec3(0.86, 1.02, 0.48), coarseN)
   ).mul(swatheTint);
   const grassCol = grassAlb.mul(meadowTint);
@@ -463,7 +481,10 @@ function createTerrainMaterial(
     const a1 = mix(grassOrm.r, litterOrm.r, litterW);
     const a2 = mix(a1, dirtOrm.r, dirtSharp);
     const a3 = mix(a2, rockOrm.r, clamp(rockW, 0.0, 0.92));
-    mat.aoNode = clamp(mix(mix(a3, cobbleOrm.r, cobbleSharp), float(1.0), farFade), 0.55, 1.0);
+    // The scans' occlusion is the dark between single blades and pebbles, half the sky's light on average: a full
+    // helping of it blackened every shadow on the ground. A third keeps the grain.
+    const scanAo = mix(mix(a3, cobbleOrm.r, cobbleSharp), float(1.0), farFade);
+    mat.aoNode = mix(float(1.0), clamp(scanAo, 0.4, 1.0), float(0.35));
   } else {
     const baseRough = mix(float(0.88), float(0.74), cobbleSharp);
     const shoreRough = mix(baseRough, float(0.45), wetSiltMask.mul(0.85));

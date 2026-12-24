@@ -163,9 +163,9 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetConfig> = 
     id: 'lateAutumn',
     // Default Marchland look (docs/PLAYBOOK.md §2): vibrant late-afternoon early autumn, 30 deg sun, crisp shadows.
     sunIlluminanceLux: 45_000,
-    skyIlluminanceLux: 11_000,
-    sunKelvin: 4200,
-    skyKelvin: 9400,
+    skyIlluminanceLux: 12_500,
+    sunKelvin: 4700,
+    skyKelvin: 8400,
     sunElevationDeg: 30,
     sunAzimuthDeg: 48,
     sunShaftStrength: 0.48,
