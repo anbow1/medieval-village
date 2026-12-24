@@ -149,7 +149,15 @@ export class TerrainField {
     const across = rv.axis === 'ns' ? x : z;
     const center = this.riverCenterAt(along);
     const widthWarp = 1.0 + 0.14 * Math.sin(along * 0.045 + 1.1);
-    return Math.abs(across - center) / (rv.halfWidthM * widthWarp);
+    const nr = Math.abs(across - center) / (rv.halfWidthM * widthWarp);
+    // Small bays and spits: each bank on its own, for a river cut by a formula alone runs like a canal. None in
+    // mid-stream (the bed stays as deep) nor at the crossings (their width is what the armies are drawn up for).
+    const s = this.config.seed;
+    let nearest = Infinity;
+    for (const cr of rv.crossings) nearest = Math.min(nearest, Math.abs(along - cr.coordM) - cr.halfSpanM);
+    const free = smoothstep(4, 16, nearest) * smoothstep(0.35, 0.85, nr);
+    if (free <= 0) return nr;
+    return nr + (noise2(x * 0.085 + 2.7, z * 0.085 - 4.1, s + 157) * 0.24 + noise2(x * 0.21, z * 0.21, s + 163) * 0.1) * free;
   }
 
   /** Applies carved organic enclosed lake depression with guaranteed dry bank collar. */

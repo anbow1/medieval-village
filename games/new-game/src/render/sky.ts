@@ -75,6 +75,9 @@ export function createPhysicalSkyUniforms() {
     uSkyRadiance: perFrame(uniform(0.14)),
     uContactShadowGain: perFrame(uniform(0.4)),
     uWaterTimeS: perFrame(uniform(0.0)),
+    /** How hard it rains and how wet the ground is, 0..1. */
+    uRain: perFrame(uniform(0.0)),
+    uWet: perFrame(uniform(0.0)),
   };
 }
 
@@ -89,6 +92,30 @@ export interface SkyPresetParams {
   readonly config: LightingPresetConfig;
   readonly preExposure: number;
   readonly sunDirection: Vector3;
+}
+
+/**
+ * Draws rain clouds over the preset `updatePhysicalSkyUniforms` has just set: grey from zenith to horizon, no sun disc,
+ * a closed deck, nearer haze. Call it only on fresh preset values; it changes them in place.
+ */
+export function cloudOver(u: PhysicalSkyUniforms, rain: number): void {
+  const grey = (c: Color, tint: readonly [number, number, number], keep: number): void => {
+    const lum = (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722) * keep;
+    c.setRGB(c.r + (lum * tint[0] - c.r) * rain, c.g + (lum * tint[1] - c.g) * rain, c.b + (lum * tint[2] - c.b) * rain);
+  };
+  grey(u.uZenithColor.value, [0.94, 1.0, 1.12], 0.95);
+  grey(u.uHorizonColor.value, [0.95, 1.0, 1.08], 0.62);
+  grey(u.uAntiSolarHorizon.value, [0.95, 1.0, 1.08], 0.62);
+  grey(u.uCloudSunColor.value, [0.96, 1.0, 1.07], 0.42);
+  grey(u.uCloudShadeColor.value, [0.96, 1.0, 1.08], 0.62);
+  grey(u.uGroundBounceColor.value, [1.0, 1.0, 0.9], 0.45);
+  u.uSunGlowColor.value.multiplyScalar(1 - 0.9 * rain);
+  u.uSunDiskGain.value *= 1 - rain;
+  u.uMieStrength.value *= 1 - 0.7 * rain;
+  u.uCloudCoverage.value += (0.92 - u.uCloudCoverage.value) * rain;
+  u.uCloudSoftness.value += (0.78 - u.uCloudSoftness.value) * rain;
+  u.uFogDensity.value *= 1 + 1.3 * rain;
+  u.uContactShadowGain.value *= 1 - 0.35 * rain;
 }
 
 /**
@@ -109,11 +136,11 @@ export function updatePhysicalSkyUniforms(
   const isGolden = presetId === 'goldenHour';
   const isAutumn = presetId === 'lateAutumn';
 
-  // Rayleigh zenith stays distinctly rich cerulean-blue on clear/autumn days, deep twilight indigo at sunset,
-  // and crisp cool slate-blue in overcast (never washed-out beige or lilac).
-  const zenithR = isOvercast ? 0.52 : isGolden ? 0.08 : isAutumn ? 0.08 : 0.07;
-  const zenithG = isOvercast ? 0.59 : isGolden ? 0.21 : isAutumn ? 0.30 : 0.34;
-  const zenithB = isOvercast ? 0.71 : isGolden ? 0.66 : isAutumn ? 0.86 : 0.96;
+  // A clear zenith is blue but not pure blue: it still holds a third of its light in red, and that red is what keeps
+  // grass and brick in the shade from going black-teal. Deep at sunset, slate in overcast.
+  const zenithR = isOvercast ? 0.55 : isGolden ? 0.17 : isAutumn ? 0.21 : 0.18;
+  const zenithG = isOvercast ? 0.60 : isGolden ? 0.26 : isAutumn ? 0.37 : 0.39;
+  const zenithB = isOvercast ? 0.69 : isGolden ? 0.56 : isAutumn ? 0.74 : 0.82;
   const zenithGain = isOvercast ? 1.48 : isGolden ? 1.85 : 2.25;
   u.uZenithColor.value.setRGB(
     zenithR * skyLum * zenithGain,
@@ -155,14 +182,14 @@ export function updatePhysicalSkyUniforms(
     sunRgb.b * skyLum * glowScale,
   );
 
-  const cloudSunScale = isOvercast ? 1.44 : isGolden ? 2.85 : isAutumn ? 2.65 : 2.75;
+  const cloudSunScale = isOvercast ? 1.44 : isGolden ? 3.0 : isAutumn ? 3.3 : 3.5;
   u.uCloudSunColor.value.setRGB(
     (sunRgb.r * 0.8 + 0.2) * skyLum * cloudSunScale,
     (sunRgb.g * 0.8 + 0.2) * skyLum * cloudSunScale,
     (sunRgb.b * 0.8 + 0.2) * skyLum * cloudSunScale,
   );
 
-  const cloudShadeScale = isOvercast ? 1.12 : isGolden ? 0.82 : 1.04;
+  const cloudShadeScale = isOvercast ? 1.12 : isGolden ? 0.9 : 1.4;
   u.uCloudShadeColor.value.setRGB(
     (skyRgb.r * 0.55 + (hzR / Math.max(0.001, skyLum * horizonGain)) * 0.45) * skyLum * cloudShadeScale,
     (skyRgb.g * 0.55 + (hzG / Math.max(0.001, skyLum * horizonGain)) * 0.45) * skyLum * cloudShadeScale,
@@ -183,7 +210,7 @@ export function updatePhysicalSkyUniforms(
 }
 
 /** 2D smooth value noise (playbook §11: 2D hash avoids 1D vertical stripes). */
-function valueNoise2D(p: Vec2Node) {
+export function valueNoise2D(p: Vec2Node) {
   const i = floor(p);
   const f = fract(p);
   const u = f.mul(f).mul(vec2(3.0).sub(f.mul(2.0)));
@@ -198,8 +225,8 @@ function valueNoise2D(p: Vec2Node) {
   return mix(nx0, nx1, u.y);
 }
 
-/** 3-octave domain-warped sky cloud fBM (zero textures, compiles fast on WebGPU & WebGL2). */
-function cloudFbm(p: Vec2Node) {
+/** Domain-warped cloud noise of 3 octaves, or 5 for clouds with a cauliflower edge (no textures). */
+function cloudFbm(p: Vec2Node, fine = false) {
   const warp = vec2(sin(p.y.mul(0.75).add(0.4)), cos(p.x.mul(0.68).sub(0.3))).mul(0.32);
   const q = p.add(warp);
   const n1 = valueNoise2D(q);
@@ -208,7 +235,12 @@ function cloudFbm(p: Vec2Node) {
   const n2 = valueNoise2D(q2);
   const q3 = vec2(q2.x.mul(1.75).add(q2.y.mul(1.18)), q2.y.mul(1.75).sub(q2.x.mul(1.18))).add(vec2(2.7, 9.1));
   const n3 = valueNoise2D(q3);
-  return n1.mul(0.56).add(n2.mul(0.29)).add(n3.mul(0.15));
+  if (!fine) return n1.mul(0.56).add(n2.mul(0.29)).add(n3.mul(0.15));
+  const q4 = vec2(q3.x.mul(1.52).sub(q3.y.mul(1.46)), q3.x.mul(1.46).add(q3.y.mul(1.52))).add(vec2(1.9, 4.4));
+  const n4 = valueNoise2D(q4);
+  const q5 = vec2(q4.x.mul(1.81).add(q4.y.mul(1.12)), q4.y.mul(1.81).sub(q4.x.mul(1.12))).add(vec2(7.3, 0.8));
+  const n5 = valueNoise2D(q5);
+  return n1.mul(0.52).add(n2.mul(0.25)).add(n3.mul(0.12)).add(n4.mul(0.07)).add(n5.mul(0.04));
 }
 
 /**
@@ -240,7 +272,7 @@ function buildSkyScatterNode(dir: Vec3Node, u: PhysicalSkyUniforms) {
 function buildFullSkyNode(
   dir: Vec3Node,
   u: PhysicalSkyUniforms,
-  opts: { includeSunDisk: boolean; clampSunGlowForProbe: boolean; cheap?: boolean },
+  opts: { includeSunDisk: boolean; clampSunGlowForProbe: boolean; cheap?: boolean; relief?: boolean },
 ) {
   const clearSky = buildSkyScatterNode(dir, u);
   const sunPos = clamp(dot(dir, u.uSunDir), 0.0, 1.0);
@@ -258,15 +290,21 @@ function buildFullSkyNode(
     // Procedural high-altitude cloud deck visible cleanly from low eye/RTS pitch up to zenith.
     const projDenom = max(dir.y, float(0.0)).add(0.2);
     const cloudUv = dir.xz.div(projDenom).mul(0.54).add(vec2(u.uCloudDrift, u.uCloudDrift.mul(0.35)));
-    const n = cloudFbm(cloudUv);
-    const lo = float(1.0).sub(u.uCloudCoverage).sub(u.uCloudSoftness.mul(0.24));
-    const hi = float(1.0).sub(u.uCloudCoverage).add(u.uCloudSoftness.mul(0.36)).add(0.1);
+    const n = cloudFbm(cloudUv, opts.relief);
+    // The noise keeps to 0.3-0.7: thresholds set for the whole 0-1 left nothing but faint veils at any coverage.
+    const lo = float(0.655).sub(u.uCloudCoverage.mul(0.32));
+    const hi = lo.add(0.045).add(u.uCloudSoftness.mul(0.17));
     const cloudDensity = smoothstep(lo, hi, n).mul(smoothstep(float(0.015), float(0.11), dir.y));
 
     // Silver-lining & sunlit cloud rims toward the sun, softer shaded cloud cores away from sun.
     const silverLining = pow(sunPos, float(4.0)).mul(0.6).add(pow(sunPos, float(20.0)).mul(0.45));
     const rimTerm = float(1.0).sub(cloudDensity.mul(0.42));
-    const litCloud = mix(u.uCloudShadeColor, u.uCloudSunColor, clamp(float(0.25).add(silverLining.mul(rimTerm)), 0.0, 1.0));
+    // A cloud is white where it faces the sun and grey underneath: thinner towards the sun means lit from there.
+    const towardSun = normalize(u.uSunDir.xz.add(vec2(1e-4))).mul(0.17);
+    const facing = opts.relief ? n.sub(cloudFbm(cloudUv.add(towardSun))).mul(3.4).add(0.52) : float(0.4);
+    const deep = smoothstep(hi, hi.add(0.2), n).mul(0.42);
+    const lightShare = clamp(facing.sub(deep).add(silverLining.mul(rimTerm)), 0.0, 1.0);
+    const litCloud = mix(u.uCloudShadeColor, u.uCloudSunColor, lightShare);
     // Blend cloud edges gently into horizon haze so distant clouds sit inside the atmosphere.
     const distHaze = pow(float(1.0).sub(clamp(dir.y, 0.0, 1.0)), float(5.0)).mul(0.32);
     const cloudColor = mix(litCloud, u.uHorizonColor, distHaze);
@@ -305,7 +343,12 @@ const NEAR_WHOLE_M = 16;
  * Sky dome material (rendered on layer 0 around the camera, fog disabled). Its depth is the far plane's, so it can be
  * drawn after the land and only the pixels it shows in are worked out: looking down on the village, none.
  */
-export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false, reversedDepth = false): MeshBasicNodeMaterial {
+export function createSkyDomeMaterial(
+  u: PhysicalSkyUniforms,
+  cheap = false,
+  reversedDepth = false,
+  relief = false,
+): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({
     side: BackSide,
     depthWrite: false,
@@ -313,7 +356,7 @@ export function createSkyDomeMaterial(u: PhysicalSkyUniforms, cheap = false, rev
   });
   mat.name = 'PhysicalSkyDomeMaterial';
   const dir = normalize(positionLocal);
-  mat.colorNode = vec3(buildFullSkyNode(dir, u, { includeSunDisk: true, clampSunGlowForProbe: false, cheap }));
+  mat.colorNode = vec3(buildFullSkyNode(dir, u, { includeSunDisk: true, clampSunGlowForProbe: false, cheap, relief }));
   const clip = cameraProjectionMatrix.mul(modelViewMatrix).mul(vec4(positionLocal, 1.0));
   mat.vertexNode = vec4(clip.xy, reversedDepth ? float(0.0) : clip.w, clip.w);
   return mat;

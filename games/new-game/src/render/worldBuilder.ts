@@ -99,7 +99,9 @@ import { DynamicClearings } from './clearings.ts';
 import { ContactShadowBatch } from './contactShadows.ts';
 import { buildLeafyBushGeometry, createLeafCardMaterial } from './foliage.ts';
 import { buildGrassField, type GrassFieldHandles } from './grassField.ts';
+import { buildHorizon } from './horizon.ts';
 import { markStaticInstances } from './instancing.ts';
+import { treeMatrix, treePushNode, treeShapeAt } from './treeShape.ts';
 import { buildLakeWater, type LakeWaterHandles } from './lakeWater.ts';
 import { clusteredIndex } from './farGeometry.ts';
 import { ViewCull } from './viewCull.ts';
@@ -115,6 +117,7 @@ import { buildCloudShadowNode, type PhysicalSkyUniforms } from './sky.ts';
 import { buildChimneySmoke, type ChimneySmokeHandles } from './smokeFx.ts';
 import { loadSurfaceLibrary, type SurfaceLibrary } from './surfaces.ts';
 import { buildTerrainMesh, type TerrainRenderHandles } from './terrainMesh.ts';
+import { buildTreeShadowGeometry, TREE_SHADOW_HIGH, TREE_SHADOW_LOW } from './treeShadow.ts';
 import {
   buildUnitInstancer,
   type InstancedUnitSpawn,
@@ -139,6 +142,8 @@ interface LodTemplate {
   readonly lod1: Object3D;
   readonly lod2: Object3D;
   readonly shadow: Object3D;
+  /** A shadow caster made here (trees); without it the model's own `shadow` is used. */
+  shadowGeometry?: BufferGeometry;
   readonly impostorTex?: Texture;
   readonly impostorWidthM?: number;
   readonly impostorHeightM?: number;
@@ -159,6 +164,9 @@ interface InstancedPlacement {
   readonly z: number;
   readonly yawRad: number;
   readonly scale: number;
+  /** A tree's own width and height beside its scale (1 when left out), for its far billboard. */
+  readonly width?: number;
+  readonly height?: number;
   readonly matrix: Matrix4;
   level: LodLevel;
   hidden?: boolean;
@@ -308,6 +316,7 @@ function upgradeFoliageTranslucency(
   skyUniforms: PhysicalSkyUniforms,
   disposables: Material[],
   strength = 0.26,
+  isTree = false,
 ): Material {
   if (!(srcMat instanceof MeshStandardMaterial) || !srcMat.map) return srcMat;
   const mat = new MeshStandardNodeMaterial({
@@ -335,9 +344,10 @@ function upgradeFoliageTranslucency(
   const tWind = skyUniforms.uWaterTimeS;
   const gust = sin(tWind.mul(1.12).add(positionLocal.x.mul(0.82)).add(positionLocal.z.mul(0.64))).mul(0.11);
   const flutter = cos(tWind.mul(2.75).add(positionLocal.y.mul(1.85)).sub(positionLocal.x.mul(1.35))).mul(0.032);
-  mat.positionNode = positionLocal.add(
+  const swayed = positionLocal.add(
     vec3(gust.add(flutter).mul(heightW), float(0.0), gust.mul(0.62).sub(flutter.mul(0.7)).mul(heightW)),
   );
+  mat.positionNode = isTree ? swayed.add(treePushNode(positionLocal)) : swayed;
 
   // Subtle per-tree organic hue variation (rich deep forest green <-> warm late-summer olive/gold) + cloud shadow
   const treeVar = sin(positionWorld.x.mul(0.19).add(cos(positionWorld.z.mul(0.17)).mul(1.8)))
@@ -356,6 +366,28 @@ function upgradeFoliageTranslucency(
   return mat;
 }
 
+/** A trunk's own material with the push that sets one tree's crown apart from the next (see treeShape.ts). */
+function treeBarkMaterial(src: Material, disposables: Material[]): Material {
+  if (!(src instanceof MeshStandardMaterial)) return src;
+  const mat = new MeshStandardNodeMaterial({
+    map: src.map,
+    normalMap: src.normalMap,
+    roughnessMap: src.roughnessMap,
+    metalnessMap: src.metalnessMap,
+    aoMap: src.aoMap,
+    color: src.color,
+    roughness: src.roughness,
+    metalness: src.metalness,
+    side: src.side,
+    vertexColors: src.vertexColors,
+  });
+  mat.normalScale.copy(src.normalScale);
+  mat.name = `${src.name || 'Bark'}_Tree`;
+  mat.positionNode = positionLocal.add(treePushNode(positionLocal));
+  disposables.push(mat);
+  return mat;
+}
+
 /**
  * Matches LOD1/LOD2 materials strictly from LOD0 by object role (`canopy` / `trunk`) FIRST,
  * then by material name (fixes deduplicated placeholder materials on trees).
@@ -366,6 +398,7 @@ function applySharedMaterialsFromLod0(
   skyUniforms: PhysicalSkyUniforms,
   disposables: Material[],
   isFoliageAsset = false,
+  isTree = false,
 ): void {
   const byName = new Map<string, Material>();
   const byRole = new Map<string, Material>();
@@ -382,7 +415,10 @@ function applySharedMaterialsFromLod0(
         o.name.toLowerCase().includes('fern') ||
         (m instanceof MeshStandardMaterial && m.alphaTest > 0));
     if (isLeaf && !(m instanceof MeshStandardNodeMaterial)) {
-      m = upgradeFoliageTranslucency(m, skyUniforms, disposables);
+      m = upgradeFoliageTranslucency(m, skyUniforms, disposables, 0.26, isTree);
+      o.material = m;
+    } else if (isTree && !isLeaf && !(m instanceof MeshStandardNodeMaterial)) {
+      m = treeBarkMaterial(m, disposables);
       o.material = m;
     }
     if (!fallback) fallback = m;
@@ -650,13 +686,24 @@ function buildShorelineReeds(
     return seed / 4294967296;
   };
 
-  const target = quality === 'high' ? 190 : quality === 'low' ? 105 : quality === 'veryLow' ? 0 : 40;
+  const target = quality === 'high' ? 640 : quality === 'low' ? 260 : quality === 'veryLow' ? 0 : 60;
   const wl = terrain.config.river?.waterLevelM ?? terrain.config.lake.waterLevelM;
+  // Reeds grow in beds: once one clump has found the water's edge, the next ones stand around it.
+  let bedX = 0;
+  let bedZ = 0;
+  let bedLeft = 0;
   for (let attempt = 0; attempt < target * 45 && matrices.length < target; attempt++) {
-    const x = (rand() - 0.5) * 440;
-    const z = (rand() - 0.5) * 440;
+    const inBed = bedLeft > 0;
+    if (inBed) bedLeft--;
+    const x = inBed ? bedX + (rand() + rand() - 1) * 5.5 : (rand() - 0.5) * 440;
+    const z = inBed ? bedZ + (rand() + rand() - 1) * 5.5 : (rand() - 0.5) * 440;
     const h = terrain.heightAt(x, z);
-    if (h > wl - 0.16 && h < wl + 0.14) {
+    if (h > wl - (inBed ? 0.34 : 0.16) && h < wl + 0.14) {
+      if (!inBed) {
+        bedX = x;
+        bedZ = z;
+        bedLeft = 34;
+      }
       dummy.position.set(x, h, z);
       dummy.rotation.set(0, rand() * Math.PI * 2, 0);
       const s = 0.78 + rand() * 0.55;
@@ -827,6 +874,25 @@ function buildCapturePointMarkers(
  */
 const impostorMatByTex = new WeakMap<Texture, MeshStandardNodeMaterial>();
 
+function impostorMaterial(tex: Texture, name: string): MeshStandardNodeMaterial {
+  let mat = impostorMatByTex.get(tex);
+  if (!mat) {
+    mat = new MeshStandardNodeMaterial({ map: tex, alphaTest: 0.45, roughness: 0.94, metalness: 0.0, side: DoubleSide });
+    mat.name = `${name}_impostorMat`;
+    impostorMatByTex.set(tex, mat);
+  }
+  return mat;
+}
+
+function buildImpostorGeometry(tpl: LodTemplate): BufferGeometry {
+  const heightM = tpl.impostorHeightM ?? 10.5;
+  const geo = new PlaneGeometry(tpl.impostorWidthM ?? 8.5, heightM);
+  const planeUv = geo.getAttribute('uv');
+  for (let i = 0; i < planeUv.count; i++) planeUv.setY(i, 1.0 - planeUv.getY(i));
+  geo.translate(0, heightM * 0.5 - (tpl.impostorBottomSinkM ?? 0.35), 0);
+  return geo;
+}
+
 /**
  * Re-uploads only the instances in use. Tree batches are marked static (see
  * shareStaticInstanceShaders) so their matrices come as an attribute sized past
@@ -856,7 +922,9 @@ function createMultiLodBatch(
     extractStaticParts(tpl.lod1, materialOverride),
     extractStaticParts(tpl.lod2, materialOverride),
   ] as const;
-  const shadowParts = enableShadows ? extractStaticParts(tpl.shadow, shadowMat) : [];
+  const shadowGeo = !enableShadows
+    ? null
+    : (tpl.shadowGeometry ?? extractStaticParts(tpl.shadow, shadowMat)[0]?.geometry ?? null);
   const applyCullSphere = (im: InstancedMesh): void => {
     if (chunkBoundingSphere) {
       im.frustumCulled = true;
@@ -889,28 +957,8 @@ function createMultiLodBatch(
   let impostorMat: MeshStandardNodeMaterial | null = null;
   let impostorGeo: BufferGeometry | null = null;
   if (tpl.impostorTex) {
-    const iw = tpl.impostorWidthM ?? 8.5;
-    const ih = tpl.impostorHeightM ?? 10.5;
-    const sink = tpl.impostorBottomSinkM ?? 0.35;
-    impostorGeo = new PlaneGeometry(iw, ih);
-    const impUv = impostorGeo.getAttribute('uv');
-    for (let i = 0; i < impUv.count; i++) {
-      impUv.setY(i, 1.0 - impUv.getY(i));
-    }
-    impUv.needsUpdate = true;
-    impostorGeo.translate(0, ih * 0.5 - sink, 0);
-    impostorMat = impostorMatByTex.get(tpl.impostorTex) ?? null;
-    if (!impostorMat) {
-      impostorMat = new MeshStandardNodeMaterial({
-        map: tpl.impostorTex,
-        alphaTest: 0.45,
-        roughness: 0.94,
-        metalness: 0.0,
-        side: DoubleSide,
-      });
-      impostorMat.name = `${namePrefix.replace(/_-?\d+:-?\d+$/, '')}_impostorMat`;
-      impostorMatByTex.set(tpl.impostorTex, impostorMat);
-    }
+    impostorGeo = buildImpostorGeometry(tpl);
+    impostorMat = impostorMaterial(tpl.impostorTex, namePrefix.replace(/_-?\d+:-?\d+$/, ''));
     impostorMesh = new InstancedMesh(impostorGeo, impostorMat, maxC);
     impostorMesh.name = `${namePrefix}_impostors`;
     impostorMesh.castShadow = false;
@@ -925,8 +973,8 @@ function createMultiLodBatch(
 
   // Coarse opaque R7 shadow proxy InstancedMesh (layer 1)
   let shadowMesh: InstancedMesh | null = null;
-  if (shadowParts.length > 0) {
-    shadowMesh = new InstancedMesh(shadowParts[0]!.geometry, shadowMat, maxC);
+  if (shadowGeo) {
+    shadowMesh = new InstancedMesh(shadowGeo, shadowMat, maxC);
     shadowMesh.name = `${namePrefix}_shadow`;
     shadowMesh.castShadow = true;
     shadowMesh.receiveShadow = false;
@@ -955,89 +1003,6 @@ function createMultiLodBatch(
 /**
  * Builds the complete 560 x 560 m Stage 5 World for any of the 5 campaign/skirmish maps!
  */
-/**
- * Builds the 360-degree distant wooded lowland & rolling hill ring outside the 560 x 560 m battlefield
- * (ported from FPS/marchland horizonView.ts) so low camera angles always see a continuous horizon fading into
- * aerial perspective haze instead of an abrupt world edge. Fits cleanly inside both 1200 m (Low/Minimal)
- * and 1800 m (High) camera far planes.
- */
-function buildDistantHorizon(
-  scene: Scene,
-  disposableMats: Material[],
-  disposableGeos: BufferGeometry[],
-): { readonly meshes: readonly Mesh[] } {
-  const material = new MeshStandardNodeMaterial({
-    color: 0x2f3d26,
-    roughness: 1.0,
-    metalness: 0.0,
-  });
-  material.name = 'MarchlandHorizonWoodlandMat';
-  disposableMats.push(material);
-
-  const lowlandGeo = new PlaneGeometry(2240, 2240);
-  lowlandGeo.rotateX(-Math.PI / 2);
-  disposableGeos.push(lowlandGeo);
-  const lowland = new Mesh(lowlandGeo, material);
-  lowland.name = 'MarchlandHorizonLowland';
-  lowland.position.y = -18.0;
-  lowland.receiveShadow = false;
-  lowland.castShadow = false;
-  scene.add(lowland);
-
-  const segments = 144;
-  const hillsFromM = 460;
-  const hillsCrestM = 780;
-  const hillsToM = 1100;
-  const hillsMaxH = 128;
-
-  const positions = new Float32Array((segments + 1) * 3 * 3);
-  const indices: number[] = [];
-  const fbmRing = (x: number, y: number): number => {
-    const a = Math.sin(x * 1.9 + y * 1.3) * Math.cos(y * 2.1 - x * 1.1);
-    const b = Math.sin(x * 4.3 - y * 3.7 + 1.4) * Math.cos(x * 3.5 + y * 4.1);
-    const c = Math.sin(x * 8.1 + y * 6.9 - 2.2) * 0.5;
-    return 0.5 + 0.5 * (a * 0.55 + b * 0.30 + c * 0.15);
-  };
-
-  for (let i = 0; i <= segments; i++) {
-    const a = (i / segments) * Math.PI * 2;
-    const sa = Math.sin(a);
-    const ca = Math.cos(a);
-    const crestH = hillsMaxH * (0.40 + 0.60 * fbmRing(sa * 2.4 + 3.1, ca * 2.4 - 1.7));
-    const rings: readonly (readonly [number, number])[] = [
-      [hillsFromM, -4.0],
-      [hillsCrestM, crestH],
-      [hillsToM, -26.0],
-    ];
-    for (let r = 0; r < 3; r++) {
-      const [rad, y] = rings[r]!;
-      const o = (i * 3 + r) * 3;
-      positions[o] = sa * rad;
-      positions[o + 1] = y;
-      positions[o + 2] = ca * rad;
-    }
-    if (i === segments) continue;
-    for (let r = 0; r < 2; r++) {
-      const p = i * 3 + r;
-      indices.push(p, p + 3, p + 1, p + 1, p + 3, p + 4);
-    }
-  }
-
-  const hillsGeo = new BufferGeometry();
-  hillsGeo.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  hillsGeo.setIndex(indices);
-  hillsGeo.computeVertexNormals();
-  disposableGeos.push(hillsGeo);
-
-  const hills = new Mesh(hillsGeo, material);
-  hills.name = 'MarchlandHorizonHills';
-  hills.receiveShadow = false;
-  hills.castShadow = false;
-  scene.add(hills);
-
-  return { meshes: [lowland, hills] };
-}
-
 /**
  * Builds organic woodland undergrowth bushes tucked along forest edges & glade fringes
  * (ported from FPS/marchland landView.ts buildBushes; 1 single instanced draw call, skipped on Minimal).
@@ -1290,10 +1255,15 @@ export async function buildStage5World(
 
   const shadowProxyMat = new MeshStandardNodeMaterial({ color: 0x333333, roughness: 1.0, metalness: 0.0 });
   shadowProxyMat.name = 'Stage5ShadowProxyMat';
-  const disposableMats: Material[] = [shadowProxyMat];
+  // Leaf clumps are flat: both their sides must stop the light.
+  const leafShadowMat = new MeshStandardNodeMaterial({ color: 0x333333, roughness: 1.0, metalness: 0.0, side: DoubleSide });
+  leafShadowMat.name = 'Stage5LeafShadowMat';
+  leafShadowMat.shadowSide = DoubleSide;
+  leafShadowMat.positionNode = positionLocal.add(treePushNode(positionLocal));
+  const disposableMats: Material[] = [shadowProxyMat, leafShadowMat];
   const disposableGeos: BufferGeometry[] = [];
 
-  const horizonHandles = buildDistantHorizon(scene, disposableMats, disposableGeos);
+  const horizonHandles = buildHorizon(scene, terrain.halfSizeM, quality, disposableMats, disposableGeos);
   const bushHandles = buildForestUndergrowthBushes(scene, terrain, layout, quality, disposableMats, disposableGeos);
   const clearings = new DynamicClearings();
   for (const bm of bushHandles.meshes) clearings.add(bm, 1.1);
@@ -1307,6 +1277,7 @@ export async function buildStage5World(
     terrainHandles.groundWorksTexture,
     quality,
     skyUniforms,
+    surfaces.photoTerrain?.albedoArray ?? null,
   );
   for (const gm of grass.meshes) scene.add(gm);
 
@@ -1320,6 +1291,7 @@ export async function buildStage5World(
       impostorH?: number;
       impostorSink?: number;
       isFoliage?: boolean;
+      isTree?: boolean;
       singleLod?: 1 | 2;
     },
   ): Promise<LodTemplate> => {
@@ -1347,8 +1319,8 @@ export async function buildStage5World(
       setVisibleMeshFlags(g1.scene, opts.overrideMat);
       setVisibleMeshFlags(g2.scene, opts.overrideMat);
     } else {
-      applySharedMaterialsFromLod0(g0.scene, g1.scene, skyUniforms, disposableMats, opts?.isFoliage);
-      applySharedMaterialsFromLod0(g0.scene, g2.scene, skyUniforms, disposableMats, opts?.isFoliage);
+      applySharedMaterialsFromLod0(g0.scene, g1.scene, skyUniforms, disposableMats, opts?.isFoliage, opts?.isTree);
+      applySharedMaterialsFromLod0(g0.scene, g2.scene, skyUniforms, disposableMats, opts?.isFoliage, opts?.isTree);
       setVisibleMeshFlags(g0.scene);
       setVisibleMeshFlags(g1.scene);
       setVisibleMeshFlags(g2.scene);
@@ -1441,9 +1413,9 @@ export async function buildStage5World(
     saplingGltf,
   ] = await Promise.all([
     loadLodTemplate('assets/buildings/wall_segment', { overrideMat: surfaces.buildingMaterial, singleLod: buildingSingleLod }),
-    loadLodTemplate('assets/trees/oak', { impostorUrl: 'assets/trees/oak_impostor.ktx2', impostorW: 11.8, impostorH: 11.8, impostorSink: 0.35, isFoliage: true }),
-    loadLodTemplate('assets/trees/pine', { impostorUrl: 'assets/trees/pine_impostor.ktx2', impostorW: 13.0, impostorH: 13.0, impostorSink: 0.40, isFoliage: true }),
-    loadLodTemplate('assets/trees/birch', { impostorUrl: 'assets/trees/birch_impostor.ktx2', impostorW: 11.2, impostorH: 11.2, impostorSink: 0.70, isFoliage: true }),
+    loadLodTemplate('assets/trees/oak', { impostorUrl: 'assets/trees/oak_impostor.ktx2', impostorW: 11.8, impostorH: 11.8, impostorSink: 0.35, isFoliage: true, isTree: true }),
+    loadLodTemplate('assets/trees/pine', { impostorUrl: 'assets/trees/pine_impostor.ktx2', impostorW: 13.0, impostorH: 13.0, impostorSink: 0.40, isFoliage: true, isTree: true }),
+    loadLodTemplate('assets/trees/birch', { impostorUrl: 'assets/trees/birch_impostor.ktx2', impostorW: 11.2, impostorH: 11.2, impostorSink: 0.70, isFoliage: true, isTree: true }),
     loadLodTemplate('assets/nature/rock_moss_a'),
     loadLodTemplate('assets/nature/rock_moss_b'),
     loadLodTemplate('assets/nature/boulder'),
@@ -1596,23 +1568,45 @@ export async function buildStage5World(
     pine: pineTpl,
     birch: birchTpl,
   };
+  horizonHandles.plant(
+    (['pine', 'oak'] as const).flatMap((sp) => {
+      const tpl = treeTpls[sp];
+      if (!tpl.impostorTex) return [];
+      const geometry = buildImpostorGeometry(tpl);
+      disposableGeos.push(geometry);
+      return [{ geometry, material: impostorMaterial(tpl.impostorTex, `Trees_${sp}`) }];
+    }),
+  );
   for (const sp of ['oak', 'pine', 'birch'] as const) {
     const list = layout.trees.filter((t) => t.species === sp);
     if (list.length === 0) continue;
+    if (enableShadows) {
+      const crown = extractStaticParts(treeTpls[sp].lod1).find((p) => p.material.alphaTest > 0)?.geometry;
+      const trunk = extractStaticParts(treeTpls[sp].lod2).find((p) => p.material.alphaTest === 0)?.geometry ?? null;
+      if (crown) {
+        treeTpls[sp].shadowGeometry = buildTreeShadowGeometry(
+          crown,
+          trunk,
+          quality === 'high' ? TREE_SHADOW_HIGH : TREE_SHADOW_LOW,
+          sp.charCodeAt(0),
+        );
+        disposableGeos.push(treeTpls[sp].shadowGeometry);
+      }
+    }
     // Bucket trees into 150x150 m spatial chunks (like chunks.ts) so off-screen forests are frustum-culled in camera & CSM shadow passes!
     const chunkMap = new Map<string, InstancedPlacement[]>();
     for (const t of list) {
       const y = terrain.heightAt(t.x, t.z);
-      TEMP_POS.set(t.x, y, t.z);
-      TEMP_QUAT.setFromAxisAngle(UP_AXIS, t.yawRad);
-      TEMP_SCALE.set(t.scale, t.scale, t.scale);
+      const shape = treeShapeAt(sp, t.x, t.z);
       const pl: InstancedPlacement = {
         x: t.x,
         y,
         z: t.z,
         yawRad: t.yawRad,
         scale: t.scale,
-        matrix: new Matrix4().compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE),
+        width: shape.width,
+        height: shape.height,
+        matrix: treeMatrix(shape, t.x, y, t.z, t.yawRad, t.scale),
         level: 0,
       };
       const key = `${Math.floor(t.x / CHUNK_M)}:${Math.floor(t.z / CHUNK_M)}`;
@@ -1656,7 +1650,7 @@ export async function buildStage5World(
         treeTpls[sp],
         placements,
         treeLodThresholds,
-        shadowProxyMat,
+        leafShadowMat,
         undefined,
         145,
         enableShadows,
@@ -1864,7 +1858,7 @@ export async function buildStage5World(
     }
     disposableMats.push(stoneMat);
 
-    // 2) Textured Dark Basalt & Gleaming Metallic Iron-Ore Vein Material (rust-ochre hematite + shiny iron seams!)
+    // 2) Dark ironstone with rusty bands and dull grey ore seams: ore is rock, not polished metal, so it only glints.
     const oreMat = new MeshStandardNodeMaterial({ roughness: 1.0, metalness: 0.0 });
     oreMat.name = 'MarchlandIronOreOutcropMat';
     {
@@ -1872,7 +1866,6 @@ export async function buildStage5World(
       const alb = texture(surfaces.albedoArray, rUv).depth(int(8)).rgb;
       const nor = texture(surfaces.normalArray, rUv).depth(int(8)).rgb;
       const orm = texture(surfaces.ormArray, rUv).depth(int(8));
-      // Diagonal metallic iron-ore veins & warm rust-ochre mineral bands streaking through dark ironstone
       const veinField = sin(
         positionLocal.x.mul(2.8).add(positionLocal.y.mul(3.6)).sub(positionLocal.z.mul(2.2))
           .add(sin(positionLocal.z.mul(4.5).add(positionLocal.y.mul(2.1))).mul(1.1)),
@@ -1881,14 +1874,14 @@ export async function buildStage5World(
         .add(0.5);
       const metalVein = smoothstep(float(0.68), float(0.88), veinField);
       const rustHalo = smoothstep(float(0.52), float(0.74), veinField).mul(float(1.0).sub(metalVein));
-      const basalt = alb.mul(vec3(0.34, 0.36, 0.40));
-      const withRust = mix(basalt, vec3(0.48, 0.21, 0.08), rustHalo.mul(0.85));
-      const withIron = mix(withRust, vec3(0.62, 0.66, 0.72), metalVein.mul(0.92));
+      const ironstone = alb.mul(vec3(0.62, 0.55, 0.50));
+      const withRust = mix(ironstone, alb.mul(vec3(1.05, 0.52, 0.27)), rustHalo.mul(0.75));
+      const withIron = mix(withRust, alb.mul(vec3(0.46, 0.47, 0.50)), metalVein.mul(0.8));
       const cloudShade = buildCloudShadowNode(positionWorld.xz, skyUniforms, 0.18);
       oreMat.colorNode = clamp(withIron.mul(mix(float(0.72), float(1.0), orm.r)).mul(cloudShade), vec3(0.02), vec3(0.80));
       oreMat.normalNode = normalMap(nor, vec2(1.25, 1.25));
-      oreMat.roughnessNode = mix(clamp(orm.g, 0.56, 0.94), float(0.26), metalVein);
-      oreMat.metalnessNode = mix(float(0.14), float(0.86), metalVein);
+      oreMat.roughnessNode = mix(clamp(orm.g, 0.62, 0.96), float(0.52), metalVein);
+      oreMat.metalnessNode = metalVein.mul(0.22);
     }
     disposableMats.push(oreMat);
 
@@ -2211,7 +2204,7 @@ export async function buildStage5World(
             const billYaw = Math.atan2(cameraPos.x - p.x, cameraPos.z - p.z);
             TEMP_POS.set(p.x, p.y, p.z);
             TEMP_QUAT.setFromAxisAngle(UP_AXIS, billYaw);
-            TEMP_SCALE.set(p.scale, p.scale, p.scale);
+            TEMP_SCALE.set(p.scale * (p.width ?? 1), p.scale * (p.height ?? 1), p.scale);
             TEMP_MAT.compose(TEMP_POS, TEMP_QUAT, TEMP_SCALE);
             batch.impostorMesh.setMatrixAt(impCount++, TEMP_MAT);
           }

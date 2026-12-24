@@ -5,6 +5,7 @@ import type {
   EraNumber,
   GoodId,
   ResourceMap,
+  SiegeGearKind,
   UnitTypeId,
   WatchtowerGarrisonUnitType,
 } from '../config.ts';
@@ -111,6 +112,7 @@ export type BuildingStatus =
   | 'noInput'
   | 'yardFull'
   | 'idle'
+  | 'burning'
   | 'ruin';
 
 export interface BuildingEntity {
@@ -140,6 +142,10 @@ export interface BuildingEntity {
   yard: ResourceMap;
   /** Remaining production orders for armament workshops (starts at 0; regulated via Barracks). */
   pendingOrders?: number;
+  /** Market: no caravans wanted, seconds to the next, trips made. */
+  noCaravans?: boolean;
+  caravanInS?: number;
+  caravanTrips?: number;
   /** House residents & pantry (rations + wine casks). */
   residents: number;
   houseFoodRations: number;
@@ -163,6 +169,9 @@ export interface BuildingEntity {
   garrisonCount: number;
   /** Optional rally point for newly recruited regiments (Keep, Barracks, Gun Foundry, Stable). */
   rallyPoint?: { readonly x: number; readonly z: number } | null;
+  /** How fiercely it burns, 0..1 (sim/fire.ts), and whether the townsfolk are to mend it. */
+  fire?: number;
+  repairing?: boolean;
   /** Mission 5 indestructible Fortress Donżon flag. */
   indestructible?: boolean;
   /** True if this building is the Fortress Donżon visual override. */
@@ -275,6 +284,8 @@ export interface RegimentEntity {
   refitTimerS: number;
   /** Reinforcement accumulator (s). */
   reinforceTimerS: number;
+  /** Where the last search found no way to, and until when not to try again. */
+  noWay?: { readonly x: number; readonly z: number; readonly untilS: number };
   /** Garrisoned inside Watchtower or Keep ID (null if on field). */
   garrisonedInBuildingId: number | null;
   /** True for Defence wave units or scenario units that pay no gold upkeep. */
@@ -323,12 +334,34 @@ export interface RegimentEntity {
   volleyWaitS?: number;
   /** Seconds living soldiers have lagged far behind anchor (or across wall/water) out of combat. */
   strayS?: number;
+  /** Ladders or a siege tower the regiment brings along, and the seconds still needed to finish building it. */
+  siegeGear?: SiegeGearKind | null;
+  siegeGearLeftS?: number;
+  /** The gear it has set against a wall and is waiting to climb. */
+  escaladeId?: number | null;
+}
+
+/** Ladders or a siege tower standing against an enemy wall: a way over it for the side that raised it. */
+export interface EscaladeEntity {
+  readonly id: number;
+  readonly side: SideId;
+  readonly kind: SiegeGearKind;
+  readonly wallId: number;
+  /** The wall's middle at the crossing, and the way over it (from the attackers' side inwards). */
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  hp: number;
+  readonly maxHp: number;
+  /** Seconds since it was brought up; it can be climbed once `raised`. */
+  raiseS: number;
+  raised: boolean;
 }
 
 export interface ProjectileEntity {
   readonly id: number;
   readonly side: SideId;
-  readonly kind: 'arrow' | 'bolt' | 'cannonball' | 'mortar' | 'musketball';
+  readonly kind: ProjectileKind;
   readonly sourceRegimentId: number | null;
   x: number;
   y: number;
@@ -388,6 +421,13 @@ export interface AlertEvent {
     | 'regimentLost'
     | 'buildingLost'
     | 'wallBreached'
+    | 'wallScaled'
+    | 'fire'
+    | 'pointsLead'
+    | 'weather'
+    | 'caravanHome'
+    | 'caravanLost'
+    | 'caravanRobbed'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -441,6 +481,8 @@ export interface SideState {
   readonly side: SideId;
   /** True on 3-lord maps once this side's Keep has fallen and its town is knocked out of the match. */
   absent?: boolean;
+  /** Masons are to mend the walls (sim/fire.ts); ends by itself when all is whole. */
+  repairWalls?: boolean;
   /** Shared town warehouse (Keep + all completed Storehouses). */
   stock: Record<GoodId, number>;
   /** Rolling 2-minute production/consumption ledger (sampled every 10 s). */
@@ -453,6 +495,10 @@ export interface SideState {
   unpaidPenaltyActive: boolean;
   /** Starvation flag (Keep food store empty -> −25 army morale). */
   armyStarving: boolean;
+  /** Men in the infirmary, and how many have left it healed. */
+  wounded?: WoundedMan[];
+  woundedGapS?: number;
+  woundedBack?: number;
   /** Active Chapel count (> 0 -> +6 army morale). */
   hasChapel: boolean;
   /** Active Great Buildings (marchland GREAT): Cathedral, Town Hall, Manufactory. */
@@ -520,6 +566,11 @@ export interface ScenarioState {
   readonly startAge?: EraNumber;
   /** Fast Ages toggle: -35% Keep L4/L5 cost & build time and AI enters Ages at 25 min instead of 50 min. */
   readonly fastAges?: boolean;
+  /** Skirmish: holding most of the capture points long enough wins as well. Seconds held by each side. */
+  readonly pointsVictory?: boolean;
+  /** Rain and mud in Skirmish and Defence (off unless asked for). */
+  readonly weather?: boolean;
+  pointsHeldS?: [number, number, number];
   /** Mission / Defence countdown or elapsed milestones. */
   deadlineS: number | null;
   waveIndex: number;
@@ -565,6 +616,10 @@ export interface SimInitOptions {
   readonly startAge?: EraNumber;
   /** Fast Ages toggle (0.65x Keep L4/L5 cost & duration, AI enters Ages at 25 min). */
   readonly fastAges?: boolean;
+  /** Skirmish can also be won by holding most of the capture points for POINTS_VICTORY.holdS. */
+  readonly pointsVictory?: boolean;
+  /** Rain and mud in Skirmish and Defence (off unless asked for). */
+  readonly weather?: boolean;
   /** If true, populates rich demo town + opposing armies right away (used for Stage 5/6 showcase & battle testing). */
   readonly showcaseMode?: boolean;
   /** Disable AI controller (for deterministic headless unit tests & duels). */
@@ -620,6 +675,11 @@ export type SimCommand =
   | { readonly type: 'setHoldFire'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly holdFire: boolean }
   | { readonly type: 'setDismounted'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly dismounted: boolean }
   | { readonly type: 'setGunLimber'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly limbered: boolean }
+  | { readonly type: 'buildSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly gear: SiegeGearKind }
+  | { readonly type: 'dropSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[] }
+  /** Mend a building, or everything damaged with the walls (`buildingId: null`); `on: false` stops it. */
+  | { readonly type: 'setCaravans'; readonly side: SideId; readonly buildingId: number; readonly on: boolean }
+  | { readonly type: 'repair'; readonly side: SideId; readonly buildingId: number | null; readonly on: boolean }
   | { readonly type: 'cancelPlannedRoads'; readonly side: SideId }
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
   | { readonly type: 'upgradeTransport'; readonly side: SideId }
@@ -647,6 +707,41 @@ export interface RoadSegmentRecord {
   readonly stoneNeeded?: number;
 }
 
+export type ProjectileKind = 'arrow' | 'bolt' | 'cannonball' | 'mortar' | 'musketball';
+
+export interface WeatherState {
+  raining: boolean;
+  /** Which spell of dry or wet this is, counted from the start. */
+  spell: number;
+  nextChangeS: number;
+  /** How hard it rains and how deep the mud is, 0..1. */
+  rain: number;
+  mud: number;
+}
+
+/** A merchant's wagon on its way between a market and the edge of the map. */
+export interface CaravanEntity {
+  readonly id: number;
+  readonly side: SideId;
+  readonly marketId: number;
+  /** Out with goods, beyond the edge, back with gold. */
+  phase: 'out' | 'away' | 'back';
+  readonly good: GoodId;
+  readonly amount: number;
+  readonly gold: number;
+  readonly outX: number;
+  readonly outZ: number;
+  awayS: number;
+  /** He walks like any townsman but is not one of the town. */
+  readonly driver: TownsfolkEntity;
+}
+
+export interface WoundedMan {
+  readonly unitType: UnitTypeId;
+  leftS: number;
+  waitedS: number;
+}
+
 export interface SimWorldState {
   readonly mapId: MapLayoutId;
   readonly seed: number;
@@ -658,10 +753,16 @@ export interface SimWorldState {
   nextOrderId: number;
   nextAlertId: number;
   rngState: number;
+  /** Rain and mud; absent where the match has no weather. */
+  weather?: WeatherState;
   sides: [SideState, SideState, SideState];
   buildings: BuildingEntity[];
   walls: WallSegmentEntity[];
   gates: GateEntity[];
+  /** Ladders and siege towers at the walls (absent in older saves). */
+  escalades?: EscaladeEntity[];
+  /** Wagons on the road (absent in older saves). */
+  caravans?: CaravanEntity[];
   roads: RoadSegmentRecord[];
   trees: TreeEntity[];
   outcrops: OutcropEntity[];

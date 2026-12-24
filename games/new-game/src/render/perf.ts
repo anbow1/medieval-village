@@ -254,3 +254,26 @@ export class FrameGovernor<S> {
     this.apply(this.steps[level] as S, level);
   }
 }
+
+/** Says when the frames of play are too slow on average for an effect worth dropping (after Żelazna Kurtyna's). */
+export class FrameWatch {
+  private sumMs = 0;
+  private n = 0;
+
+  /** Over `limitMs` on average across `frames` frames in a row is too slow. */
+  constructor(
+    private readonly limitMs = 45,
+    private readonly frames = 150,
+  ) {}
+
+  /** Adds a frame; true once the average is over the limit. Long gaps (a hidden tab) are left out. */
+  add(ms: number): boolean {
+    if (ms <= 0 || ms > 1000) return false;
+    this.sumMs += ms;
+    if (++this.n < this.frames) return false;
+    const slow = this.sumMs / this.n > this.limitMs;
+    this.sumMs = 0;
+    this.n = 0;
+    return slow;
+  }
+}

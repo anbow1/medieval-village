@@ -21,6 +21,7 @@ import {
   RGBAFormat,
   UnsignedByteType,
   Vector2,
+  type Texture,
 } from 'three/webgpu';
 import {
   attribute,
@@ -56,6 +57,7 @@ import type { QualityPreset } from '../config.ts';
 import type { GroundWorksMap } from '../sim/groundWorks.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import { buildCloudShadowNode, type PhysicalSkyUniforms } from './sky.ts';
+import { meadowMeanNode } from './terrainMesh.ts';
 
 /** Roberts R2 2D quasirandom sequence constants (Martin Roberts 2018; any prefix is evenly distributed). */
 const R2_G = 1.324717957244746;
@@ -206,6 +208,7 @@ export function buildGrassField(
   groundWorksTexture: DataTexture,
   quality: QualityPreset,
   skyUniforms?: PhysicalSkyUniforms,
+  groundAlbedo: Texture | null = null,
 ): GrassFieldHandles {
   if (quality === 'minimal' || quality === 'veryLow') {
     return {
@@ -226,7 +229,7 @@ export function buildGrassField(
     {
       name: 'GrassRing0_Near',
       segments: 3,
-      bladesPerTile: isHigh ? 520 : 210,
+      bladesPerTile: isHigh ? 560 : 210,
       minRadiusTiles: 0,
       maxRadiusTiles: 3.8,
       widthScale: 0.90,
@@ -234,7 +237,7 @@ export function buildGrassField(
     {
       name: 'GrassRing1_Mid',
       segments: 2,
-      bladesPerTile: isHigh ? 140 : 62,
+      bladesPerTile: isHigh ? 230 : 84,
       minRadiusTiles: 3.8,
       maxRadiusTiles: 7.8,
       widthScale: 1.28,
@@ -242,7 +245,7 @@ export function buildGrassField(
     {
       name: 'GrassRing2_Far',
       segments: 1,
-      bladesPerTile: isHigh ? 44 : 20,
+      bladesPerTile: isHigh ? 96 : 34,
       minRadiusTiles: 7.8,
       maxRadiusTiles: 12.2,
       widthScale: 1.72,
@@ -416,7 +419,7 @@ export function buildGrassField(
   mat.positionNode = vec3(worldX, worldY, worldZ);
 
   // Lift shadow lookup above the blade root to eliminate grainy self-shadowing & CSM cascade split seams (Marchland grassField.ts:324)
-  const shadowLift = length(positionWorld.xz.sub(cameraPosition.xz)).mul(0.01).add(0.35);
+  const shadowLift = length(positionWorld.xz.sub(cameraPosition.xz)).mul(0.004).add(0.3);
   mat.receivedShadowPositionNode = positionWorld.add(vec3(0.0, shadowLift, 0.0));
 
   // Proper VIEW-SPACE shading normal: 60% ground-up + 40% faceDirection-flipped blade normal, transformed by cameraViewMatrix!
@@ -424,19 +427,25 @@ export function buildGrassField(
   const nWorld = normalize(vec3(0.0, 1.0, 0.0).mul(0.6).add(bladeWorldN.mul(faceDirection).mul(0.4)));
   mat.normalNode = normalize(cameraViewMatrix.mul(vec4(nWorld, float(0.0))).xyz);
 
-  // Ground-matched verdant European meadow palette (lush green base & sunlit emerald-gold tips; dark roots fade out with distance)
+  // A blade takes the colour of the meadow under it: dark at the root, a little lighter and drier at the tip. With
+  // colours of their own the blades stood out one by one as bright dots on dark ground; the far ones now melt into it.
   const macroCol = sin(rootXZ.x.mul(0.043).add(sin(rootXZ.y.mul(0.039)).mul(2.1)))
     .mul(sin(rootXZ.y.mul(0.051).sub(rootXZ.x.mul(0.034))))
     .mul(0.5)
     .add(0.5);
-  const rootTint = vec3(0.085, 0.165, 0.045);
-  const tipGreen = mix(vec3(0.16, 0.33, 0.075), vec3(0.26, 0.36, 0.085), macroCol);
-  const tipDry = vec3(0.35, 0.33, 0.105);
-  const bladeTip = mix(tipGreen, tipDry, clamp(aBlade.w.sub(0.84).mul(0.85), float(0.0), float(0.45)));
+  const ground = meadowMeanNode(groundAlbedo);
+  const tipGreen = ground.mul(mix(vec3(1.22, 1.44, 1.1), vec3(1.5, 1.52, 1.12), macroCol));
+  const tipDry = ground.mul(vec3(1.75, 1.5, 1.2));
+  const nearTip = mix(tipGreen, tipDry, clamp(aBlade.w.sub(0.84).mul(0.85), float(0.0), float(0.45)));
+  const bladeTip = mix(nearTip, ground.mul(1.08), farFrac.mul(0.8));
+  // From high up a blade is less than a pixel: it may only be the meadow's colour then, or the picture is speckled.
+  const eyeM = length(vec3(rootXZ.x, groundY, rootXZ.y).sub(cameraPosition));
+  const tooSmall = smoothstep(float(26.0), float(80.0), eyeM);
+  const rootTint = ground.mul(mix(float(0.66), float(0.95), smoothstep(float(9.0), float(32.0), eyeM)));
   const rootBlend = mix(sqrt(clamp(t, float(0.0), float(1.0))), float(1.0), farFrac.mul(0.75));
   const shadeCanopy = mix(float(1.0), float(0.68), canopyW);
   const cloudShade = skyUniforms ? buildCloudShadowNode(rootXZ, skyUniforms, 0.20) : float(1.0);
-  const bladeCol = mix(rootTint, bladeTip, rootBlend).mul(shadeCanopy).mul(cloudShade);
+  const bladeCol = mix(mix(rootTint, bladeTip, rootBlend), ground, tooSmall).mul(shadeCanopy).mul(cloudShade).mul(skyUniforms ? float(1.0).sub(skyUniforms.uWet.mul(0.13)) : float(1.0));
   mat.colorNode = varying(bladeCol, 'vGrassCol');
   mat.aoNode = varying(float(1.0).sub(canopyW.mul(0.45)), 'vGrassAo');
 

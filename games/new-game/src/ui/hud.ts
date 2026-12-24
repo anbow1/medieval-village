@@ -13,6 +13,8 @@ import {
   GOOD_TO_WORKSHOP,
   GOOD_VALUE_GOLD,
   isEquipmentWorkshop,
+  POINTS_VICTORY,
+  SIEGE_GEAR,
   TRANSPORT_LEVELS,
   UNIT_DEFS,
   WORLD,
@@ -24,13 +26,17 @@ import {
   type LightingPresetId,
   type QualityPreset,
   type ResourceMap,
+  type SiegeGearKind,
   type UnitTypeId,
 } from '../config.ts';
 import type { PlacementTool, TouchPendingPlacementView } from '../app/input.ts';
 import { countAliveSoldiers, countSideArmyMen, getArmyCap } from '../sim/combat.ts';
-import { inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
+import { hasResources, inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
 import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
 import { ALL_MAP_IDS } from '../sim/maps.ts';
+import { canRepair, damagedWalls, repairCost } from '../sim/fire.ts';
+import { infirmaryOf, woundedBeds } from '../sim/wounded.ts';
+import { canCarrySiegeGear } from '../sim/siege.ts';
 import type { TerrainField, MapLayoutId } from '../sim/terrain.ts';
 import type {
   AiPersonality,
@@ -61,6 +67,8 @@ export interface HudCallbacks {
     missionId?: CampaignMissionId;
     startAge?: EraNumber;
     fastAges?: boolean;
+    pointsVictory?: boolean;
+    weather?: boolean;
     showcaseMode?: boolean;
   }) => void;
   readonly onResume: () => void;
@@ -287,6 +295,8 @@ export class GameHud {
   private selPers: AiPersonality = 'raider';
   private selStartAge: EraNumber = 1;
   private selFastAges = false;
+  private selPoints = true;
+  private selWeather = true;
   private selMission: CampaignMissionId = 1;
   private lastJumpSig = '';
 
@@ -827,6 +837,20 @@ export class GameHud {
       if (cpSummary) this.minimapCanvas.title = cpSummary;
     }
 
+    // Merchants' wagons
+    for (const c of state.caravans ?? []) {
+      if (c.phase === 'away') continue;
+      const [cx, cy] = [toPx(c.driver.x), toPy(c.driver.z)];
+      ctx.fillStyle = c.side === 0 ? '#ffe08a' : '#ffb27a';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 3);
+      ctx.lineTo(cx + 3, cy);
+      ctx.lineTo(cx, cy + 3);
+      ctx.lineTo(cx - 3, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Regiments
     for (const r of state.regiments) {
       if (countAliveSoldiers(r) === 0) continue;
@@ -1283,6 +1307,10 @@ export class GameHud {
     }
   }
 
+  get language(): LangCode {
+    return this.lang;
+  }
+
   setLighting(preset: LightingPresetId): void {
     this.lighting = preset;
     this.rebuildMenus();
@@ -1291,6 +1319,34 @@ export class GameHud {
   setGovernorEnabled(enabled: boolean): void {
     this.governorEnabled = enabled;
     this.rebuildMenus();
+  }
+
+  /** Where the market's wagon is, or when the next one leaves. */
+  private caravanLine(state: SimWorldState, b: SimWorldState['buildings'][number]): string {
+    const s = STRINGS[this.lang];
+    const c = state.caravans?.find((v) => v.marketId === b.id);
+    if (c) return c.phase === 'out' ? s.caravanOut(`${c.amount} ${GOOD_ICONS[c.good]}`, c.gold) : s.caravanBack(c.gold);
+    return b.noCaravans ? s.caravansOff : s.caravansWait;
+  }
+
+  /** What an alert says in the player's language: its kind, and whom or what it is about. */
+  private alertLabel(al: SimWorldState['alerts'][number]): string {
+    const s = STRINGS[this.lang];
+    const what = s.alertLabels[al.kind];
+    const wave = /^Wave (\d+)\//.exec(al.detail);
+    if (wave) return s.waveLabel(Number(wave[1]));
+    const mission = this.latestState?.scenario.missionId;
+    if (al.kind === 'missionInfo' && mission) return s.missions[mission].objective;
+    if (al.kind === 'pointsLead') {
+      const [side, left] = al.detail.split(':').map(Number);
+      return s.pointsLeadAlert(side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn, left ?? 0);
+    }
+    if (al.kind === 'caravanHome' || al.kind === 'caravanLost' || al.kind === 'caravanRobbed') return s.caravanAlerts[al.kind](Number(al.detail));
+    if (al.kind === 'weather') return al.detail === 'rain' ? s.rainBegins : s.rainEnds;
+    if (what === undefined) return al.detail || al.kind;
+    const about =
+      s.units[al.detail as UnitTypeId] ?? s.buildings[al.detail as BuildingTypeId] ?? s.siegeGear[al.detail as SiegeGearKind]?.name;
+    return about ? `${what}: ${about}` : what;
   }
 
   setQuality(quality: QualityPreset): void {
@@ -1844,7 +1900,8 @@ export class GameHud {
       `<span class="res-sep">|</span>` +
       `<span class="res-chip ${rations < 10 ? 'warn' : ''}" title="Racje żywności">🍽 ${rations}</span>` +
       `<span class="res-chip">👥 ${pop.total}/${pop.capacity} (${s.freeCarriersLabel} ${pop.carriers + pop.builders})</span>` +
-      `<span class="res-chip ${p0.armyStarving || p0.unpaidPenaltyActive ? 'warn' : ''}">⚔ ${armyMen}/${armyCap}</span>`;
+      `<span class="res-chip ${p0.armyStarving || p0.unpaidPenaltyActive ? 'warn' : ''}">⚔ ${armyMen}/${armyCap}</span>` +
+      (p0.wounded?.length ? `<span class="res-chip" title="${s.woundedHint}">✚ ${p0.wounded.length}</span>` : '');
 
     // Objective / Scenario strip
     this.objStripEl.innerHTML = '';
@@ -1893,6 +1950,27 @@ export class GameHud {
       span.className = 'obj-chip';
       span.textContent = `${s.mapNames[state.mapId]} · ${s.tributeCountdown(state.timeS)}`;
       this.objStripEl.appendChild(span);
+      const sky = state.weather;
+      if (sky && (sky.rain > 0.1 || sky.mud > 0.15)) {
+        const chip = document.createElement('span');
+        chip.className = 'obj-chip';
+        chip.textContent = sky.rain > 0.1 ? `🌧 ${s.rainNow}` : `🟤 ${s.mudNow}`;
+        chip.title = s.weatherHint;
+        this.objStripEl.appendChild(chip);
+      }
+      // Who is on the way to win by the capture points, and how long is left
+      if (sc.pointsVictory && sc.pointsHeldS) {
+        for (const side of [0, 1, 2] as const) {
+          const heldS = sc.pointsHeldS[side];
+          if (heldS < 1) continue;
+          const chip = document.createElement('span');
+          chip.className = `obj-chip ${side === 0 ? '' : 'warn'}`;
+          const who = side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn;
+          chip.textContent = `⚑ ${who} ${s.tributeCountdown(Math.max(0, POINTS_VICTORY.holdS - heldS))}`;
+          chip.title = s.pointsVictoryHint(Math.round(POINTS_VICTORY.holdS / 60));
+          this.objStripEl.appendChild(chip);
+        }
+      }
     }
 
     if (p0.unpaidPenaltyActive) {
@@ -1970,7 +2048,7 @@ export class GameHud {
     for (const al of recentAlerts) {
       const btn = document.createElement('button');
       btn.className = 'rts-alert-btn';
-      let label = `⚑ ${al.detail || al.kind}`;
+      let label = `⚑ ${this.alertLabel(al)}`;
       if (al.kind === 'greatBuilding') {
         const [phase, bKey, sideStr] = al.detail.split(':');
         const bName = s.buildings[bKey as BuildingTypeId] ?? bKey;
@@ -2382,6 +2460,42 @@ export class GameHud {
         actRow.appendChild(lmBtn);
       }
 
+      // Ladders and siege towers for foot that storms walls
+      const stormers = regs.filter(canCarrySiegeGear);
+      if (stormers.length > 0) {
+        const gear = primary.siegeGear;
+        if (gear) {
+          const left = Math.ceil(primary.siegeGearLeftS ?? 0);
+          const db = document.createElement('button');
+          db.className = 'insp-btn active';
+          db.textContent = `${s.siegeGear[gear].icon} ${s.siegeGear[gear].name}${left > 0 ? ` ${left} s` : ' ✓'}`;
+          db.title = `${s.siegeGearHint}\n${s.siegeGearDropHint}`;
+          db.addEventListener('click', () => {
+            this.cb.onExecute({ type: 'dropSiegeGear', side: 0, regimentIds: ids });
+            this.refreshInspector(true);
+          });
+          actRow.appendChild(db);
+        } else {
+          const keepLevel = state.buildings.find((b) => b.side === 0 && b.type === 'keep' && b.hp > 0)?.level ?? 0;
+          for (const kind of ['ladders', 'tower'] as const) {
+            const spec = SIEGE_GEAR[kind];
+            const gb = document.createElement('button');
+            gb.className = 'insp-btn';
+            gb.textContent = `${s.siegeGear[kind].icon} ${s.siegeGear[kind].name}`;
+            gb.disabled = keepLevel < spec.keepLevel || !hasResources(state.sides[0].stock, spec.cost);
+            const costStr = Object.entries(spec.cost)
+              .map(([g, a]) => `${a} ${s.goods[g as GoodId]}`)
+              .join(', ');
+            gb.title = `${costStr} · ${spec.buildS} s${keepLevel < spec.keepLevel ? ` · ${s.buildings.keep} ${spec.keepLevel}` : ''}\n${s.siegeGearHint}`;
+            gb.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'buildSiegeGear', side: 0, regimentIds: stormers.map((r) => r.id), gear: kind });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(gb);
+          }
+        }
+      }
+
       if (def.ranged) {
         const hf = document.createElement('button');
         hf.className = `insp-btn ${primary.holdFire ? 'active' : ''}`;
@@ -2671,6 +2785,7 @@ export class GameHud {
             prodInfoText = isPl
               ? `${lblProd}: handel po 10 szt. (sprzedaż ${sellPct}% / kupno ${buyPct}%${tollNote})`
               : `${lblProd}: 10-unit trades (sell ${sellPct}% / buy ${buyPct}%${tollNote})`;
+            if (b.side === 0) prodInfoText += `<br>🐴 ${this.caravanLine(state, b)}`;
             break;
           }
           case 'chapel': {
@@ -2678,6 +2793,7 @@ export class GameHud {
             prodInfoText = isPl
               ? `${lblProd}: +${mor} morale dla całej armii · ${lblCost}: ${lblFree}`
               : `${lblProd}: +${mor} morale for all armies · ${lblCost}: ${lblFree}`;
+            prodInfoText += `<br>✚ ${s.woundedLine(infirmaryOf(state, 0)?.id === b.id ? (state.sides[0].wounded?.length ?? 0) : 0, woundedBeds(b))}`;
             break;
           }
           case 'well': {
@@ -2878,11 +2994,15 @@ export class GameHud {
             : b.type === 'watchtower'
               ? `g:${b.garrisonCount}:${b.garrisonType ?? ''}:${b.garrisonRegimentIds.join(',')}`
               : b.type === 'market'
-                ? `mk:${marketRates.level}`
+                ? `mk:${marketRates.level}:${b.noCaravans === true}`
                 : String(b.pendingOrders ?? 0);
       const rallyKey = b.rallyPoint ? `${Math.round(b.rallyPoint.x)},${Math.round(b.rallyPoint.z)}` : '';
       const isRallyTool = this.activeTool?.kind === 'rallyPoint' && this.activeTool.buildingId === b.id;
-      const bldSig = `b:${b.id}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${rallyKey}:${isRallyTool}:${this.lang}`;
+      const damagedBlds = b.type === 'keep' ? state.buildings.filter((x) => x.side === 0 && canRepair(x)) : [];
+      const damagedCount = b.type === 'keep' ? damagedBlds.length + damagedWalls(state, 0).length : 0;
+      const allRepairing = damagedCount > 0 && damagedBlds.every((x) => x.repairing) && (state.sides[0].repairWalls === true || damagedWalls(state, 0).length === 0);
+      const repairSig = `${canRepair(b)}:${b.repairing ?? false}:${damagedCount}:${allRepairing}:${canRepair(b) ? Math.ceil((b.hp / b.maxHp) * 12) : 0}`;
+      const bldSig = `b:${b.id}:${repairSig}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${rallyKey}:${isRallyTool}:${this.lang}`;
 
       if (!force && bldSig === this.lastInspectorSig) {
         const existingHead = this.inspectorEl.querySelector('.insp-head');
@@ -2938,6 +3058,30 @@ export class GameHud {
             upgradeNoteWarn = true;
           }
         } else {
+          // Mending what was damaged: this building, or from the Keep everything with the walls
+          if (canRepair(b) || b.repairing) {
+            const rb = document.createElement('button');
+            rb.className = `insp-btn ${b.repairing ? 'active' : 'btn-primary'}`;
+            rb.textContent = b.repairing ? `🔨 ${s.repairStopBtn}` : `🔨 ${s.repairBtn} (${formatGoodList(repairCost(b))})`;
+            rb.title = s.repairHint;
+            rb.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'repair', side: 0, buildingId: b.id, on: !b.repairing });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(rb);
+          }
+          if (b.type === 'keep' && damagedCount > 0) {
+            const ab = document.createElement('button');
+            ab.className = `insp-btn ${allRepairing ? 'active' : 'btn-primary'}`;
+            ab.textContent = `🔨 ${allRepairing ? s.repairStopBtn : s.repairAllBtn} (${damagedCount})`;
+            ab.title = s.repairHint;
+            ab.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'repair', side: 0, buildingId: null, on: !allRepairing });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(ab);
+          }
+
           if (def.maxLevel > 1 && uCheck.targetLevel !== null && uCheck.reason !== 'alreadyUpgrading') {
             const costStr = formatGoodList(uCheck.cost);
             const up = document.createElement('button');
@@ -3084,6 +3228,12 @@ export class GameHud {
 
         // Market (`Targ`): full 20-good trade grid (from raw materials to weapons & armour) with level-scaled spread!
         if (b.type === 'market' && b.buildProgress >= 1) {
+          const cBtn = document.createElement('button');
+          cBtn.className = `insp-btn ${b.noCaravans ? '' : 'active'}`;
+          cBtn.textContent = `🐴 ${s.caravansLabel}: ${b.noCaravans ? s.off : s.on}`;
+          cBtn.title = s.caravansHint;
+          cBtn.addEventListener('click', () => this.cb.onExecute({ type: 'setCaravans', side: 0, buildingId: b.id, on: b.noCaravans === true }));
+          this.inspectorEl.appendChild(cBtn);
           const mRow = document.createElement('div');
           mRow.className = 'insp-market-grid';
           for (const g of MARKET_GOODS) {
@@ -3135,6 +3285,7 @@ export class GameHud {
     const starsStr = isWin ? '★'.repeat(sc.starsEarned || 1) + '☆'.repeat(3 - (sc.starsEarned || 1)) : '';
     panel.innerHTML =
       `<h1>${isWin ? s.victoryTitle : s.defeatTitle} ${starsStr}</h1>` +
+      (s.outcomeReasons[state.scenario.outcomeReason] ? `<p>${s.outcomeReasons[state.scenario.outcomeReason]}</p>` : '') +
       `<p class="subtitle">${s.timeLabel}: ${s.tributeCountdown(state.timeS)} · ${s.killsLabel}: ${state.sides[0].totalKills} · ${s.lossesLabel}: ${state.sides[0].totalLosses}</p>`;
 
     // Timeline Chart Canvas (Population, Army & Gold over match time!)
@@ -3468,7 +3619,23 @@ export class GameHud {
         this.selFastAges = !this.selFastAges;
         this.rebuildMenus();
       });
-      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn);
+      const pointsBtn = document.createElement('button');
+      pointsBtn.className = `btn ${this.selPoints ? 'btn-primary' : ''}`;
+      pointsBtn.textContent = `⚑ ${s.pointsVictoryLabel}: ${this.selPoints ? s.on : s.off}`;
+      pointsBtn.title = s.pointsVictoryHint(Math.round(POINTS_VICTORY.holdS / 60));
+      pointsBtn.addEventListener('click', () => {
+        this.selPoints = !this.selPoints;
+        this.rebuildMenus();
+      });
+      const weatherBtn = document.createElement('button');
+      weatherBtn.className = `btn ${this.selWeather ? 'btn-primary' : ''}`;
+      weatherBtn.textContent = `🌧 ${s.weatherLabel}: ${this.selWeather ? s.on : s.off}`;
+      weatherBtn.title = s.weatherHint;
+      weatherBtn.addEventListener('click', () => {
+        this.selWeather = !this.selWeather;
+        this.rebuildMenus();
+      });
+      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn, weatherBtn);
 
       const goRow = document.createElement('div');
       goRow.className = 'btn-row';
@@ -3490,6 +3657,8 @@ export class GameHud {
           aiPersonality: this.selPers,
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
+          pointsVictory: this.selPoints,
+          weather: this.selWeather,
           showcaseMode: false,
         }),
       );
@@ -3504,6 +3673,8 @@ export class GameHud {
           aiPersonality: this.selPers,
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
+          pointsVictory: this.selPoints,
+          weather: this.selWeather,
           showcaseMode: false,
         }),
       );

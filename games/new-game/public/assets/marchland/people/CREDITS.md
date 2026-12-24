@@ -24,3 +24,7 @@
   tunic Svend"** and **"Virtual model linen tunic Svend"** by **ChamberSu1996** (Sketchfab), **CC BY 4.0** (a mesh
   exported with a bind far from the body, his hair or a beard, is left out). All baked as the townsman, same
   clips; the men take turns among the four bodies.
+
+When loaded, the game dresses these bodies for their time (`src/render/folkClothes.ts`): gowns, aprons, wimples,
+coifs, hoods, straw hats and hose are the game's own geometry; bare legs, modern black cloth and loose hair are
+recoloured or cut away. The files themselves are unchanged.

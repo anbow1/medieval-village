@@ -9,7 +9,9 @@
 import {
   BufferGeometry,
   DataTexture,
+  DepthTexture,
   Float32BufferAttribute,
+  FloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
@@ -20,10 +22,20 @@ import {
   RepeatWrapping,
   UnsignedByteType,
   type Node,
+  type NodeBuilder,
+  UnsignedIntType,
 } from 'three/webgpu';
 import {
+  Break,
+  Fn,
+  If,
+  Loop,
   attribute,
+  cameraFar,
+  cameraNear,
   cameraPosition,
+  cameraProjectionMatrix,
+  cameraViewMatrix,
   clamp,
   cos,
   dot,
@@ -31,8 +43,10 @@ import {
   float,
   length,
   max,
+  min,
   mix,
   normalize,
+  perspectiveDepthToViewZ,
   positionWorld,
   pow,
   reflect,
@@ -45,6 +59,8 @@ import {
   varying,
   vec2,
   vec3,
+  vec4,
+  viewportDepthTexture,
   viewportSharedTexture,
 } from 'three/tsl';
 import type { QualityPreset } from '../config.ts';
@@ -55,7 +71,7 @@ import { buildFullSkyNodeForWater, type PhysicalSkyUniforms } from './sky.ts';
 const FOAM_FROM_M = 0.02;
 const FOAM_FULL_M = 0.09;
 const FOAM_GONE_M = 0.34;
-const FOAM_SHARE = 0.26;
+const FOAM_SHARE = 0.2;
 
 /** Foam and scum gathered along the bank: a broken line that the ripples (`lap`, about -0.06..0.06 m) push to and fro. */
 function shoreFoam(depth: Node<'float'>, lap: Node<'float'>, broken: Node<'float'>): Node<'float'> {
@@ -64,6 +80,53 @@ function shoreFoam(depth: Node<'float'>, lap: Node<'float'>, broken: Node<'float
     float(1.0).sub(smoothstep(float(FOAM_FULL_M), float(FOAM_GONE_M), d)),
   );
   return band.mul(broken).mul(FOAM_SHARE);
+}
+
+/** `viewportDepthTexture` as it is: its typings leave out the third argument, the texture to copy into. */
+const copiedDepth = viewportDepthTexture as unknown as (at: Node<'vec2'>, level: null, into: DepthTexture) => Node<'vec4'>;
+
+/** The march along the mirrored ray: how many steps, how far the first (m), and how much longer each next one is. */
+const MIRROR_STEPS = 18;
+const MIRROR_FIRST_M = 0.7;
+const MIRROR_GROWTH = 1.32;
+
+/**
+ * Trees, walls and men standing at the water, mirrored in it: the ray off the surface is followed through the picture
+ * already drawn until it goes behind something. rgb is what it met, a how sure that is (0: nothing, the sky shows).
+ * WebGPU only (High): WebGL2 would copy the depth buffer for it, which tablets do slowly.
+ */
+function bankReflection(N: Node<'vec3'>, V: Node<'vec3'>, wp: Node<'vec3'>): Node<'vec4'> {
+  return Fn((builder: NodeBuilder) => {
+    const { backend, reversedDepthBuffer } = (builder as unknown as { renderer: { backend: object; reversedDepthBuffer: boolean } }).renderer;
+    if (!('isWebGPUBackend' in backend)) return vec4(0);
+    // A copy of the depth must have the picture's own format: 32-bit float when depth is reversed
+    const drawnDepth = new DepthTexture(1, 1, reversedDepthBuffer ? FloatType : UnsignedIntType);
+    const mirror = reflect(V.negate(), normalize(vec3(N.x.mul(0.5), N.y, N.z.mul(0.5))));
+    const ray = normalize(vec3(mirror.x, max(mirror.y, float(0.015)), mirror.z)).toVar();
+    const along = float(MIRROR_FIRST_M).toVar();
+    const step = float(MIRROR_FIRST_M).toVar();
+    const met = vec2(0).toVar();
+    const sure = float(0).toVar();
+    Loop(MIRROR_STEPS, () => {
+      const eye = cameraViewMatrix.mul(vec4(wp.add(ray.mul(along)), 1)).toVar();
+      const clip = cameraProjectionMatrix.mul(eye).toVar();
+      const at = vec2(clip.x.div(clip.w).mul(0.5).add(0.5), float(0.5).sub(clip.y.div(clip.w).mul(0.5))).toVar();
+      If(at.x.lessThan(0).or(at.x.greaterThan(1)).or(at.y.lessThan(0)).or(at.y.greaterThan(1)), () => {
+        Break();
+      });
+      const sceneZ = perspectiveDepthToViewZ(copiedDepth(at, null, drawnDepth).r, cameraNear, cameraFar);
+      const behind = sceneZ.sub(eye.z).toVar();
+      If(behind.greaterThan(0).and(behind.lessThan(step.mul(1.6).add(0.8))), () => {
+        met.assign(at);
+        const edge = min(min(at.x, float(1).sub(at.x)), min(at.y, float(1).sub(at.y)));
+        sure.assign(smoothstep(float(0), float(0.09), edge));
+        Break();
+      });
+      step.mulAssign(MIRROR_GROWTH);
+      along.addAssign(step);
+    });
+    return vec4(viewportSharedTexture(met).level(float(0)).rgb, sure);
+  })() as unknown as Node<'vec4'>;
 }
 
 export interface LakeWaterHandles {
@@ -245,7 +308,10 @@ export function buildLakeWater(
     // Distance-adapted roughness keeps sun glints crisp up close and silky from afar
     mat.roughnessNode = float(0.045).add(a.mul(0.06)).add(smoothstep(float(35.0), float(260.0), dist).mul(0.12));
 
-    const foam = shoreFoam(depth, a.sub(0.5).mul(0.12), smoothstep(float(0.42), float(0.62), b.mul(0.55).add(c.mul(0.45))));
+    // Still water gathers foam in some bays and leaves other stretches of the bank clean.
+    const bay = texture(ripples, wp.xz.div(74.0).add(vec2(0.61, 0.23))).r;
+    const flecks = smoothstep(float(0.46), float(0.68), b.mul(0.55).add(c.mul(0.45)));
+    const foam = shoreFoam(depth, a.sub(0.5).mul(0.2), flecks.mul(smoothstep(float(0.44), float(0.62), bay)));
 
     if (useRefraction) {
       // 4-tap depth-softened underwater refraction of the real terrain bed & wading soldiers behind the surface!
@@ -259,7 +325,15 @@ export function buildLakeWater(
         .mul(0.25);
 
       mat.colorNode = vec3(foam);
-      mat.emissiveNode = behind.mul(transmittance).add(scatter).mul(float(1.0).sub(fresnel)).mul(float(1.0).sub(foam));
+      const mirrored = bankReflection(N, V, wp);
+      // Where the bank stands in the mirror the sky behind it does not: its share of the reflection is taken away.
+      mat.specularIntensityNode = float(1.0).sub(mirrored.a);
+      mat.emissiveNode = behind
+        .mul(transmittance)
+        .add(scatter)
+        .mul(float(1.0).sub(fresnel))
+        .add(mirrored.rgb.mul(fresnel).mul(mirrored.a))
+        .mul(float(1.0).sub(foam));
       mat.opacityNode = smoothstep(float(0.0), float(0.07), depth);
     } else {
       // Low preset: physical PMREM reflections + shadows on water without viewportSharedTexture copy

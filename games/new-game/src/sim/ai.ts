@@ -8,28 +8,39 @@
 
 import {
   AI_AGES,
+  AI_ESCALADE,
+  AI_TIMBER,
+  CARAVAN,
   ALL_GOODS,
   BUILDING_DEFS,
   ECONOMY,
   GOOD_VALUE_GOLD,
   isWatchtowerGarrisonUnit,
+  POINTS_VICTORY,
+  SIEGE_GEAR,
   UNIT_DEFS,
   type BuildingTypeId,
   type GoodId,
   type UnitTypeId,
 } from '../config.ts';
+import { preyNear } from './caravans.ts';
 import { countAliveSoldiers, nextSimRand } from './combat.ts';
 import { executeCommand, hasResources, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, eraOfKeepLevel, findKeep } from './economy.ts';
+import { canRepair } from './fire.ts';
 import type { NavGrid } from './pathing.ts';
+import { canCarrySiegeGear } from './siege.ts';
 import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, planIntersectionStreet } from './streetNet.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
 import type {
   AiPersonality,
+  BuildingEntity,
+  CommandResult,
   Difficulty,
   RegimentEntity,
   SideId,
+  SimCommand,
   SimWorldState,
 } from './types.ts';
 
@@ -92,15 +103,17 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
     { type: 'windmill', count: 1 },
     { type: 'bakery', count: 1 },
     { type: 'quarry', count: 1 },
+    // Game is no food until it is butchered; without sausages the first two regiments starve
+    { type: 'butcher', count: 1 },
     { type: 'tannery', count: 1 },
     { type: 'fletcher', count: 1 },
     { type: 'barracks', count: 1 },
+    { type: 'farm', count: 2 },
     { type: 'house', count: 4 },
+    { type: 'hunter', count: 2 },
     { type: 'ironMine', count: 1 },
     { type: 'smelter', count: 1 },
     { type: 'smithy', count: 1 },
-    { type: 'hunter', count: 2 },
-    { type: 'farm', count: 2 },
     { type: 'woodcutter', count: 3 },
     { type: 'house', count: 6 },
     { type: 'sawmill', count: 1 },
@@ -109,7 +122,6 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
   if (personality === 'raider') {
     base.push(
       { type: 'stable', count: 1 },
-      { type: 'butcher', count: 1 },
       { type: 'house', count: 7 },
       { type: 'armourer', count: 1 },
     );
@@ -128,7 +140,6 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
       { type: 'farm', count: 3 },
       { type: 'house', count: 8 },
       { type: 'armourer', count: 1 },
-      { type: 'butcher', count: 1 },
       { type: 'market', count: 1 },
       { type: 'chapel', count: 1 },
       { type: 'gunFoundry', count: 1 },
@@ -417,6 +428,36 @@ export function pickCounterUnit(
 }
 
 /** Runs one fair-economy AI decision cycle for `side` (supports 2- or 3-lord maps and AI-vs-AI!). */
+/**
+ * Before a wave marches on a walled town its foot knocks ladders together, and a rich lord adds one siege tower.
+ * They set them up by themselves wherever a wall bars their way (see `stormOrBatter` in combat.ts).
+ */
+function prepareEscalade(
+  state: SimWorldState,
+  side: SideId,
+  regs: readonly RegimentEntity[],
+  enemyKeep: BuildingEntity,
+  execute: (cmd: SimCommand) => CommandResult,
+): void {
+  let walls = 0;
+  for (const w of state.walls) {
+    if (w.side === enemyKeep.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - enemyKeep.x, w.z - enemyKeep.z) < 100) walls++;
+  }
+  if (walls < AI_ESCALADE.minWallSegments) return;
+  const stormers = regs.filter((r) => canCarrySiegeGear(r) && !r.siegeGear && !UNIT_DEFS[r.unitType].ranged);
+  let timber = state.sides[side].stock.timber - AI_ESCALADE.keepTimber;
+  for (let i = 0; i < stormers.length && i < AI_ESCALADE.maxGear; i++) {
+    const wantsTower = i === 0 && walls >= AI_ESCALADE.towerWallSegments && timber >= (SIEGE_GEAR.tower.cost.timber ?? 0);
+    const id = stormers[i]!.id;
+    if (wantsTower && execute({ type: 'buildSiegeGear', side, regimentIds: [id], gear: 'tower' }).ok) {
+      timber -= SIEGE_GEAR.tower.cost.timber ?? 0;
+      continue;
+    }
+    if (timber < (SIEGE_GEAR.ladders.cost.timber ?? 0)) break;
+    if (execute({ type: 'buildSiegeGear', side, regimentIds: [id], gear: 'ladders' }).ok) timber -= SIEGE_GEAR.ladders.cost.timber ?? 0;
+  }
+}
+
 export function stepAiForSide(
   state: SimWorldState,
   side: SideId,
@@ -466,6 +507,12 @@ export function stepAiForSide(
         executeCommand(state, { type: 'marketTrade', side, good: buyGood, action: 'buy' }, terrain, nav, forest, onNavDirty);
       }
     }
+  }
+
+  // 0a. Mend what the last attack left standing, once it is over and there is timber to spare
+  if ((stock.timber ?? 0) >= AI_ESCALADE.keepTimber && state.buildings.some((b) => b.side === side && !b.repairing && canRepair(b) && b.hp < b.maxHp * 0.85)) {
+    const threatened = state.regiments.some((r) => r.side !== side && !r.routing && Math.hypot(r.x - keep.x, r.z - keep.z) < 90 && countAliveSoldiers(r) > 0);
+    if (!threatened) executeCommand(state, { type: 'repair', side, buildingId: null, on: true }, terrain, nav, forest, onNavDirty);
   }
 
   // 0b. Defensive front wall & flexible gate placement across enemy approach once Keep >= L2 & stone >= 42 (Marchland 4c615af)
@@ -582,6 +629,7 @@ export function stepAiForSide(
     }
   }
 
+  let lacking: GoodId | null = null;
   // 1. Fair-economy building construction (max 2 concurrent sites; check materials so workshops never starve!)
   if (!placedAgesBuilding && constructingCount < 2) {
     const order = getBuildOrder(personality);
@@ -590,8 +638,14 @@ export function stepAiForSide(
       if (existing >= goal.count) continue;
       const def = BUILDING_DEFS[goal.type];
       if ((stock.gold ?? 0) < (def.cost.gold ?? 0)) break;
-      if (goal.type !== 'woodcutter' && (stock.timber ?? 0) < (def.cost.timber ?? 0)) break;
-      if (goal.type !== 'quarry' && (stock.stone ?? 0) < (def.cost.stone ?? 0)) break;
+      if (goal.type !== 'woodcutter' && (stock.timber ?? 0) < (def.cost.timber ?? 0)) {
+        lacking = 'timber';
+        break;
+      }
+      if (goal.type !== 'quarry' && (stock.stone ?? 0) < (def.cost.stone ?? 0)) {
+        lacking = 'stone';
+        break;
+      }
       const site = findLegalSiteForBuilding(state, side, goal.type, keep.x, keep.z, terrain, forest);
       if (!site) continue;
       const res = executeCommand(
@@ -624,6 +678,25 @@ export function stepAiForSide(
         placedAgesBuilding = true;
         break;
       }
+    }
+  }
+
+  // Carriers fetch first what the next building waits for, or it would lie in the quarry's yard for good
+  // and bring grain and game to the bakery and the butcher first while the men go hungry
+  for (const g of ['timber', 'stone', 'bread', 'sausages'] as const) {
+    const isFood = g === 'bread' || g === 'sausages';
+    const wanted = isFood ? (sideState.armyStarving || (stock[g] ?? 0) < 4 ? 1 : 0) : lacking === g ? 1 : 0;
+    if ((sideState.goodPriorities?.[g] ?? 0) !== wanted) {
+      executeCommand(state, { type: 'setGoodPriority', side, good: g, priority: wanted }, terrain, nav, forest, onNavDirty);
+    }
+  }
+
+  // With the timber yard full the woodcutters rest: their hands and the carriers' are worth more elsewhere
+  const timberFull = (stock.timber ?? 0) > AI_TIMBER.restAbove;
+  if (timberFull || (stock.timber ?? 0) < AI_TIMBER.workBelow) {
+    for (const b of sideBuildings) {
+      if (b.type !== 'woodcutter' || b.buildProgress < 1 || b.paused === timberFull) continue;
+      executeCommand(state, { type: 'togglePauseBuilding', side, buildingId: b.id }, terrain, nav, forest, onNavDirty);
     }
   }
 
@@ -822,7 +895,9 @@ export function stepAiForSide(
   const nextKeepDef = ECONOMY.keepLevels[keep.level as 1 | 2 | 3 | 4];
   const savingForKeep = wantKeepSave && nextKeepDef !== undefined && stock.gold < (nextKeepDef.cost.gold ?? 0) + 30;
 
-  if (!savingForKeep && pop.total >= ECONOMY.minFreeCarriers + 6) {
+  // More mouths would only starve the men already under arms
+  const hungry = sideState.armyStarving && !homeUnderAttack;
+  if (!savingForKeep && !hungry && pop.total >= ECONOMY.minFreeCarriers + 6) {
     const unitChoice = pickCounterUnit(state, side, personality, barracksLvl, foundryLvl, enemySide);
     if (unitChoice) {
       executeCommand(state, { type: 'recruit', side, unitType: unitChoice }, terrain, nav, forest, onNavDirty);
@@ -1152,6 +1227,38 @@ export function stepAiForSide(
     }
   }
 
+  // 4b2. An enemy about to win by the points: regiments at home march on the nearest one he holds
+  if (state.scenario.pointsVictory) {
+    const leader = state.sides.find((s) => s.side !== side && !s.absent && (state.scenario.pointsHeldS?.[s.side] ?? 0) > POINTS_VICTORY.aiContestsAfterS);
+    const prize = leader
+      ? state.capturePoints
+          .filter((cp) => cp.owner === leader.side)
+          .sort((a, b) => Math.hypot(a.x - keep.x, a.z - keep.z) - Math.hypot(b.x - keep.x, b.z - keep.z))[0]
+      : undefined;
+    if (prize) {
+      const band = mobileRegs.filter((r) => !r.order && UNIT_DEFS[r.unitType].unitClass !== 'siege').slice(0, 3);
+      if (band.length >= 2) {
+        executeCommand(
+          state,
+          { type: 'issueOrder', side, regimentIds: band.map((r) => r.id), order: { kind: 'attack', x: prize.x, z: prize.z } },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
+    }
+  }
+
+  // 4b3. A merchant's wagon passing near home: one idle regiment goes after it
+  const idle = mobileRegs.filter((r) => !r.order && UNIT_DEFS[r.unitType].unitClass !== 'siege');
+  const prey = idle.length > 0 ? preyNear(state, side, keep.x, keep.z, CARAVAN.aiHuntsM) : null;
+  if (prey) {
+    const [px, pz] = [prey.driver.x, prey.driver.z];
+    const hunter = idle.reduce((a, b) => (Math.hypot(b.x - px, b.z - pz) < Math.hypot(a.x - px, a.z - pz) ? b : a));
+    executeCommand(state, { type: 'issueOrder', side, regimentIds: [hunter.id], order: { kind: 'march', x: px, z: pz } }, terrain, nav, forest, onNavDirty);
+  }
+
   // 4c. Structured 3-phase wave lifecycle: gather -> stage (battle line 115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)
   const waveThreshold = personality === 'raider' ? 2 : personality === 'knight' ? 3 : 4;
   let waveMode = sideState.aiWaveMode ?? 'gather';
@@ -1175,6 +1282,7 @@ export function stepAiForSide(
       sideState.aiWaveStartMen = mobileRegs.reduce((s, r) => s + countAliveSoldiers(r), 0);
       sideState.aiStageTimerS = 0;
       waveMode = 'stage';
+      prepareEscalade(state, side, mobileRegs, enemyKeep, (cmd) => executeCommand(state, cmd, terrain, nav, forest, onNavDirty));
     } else {
       sideState.aiAttacking = false;
       return;

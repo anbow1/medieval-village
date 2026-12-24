@@ -9,6 +9,7 @@ import {
   CART_SPACING,
   ECONOMY,
   EQUIPMENT_GOODS,
+  FIRE,
   FOOD_GOODS,
   FOOD_RATIONS_PER_UNIT,
   GOOD_TO_WORKSHOP,
@@ -21,6 +22,8 @@ import {
   type GoodId,
   type ResourceMap,
 } from '../config.ts';
+import { isBurning, stepFiresAndRepairs, wantsHands } from './fire.ts';
+import { mudAt, mudPace } from './weather.ts';
 import { buildingSolidRadiusM, type NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -294,7 +297,7 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
   distributeQueuedEquipmentOrders(state, side);
   const citizens = state.citizens.filter((c) => c.side === side && c.role !== 'recruit');
   const activeSites = state.buildings.filter(
-    (b) => b.side === side && b.hp > 0 && (b.buildProgress < 1 || b.upgradingToLevel !== null),
+    (b) => b.side === side && b.hp > 0 && !isBurning(b) && (b.buildProgress < 1 || b.upgradingToLevel !== null || wantsHands(b)),
   );
   const workshops = state.buildings.filter(
     (b) =>
@@ -316,8 +319,23 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
   const usedCitizenIds = new Set<number>();
   let workerCount = 0;
 
+  // A house on fire comes first: whoever is near drops his work and runs there
+  for (const b of state.buildings) {
+    if (b.side !== side || b.hp <= 0 || !isBurning(b)) continue;
+    const near = citizens
+      .filter((c) => !usedCitizenIds.has(c.id) && !c.fleeing && !c.carryJob?.pickedUp && Math.hypot(c.x - b.x, c.z - b.z) < FIRE.helpWithinM)
+      .sort((a, c) => Math.hypot(a.x - b.x, a.z - b.z) - Math.hypot(c.x - b.x, c.z - b.z) || a.id - c.id)
+      .slice(0, FIRE.maxHelpers);
+    for (const c of near) {
+      c.role = 'builder';
+      c.assignedBuildingId = b.id;
+      c.carryJob = null;
+      usedCitizenIds.add(c.id);
+    }
+  }
+
   for (const c of citizens) {
-    if (c.role === 'worker' && c.assignedBuildingId !== null && workerCount < maxWorkers) {
+    if (c.role === 'worker' && !usedCitizenIds.has(c.id) && c.assignedBuildingId !== null && workerCount < maxWorkers) {
       const shop = workshops.find((w) => w.id === c.assignedBuildingId);
       if (shop && !assignedShopIds.has(shop.id)) {
         assignedShopIds.add(shop.id);
@@ -401,7 +419,7 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
 }
 
 /** Moves a citizen along their current path/destination with road (1.4x) and forest (0.7x) speeds. */
-function moveCitizenToward(
+export function moveCitizenToward(
   c: TownsfolkEntity,
   tx: number,
   tz: number,
@@ -673,6 +691,17 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     }
   }
 
+  // What a workshop stands idle for goes to it straight from the yard (tier 5), not by way of the Keep
+  const idleShopWants = new Set<GoodId>();
+  for (const b of buildings) {
+    if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.paused) continue;
+    const recipe = BUILDING_DEFS[b.type].recipe;
+    if (!recipe || totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) continue;
+    for (const g of Object.keys(recipe.inputs) as GoodId[]) {
+      if ((b.inputs[g] ?? 0) + getReserved(b.id, g) < (recipe.inputs[g] ?? 1)) idleShopWants.add(g);
+    }
+  }
+
   // Tier 4: Yard output to nearest depot when Keep stock of that good is low (< 8) or marked high priority
   let bestTier4: { b: BuildingEntity; g: GoodId; amt: number; depot: BuildingEntity; score: number } | null = null;
   for (const b of buildings) {
@@ -681,7 +710,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
       const avail = Math.floor(b.yard[g] ?? 0);
       if (avail <= 0) continue;
       const pri = goodPriScore(g) + (wantedForOrders.has(g) ? 100 : 0);
-      if ((sideState.stock[g] ?? 0) >= 8 && pri <= 0) continue;
+      if (((sideState.stock[g] ?? 0) >= 8 || idleShopWants.has(g)) && pri <= 0) continue;
       const depot = findNearestDepot(state, side, b.x, b.z);
       if (!depot || depot.id === b.id) continue;
       const d = Math.hypot(b.x - c.x, b.z - c.z);
@@ -761,7 +790,9 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
       const depot = findNearestDepot(state, side, b.x, b.z);
       if (!depot || depot.id === b.id) continue;
       const d = Math.hypot(b.x - c.x, b.z - c.z);
-      const score = goodPriScore(g) - d * 4;
+      // What the town is short of comes first: not the tenth load of timber while stone lies in the quarry
+      const plenty = Math.min(ECONOMY.plentyMaxPenalty, (sideState.stock[g] ?? 0) * ECONOMY.plentyPenaltyPerUnit);
+      const score = goodPriScore(g) - d * 4 - plenty;
       if (!bestTier6 || score > bestTier6.score) {
         bestTier6 = { b, g, amt: Math.min(carryCap, avail), depot, score };
       }
@@ -795,7 +826,7 @@ export function stepEconomy(
   nav: NavGrid,
   forest: ForestGrid,
   aiProdMul: number,
-): { forestChanged: boolean } {
+): { forestChanged: boolean; burntDown: boolean } {
   // 1. 1-second automatic role allocation across all active sides + expired tree reservation sweep
   state.roleAllocTimerS += dtS;
   if (state.roleAllocTimerS >= 1.0) {
@@ -935,7 +966,7 @@ export function stepEconomy(
     // Builder walking to & building construction/upgrade site
     if (c.role === 'builder' && c.assignedBuildingId !== null) {
       const site = buildingById.get(c.assignedBuildingId);
-      if (!site || site.hp <= 0 || (site.buildProgress >= 1 && site.upgradingToLevel === null)) {
+      if (!site || site.hp <= 0 || (site.buildProgress >= 1 && site.upgradingToLevel === null && !wantsHands(site))) {
         c.role = 'carrier';
         c.assignedBuildingId = null;
         c.workPhase = 'atShop';
@@ -1001,6 +1032,7 @@ export function stepEconomy(
         const tLevel = state.sides[c.side].transportLevel ?? 1;
         const storeBonus = getStorehouseBonuses(state, c.side);
         let carrierPace = TRANSPORT_LEVELS[tLevel - 1]!.pace * storeBonus.speedMul;
+        carrierPace *= mudPace(mudAt(state, nav, c.x, c.z), tLevel >= 2 ? 'carts' : 'foot');
         const transferReqS = ECONOMY.carrierTransferS / storeBonus.speedMul;
         // Cart & wagon road spacing: slow slightly if trailing a SAME-DIRECTION carrier closer than barrowGapM/wagonGapM
         // (Marchland errands.ts: oncoming carts passing in the opposite direction never brake each other!)
@@ -1402,6 +1434,8 @@ export function stepEconomy(
     }
   }
 
+  const burntDown = stepFiresAndRepairs(state, dtS, buildersAtSite);
+
   // 4. Step buildings (construction, upgrades, recipes, farms, vineyards, houses, tax, food, wine)
   for (const b of state.buildings) {
     if (b.hp <= 0) continue;
@@ -1410,6 +1444,10 @@ export function stepEconomy(
 
     if (b.type === 'ruin') {
       b.status = 'ruin';
+      continue;
+    }
+    if ((b.fire ?? 0) >= FIRE.stopsWorkFrom) {
+      b.status = 'burning';
       continue;
     }
 
@@ -1810,7 +1848,7 @@ export function stepEconomy(
     }
   }
 
-  return { forestChanged };
+  return { forestChanged, burntDown };
 }
 
 /** Computes live 2-minute production rates and net balances (/min) for the HUD Production tab. */

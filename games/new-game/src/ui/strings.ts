@@ -8,6 +8,7 @@ import type {
   LangCode,
   LightingPresetId,
   QualityPreset,
+  SiegeGearKind,
   UnitTypeId,
 } from '../config.ts';
 import type { MapLayoutId } from '../sim/terrain.ts';
@@ -18,6 +19,7 @@ import type {
   FormationKind,
   GameMode,
   PlacementRejectionReason,
+  SimWorldState,
   StanceKind,
 } from '../sim/types.ts';
 
@@ -68,6 +70,30 @@ export interface Strings {
   readonly personalityNames: Record<AiPersonality, string>;
   readonly startAgeLabel: string;
   readonly fastAgesLabel: string;
+  readonly woundedLine: (n: number, beds: number) => string;
+  readonly woundedHint: string;
+  readonly caravansLabel: string;
+  readonly caravansHint: string;
+  readonly caravanOut: (load: string, gold: number) => string;
+  readonly caravanBack: (gold: number) => string;
+  readonly caravansWait: string;
+  readonly caravansOff: string;
+  readonly caravanAlerts: Readonly<Record<'caravanHome' | 'caravanLost' | 'caravanRobbed', (gold: number) => string>>;
+  readonly weatherLabel: string;
+  readonly weatherHint: string;
+  readonly rainNow: string;
+  readonly mudNow: string;
+  readonly rainBegins: string;
+  readonly rainEnds: string;
+  readonly pointsVictoryLabel: string;
+  readonly pointsVictoryHint: (minutes: number) => string;
+  readonly pointsMine: string;
+  readonly hoverRouting: string;
+  readonly hoverWater: string;
+  readonly hoverForest: string;
+  readonly pointsLeadAlert: (who: string, secondsLeft: number) => string;
+  /** Why the match ended, by `scenario.outcomeReason`. */
+  readonly outcomeReasons: Readonly<Record<string, string>>;
   readonly eraNames: readonly [string, string, string];
   readonly controlsHint: string;
 
@@ -138,6 +164,15 @@ export interface Strings {
   readonly moraleLabel: string;
   readonly fatigueLabel: string;
   readonly ammoLabel: string;
+  readonly repairBtn: string;
+  readonly repairAllBtn: string;
+  readonly repairStopBtn: string;
+  readonly repairHint: string;
+  readonly siegeGear: Record<SiegeGearKind, { readonly icon: string; readonly name: string }>;
+  readonly siegeGearHint: string;
+  readonly siegeGearDropHint: string;
+  /** What happened, by the kind of alert; kinds left out speak through their detail. */
+  readonly alertLabels: Partial<Record<SimWorldState['alerts'][number]['kind'], string>>;
   readonly dismountBtn: string;
   readonly remountBtn: string;
   readonly captainAlive: string;
@@ -281,7 +316,7 @@ const EN: Strings = {
   },
   modeNames: {
     skirmish: 'Skirmish',
-    defence: 'Defence (25m + 10 Waves)',
+    defence: 'Defence (9 min + 10 waves)',
     tutorial: 'Tutorial (7 Steps)',
     campaign: 'Campaign (7 Missions)',
   },
@@ -297,6 +332,50 @@ const EN: Strings = {
   },
   startAgeLabel: 'Starting Age',
   fastAgesLabel: 'Fast Ages (-35% Era cost & time)',
+  woundedLine: (n, beds) => `Wounded here: ${n} / ${beds} beds. They heal and go back to their regiment.`,
+  woundedHint: 'Wounded men. Healed, they return to a regiment of their kind resting near the Keep, a barracks or the chapel. A chapel saves more of them and heals faster.',
+  caravansLabel: 'Caravans',
+  caravansHint: 'The market sends what you have too much of to the edge of the map and gets more gold for it than you would here. An enemy regiment can rob the wagon; one of yours beside it keeps it safe.',
+  caravanOut: (load, gold) => `A caravan is taking ${load} away, for ${gold} g`,
+  caravanBack: (gold) => `A caravan is coming back with ${gold} g`,
+  caravansWait: 'The next caravan leaves when you have goods to spare',
+  caravansOff: 'No caravans leave',
+  caravanAlerts: {
+    caravanHome: (g) => `The caravan is home: +${g} g`,
+    caravanLost: (g) => `The enemy has robbed your caravan (${g} g)`,
+    caravanRobbed: (g) => `Enemy caravan taken: +${g} g`,
+  },
+  weatherLabel: 'Weather',
+  weatherHint: 'Rain: muskets misfire and load slowly, bows aim worse, fires die down. Mud: cavalry, guns and carts are slow off the streets and tracks, and cavalry charges are weaker.',
+  rainNow: 'Rain',
+  mudNow: 'Mud',
+  rainBegins: 'It begins to rain: muskets misfire, the ground turns to mud',
+  rainEnds: 'The rain is over; the ground will dry soon',
+  pointsVictoryLabel: 'Victory by points',
+  pointsVictoryHint: (m) => `Hold most of the capture points (mine, quarry, village) for ${m} minutes and you win. The clock stops while an enemy is taking one.`,
+  pointsMine: 'You',
+  hoverRouting: 'routing',
+  hoverWater: 'Water / ford',
+  hoverForest: 'Forest (−35% missile accuracy)',
+  pointsLeadAlert: (who, left) => `${who}: ${Math.round(left / 60)} min to win by the points`,
+  outcomeReasons: {
+    armyLost: 'No army left in the field.',
+    bastionCaptured: 'The bastion is taken.',
+    campCleared: 'The enemy camp is cleared.',
+    campLost: 'Your camp has fallen.',
+    defenceSurvived: 'The town withstood every wave.',
+    enemyKeepDestroyed: 'The last enemy Keep has fallen.',
+    fortressCaptured: 'The Fortress is taken.',
+    greatArmyRaised: 'The great army stands ready.',
+    imperialCorpsBroken: 'The Imperial Corps is broken.',
+    invadersDefeated: 'The invaders are beaten.',
+    keepLost: 'Your Keep has fallen.',
+    pointsHeld: 'You held the capture points.',
+    pointsLost: 'A rival held the capture points for too long.',
+    tributePaid: 'The tribute is paid.',
+    tutorialComplete: 'You know the ropes.',
+    villageRetaken: 'The village is retaken.',
+  },
   eraNames: ['Middle Ages', 'Early Modern', '19th Century'],
   controlsHint: 'L-drag: select · R-click: order · R-hold+drag / Ctrl: position & facing · Shift: queue · Space: Active Pause · G: road · R: rotate · Ctrl+1–9: groups',
 
@@ -373,12 +452,35 @@ const EN: Strings = {
     noInput: 'Needs Input',
     yardFull: 'Yard Full',
     idle: 'Idle',
+    burning: 'On fire!',
     ruin: 'Ruin',
   },
 
   moraleLabel: 'Morale',
   fatigueLabel: 'Fatigue',
   ammoLabel: 'Powder',
+  repairBtn: 'Repair',
+  repairAllBtn: 'Repair everything',
+  repairStopBtn: 'Stop repairs',
+  repairHint: 'Builders mend it for a share of its cost. Walls need stone and no enemy near.',
+  siegeGear: { ladders: { icon: '🪜', name: 'Ladders' }, tower: { icon: '🏰', name: 'Siege tower' } },
+  siegeGearHint: 'Then order an attack on the enemy wall: the regiment sets it up and goes over. Horse and guns cannot follow.',
+  siegeGearDropHint: 'Tap to leave it behind.',
+  alertLabels: {
+    enemyInVillage: 'Enemy in the village',
+    enemyAtKeep: 'Enemy at the Keep',
+    hunger: 'The army is hungry',
+    regimentRout: 'Regiment is fleeing',
+    regimentLost: 'Regiment lost',
+    buildingLost: 'Building lost',
+    wallBreached: 'The wall is breached',
+    wallScaled: 'Enemy climbing the wall',
+    fire: 'Fire',
+    yardFull: 'Yard is full',
+    pointCaptured: 'Point captured',
+    tributePaid: 'Tribute paid',
+    townFell: 'A town has fallen',
+  },
   dismountBtn: 'Dismount',
   remountBtn: 'Mount',
   captainAlive: 'Captain alive',
@@ -707,7 +809,7 @@ const PL: Strings = {
   },
   modeNames: {
     skirmish: 'Potyczka',
-    defence: 'Obrona (25 min + 10 fal)',
+    defence: 'Obrona (9 min + 10 fal)',
     tutorial: 'Samouczek (7 kroków)',
     campaign: 'Kampania (7 misji)',
   },
@@ -723,6 +825,50 @@ const PL: Strings = {
   },
   startAgeLabel: 'Epoka startowa',
   fastAgesLabel: 'Szybkie epoki (-35% kosztu i czasu)',
+  woundedLine: (n, beds) => `Ranni: ${n} / ${beds} posłań. Wyleczeni wracają do swojego pułku.`,
+  woundedHint: 'Ranni. Wyleczeni wracają do pułku tego samego rodzaju, który odpoczywa przy donżonie, koszarach lub kaplicy. Kaplica ratuje ich więcej i leczy szybciej.',
+  caravansLabel: 'Karawany',
+  caravansHint: 'Targ wysyła nadmiar towarów na skraj mapy i dostaje za nie więcej złota niż na miejscu. Wrogi pułk może ograbić wóz; twój pułk obok go ochroni.',
+  caravanOut: (load, gold) => `Karawana wiezie ${load}, zarobi ${gold} zł`,
+  caravanBack: (gold) => `Karawana wraca, wiezie ${gold} zł`,
+  caravansWait: 'Następna karawana ruszy, gdy będzie nadmiar towarów',
+  caravansOff: 'Karawany nie wyruszają',
+  caravanAlerts: {
+    caravanHome: (g) => `Karawana wróciła: +${g} zł`,
+    caravanLost: (g) => `Wróg ograbił twoją karawanę (${g} zł)`,
+    caravanRobbed: (g) => `Zdobyta karawana wroga: +${g} zł`,
+  },
+  weatherLabel: 'Pogoda',
+  weatherHint: 'Deszcz: muszkiety zawodzą i wolniej się ładują, łuki gorzej celują, pożary gasną. Błoto: konnica, działa i wozy zwalniają poza ulicami i drogami, a szarże są słabsze.',
+  rainNow: 'Deszcz',
+  mudNow: 'Błoto',
+  rainBegins: 'Zaczyna padać: muszkiety zawodzą, ziemia zmienia się w błoto',
+  rainEnds: 'Deszcz ustał, ziemia wkrótce wyschnie',
+  pointsVictoryLabel: 'Zwycięstwo przez punkty',
+  pointsVictoryHint: (m) => `Utrzymaj większość punktów (kopalnia, kamieniołom, wieś) przez ${m} minut, a wygrasz. Zegar stoi, gdy wróg któryś zajmuje.`,
+  pointsMine: 'Ty',
+  hoverRouting: 'ucieczka',
+  hoverWater: 'Woda / bród',
+  hoverForest: 'Las (−35% celności pocisków)',
+  pointsLeadAlert: (who, left) => `${who}: ${Math.round(left / 60)} min do zwycięstwa przez punkty`,
+  outcomeReasons: {
+    armyLost: 'W polu nie została żadna armia.',
+    bastionCaptured: 'Bastion zdobyty.',
+    campCleared: 'Obóz wroga rozbity.',
+    campLost: 'Twój obóz padł.',
+    defenceSurvived: 'Osada przetrwała wszystkie fale.',
+    enemyKeepDestroyed: 'Padł ostatni donżon wroga.',
+    fortressCaptured: 'Twierdza zdobyta.',
+    greatArmyRaised: 'Wielka armia gotowa.',
+    imperialCorpsBroken: 'Korpus cesarski rozbity.',
+    invadersDefeated: 'Najeźdźcy pobici.',
+    keepLost: 'Twój donżon padł.',
+    pointsHeld: 'Punkty strategiczne utrzymane.',
+    pointsLost: 'Rywal zbyt długo trzymał punkty strategiczne.',
+    tributePaid: 'Danina zapłacona.',
+    tutorialComplete: 'Znasz już podstawy.',
+    villageRetaken: 'Wieś odbita.',
+  },
   eraNames: ['Średniowiecze', 'Wczesna nowożytność', 'XIX wiek'],
   controlsHint: 'LPM: zaznacz · PPM: rozkaz · Przytrzymaj PPM+obrót / Ctrl: pozycja i kierunek · Shift: kolejka · Spacja: Pauza · G: droga · R: obrót · Ctrl+1–9: grupy',
 
@@ -799,12 +945,35 @@ const PL: Strings = {
     noInput: 'Brak surowców',
     yardFull: 'Pełny plac',
     idle: 'Bezczynny',
+    burning: 'Płonie!',
     ruin: 'Ruina',
   },
 
   moraleLabel: 'Morale',
   fatigueLabel: 'Zmęczenie',
   ammoLabel: 'Proch',
+  repairBtn: 'Napraw',
+  repairAllBtn: 'Napraw wszystko',
+  repairStopBtn: 'Przerwij naprawę',
+  repairHint: 'Budowniczowie naprawiają za część kosztu budowy. Mury wymagają kamienia i spokoju od wroga.',
+  siegeGear: { ladders: { icon: '🪜', name: 'Drabiny' }, tower: { icon: '🏰', name: 'Wieża oblężnicza' } },
+  siegeGearHint: 'Potem rozkaż atak na mur wroga: pułk przystawi sprzęt i przejdzie górą. Konnica i działa tamtędy nie przejdą.',
+  siegeGearDropHint: 'Dotknij, aby porzucić.',
+  alertLabels: {
+    enemyInVillage: 'Wróg we wsi',
+    enemyAtKeep: 'Wróg pod donżonem',
+    hunger: 'Wojsko głoduje',
+    regimentRout: 'Pułk ucieka',
+    regimentLost: 'Utracony pułk',
+    buildingLost: 'Utracony budynek',
+    wallBreached: 'Wyłom w murze',
+    wallScaled: 'Wróg wchodzi na mur',
+    fire: 'Pożar',
+    yardFull: 'Pełny skład',
+    pointCaptured: 'Punkt zdobyty',
+    tributePaid: 'Danina zapłacona',
+    townFell: 'Miasto upadło',
+  },
   dismountBtn: 'Spiesz',
   remountBtn: 'Na koń',
   captainAlive: 'Kapitan żywy',

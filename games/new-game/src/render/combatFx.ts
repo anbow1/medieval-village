@@ -1720,14 +1720,16 @@ export function buildCombatFx(
           const b = state.buildings[bi]!;
           if (b.hp <= 0 || b.buildProgress < 0.5 || b.type === 'ruin') continue;
           const hpFrac = b.hp / Math.max(1, b.maxHp);
-          if (hpFrac >= 0.5) continue;
+          const fire = b.fire ?? 0;
+          if (hpFrac >= 0.5 && fire <= 0) continue;
           emittedBuildings++;
-          const severity = Math.min(1, (0.5 - hpFrac) / 0.4); // 0 at 50% HP -> 1 at <= 10% HP
+          // 0 at 50% HP -> 1 at <= 10% HP; a fire smokes as fiercely as it burns
+          const severity = Math.max(0, Math.min(1, (0.5 - hpFrac) / 0.4), Math.min(1, fire * 1.3));
           const phase = animClockS * 3.7 + b.id * 1.93;
           const rad = Math.max(1.4, BUILDING_DEFS[b.type].radiusM * 0.45);
           const ox = Math.cos(phase) * rad * 0.6;
           const oz = Math.sin(phase * 1.3) * rad * 0.6;
-          const by = heightAt(b.x, b.z) + (b.type === 'keep' ? 5.6 : 3.2);
+          const by = heightAt(b.x, b.z) + (b.type === 'keep' ? 5.6 : fire > 0 ? 5.2 : 3.2);
           // Rising dark smoke plume
           if (severity > 0.35 || (Math.floor(animClockS * 4 + b.id) & 1) === 0) {
             spawnPuff(
@@ -1744,7 +1746,7 @@ export function buildCombatFx(
             );
           }
           // Glowing sparks/embers rising from burning timbers
-          const sparkN = severity > 0.55 ? 2 : 1;
+          const sparkN = fire > 0 ? 3 : severity > 0.55 ? 1 : 0;
           for (let si = 0; si < sparkN; si++) {
             const sa = phase + si * 2.4;
             spawnSpark(

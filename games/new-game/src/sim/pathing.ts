@@ -6,9 +6,10 @@
 //   - Deterministic crossing queue ensures multiple regiments march smoothly through river fords & 6 m gates
 //     without clipping water or walls!
 
-import { BUILDING_DEFS, ECONOMY, WORLD, type BuildingTypeId } from '../config.ts';
+import { BUILDING_DEFS, ECONOMY, SIEGE_GEAR, WORLD, type BuildingTypeId } from '../config.ts';
+import type { NavWalker } from './siege.ts';
 import type { TerrainField } from './terrain.ts';
-import type { BuildingEntity, GateEntity, RoadSegmentRecord, SideId, WallSegmentEntity } from './types.ts';
+import type { BuildingEntity, EscaladeEntity, GateEntity, RoadSegmentRecord, WallSegmentEntity } from './types.ts';
 
 export const PATH_CELL_M = 2.0;
 export const PATH_GRID_N = Math.round(WORLD.sizeM / PATH_CELL_M); // 280 x 280
@@ -47,6 +48,8 @@ export class NavGrid {
   private readonly baseFlags: Uint16Array;
   /** Live flags combining static terrain + dynamic roads, dirt tracks, forests, buildings, walls, and gates. */
   readonly flags: Uint16Array;
+  /** Ways over walls by raised siege gear: bits 0–2 ladders of sides 0–2, bits 3–5 their siege towers. */
+  readonly climb: Uint8Array;
   /** 2-cell Chebyshev clearance to nearest water/wall/blocked cell (0=blocked, 1=adjacent, 2=2 cells, 3=open). */
   readonly clearance: Uint8Array;
   /** Incremented whenever dynamic nav flags rebuild (used by crossing queue & route caches). */
@@ -75,6 +78,7 @@ export class NavGrid {
     this.baseFlags = new Uint16Array(total);
     this.flags = new Uint16Array(total);
     this.clearance = new Uint8Array(total);
+    this.climb = new Uint8Array(total);
     this.gScore = new Float32Array(total);
     this.cameFrom = new Int32Array(total);
     this.stamp = new Uint32Array(total);
@@ -184,8 +188,10 @@ export class NavGrid {
     walls: readonly WallSegmentEntity[],
     gates: readonly GateEntity[],
     isForestAt: (x: number, z: number) => boolean,
+    escalades: readonly EscaladeEntity[] = [],
   ): void {
     this.flags.set(this.baseFlags);
+    this.climb.fill(0);
     const n = this.n;
 
     // 1. Forest cover (slows walking to 0.7x)
@@ -249,8 +255,39 @@ export class NavGrid {
       }
     }
 
+    // 6. Ladders and siege towers: a narrow way over the wall for the foot of the side that raised them
+    for (const e of escalades) {
+      if (e.raised) this.stampEscalade(e, buildings);
+    }
+
     this.recomputeClearance();
     this.version++;
+  }
+
+  private stampEscalade(e: EscaladeEntity, buildings: readonly BuildingEntity[]): void {
+    const [ix, iz] = [Math.sin(e.yawRad), Math.cos(e.yawRad)];
+    const bit = 1 << (e.side + (e.kind === 'tower' ? 3 : 0));
+    const rad = Math.ceil((SIEGE_GEAR.reachM + SIEGE_GEAR.halfWidthM) / this.cellM);
+    const [cgx, cgz] = [this.worldToCell(e.x), this.worldToCell(e.z)];
+    for (let gz = Math.max(0, cgz - rad); gz <= Math.min(this.n - 1, cgz + rad); gz++) {
+      for (let gx = Math.max(0, cgx - rad); gx <= Math.min(this.n - 1, cgx + rad); gx++) {
+        const idx = gz * this.n + gx;
+        if ((this.flags[idx]! & CELL_WALL) === 0 || (this.baseFlags[idx]! & CELL_BLOCKED) !== 0) continue;
+        const [dx, dz] = [this.cellToWorld(gx) - e.x, this.cellToWorld(gz) - e.z];
+        if (Math.abs(dx * ix + dz * iz) > SIEGE_GEAR.reachM || Math.abs(dx * iz - dz * ix) > SIEGE_GEAR.halfWidthM) continue;
+        const built = buildings.some(
+          (b) => b.hp > 0 && Math.hypot(this.cellToWorld(gx) - b.x, this.cellToWorld(gz) - b.z) <= buildingSolidRadiusM(b.type) + 0.15,
+        );
+        if (!built) this.climb[idx]! |= bit;
+      }
+    }
+  }
+
+  /** What a man of `walker` climbs at (x, z): nothing, a ladder or a siege tower. */
+  climbingAt(x: number, z: number, walker: NavWalker): 'ladders' | 'tower' | null {
+    if (walker < 3) return null;
+    const c = this.climb[this.worldToCell(z) * this.n + this.worldToCell(x)]! >> (walker - 3);
+    return (c & 8) !== 0 ? 'tower' : (c & 1) !== 0 ? 'ladders' : null;
   }
 
   stampRoad(x0: number, z0: number, x1: number, z1: number, widthM = 4.0): void {
@@ -330,10 +367,11 @@ export class NavGrid {
     }
   }
 
-  isWalkableCell(gx: number, gz: number, side: SideId): boolean {
+  isWalkableCell(gx: number, gz: number, walker: NavWalker): boolean {
     if (gx < 0 || gz < 0 || gx >= this.n || gz >= this.n) return false;
     const f = this.flags[gz * this.n + gx]!;
-    if ((f & CELL_BLOCKED) !== 0) return false;
+    if ((f & CELL_BLOCKED) !== 0) return walker >= 3 && ((this.climb[gz * this.n + gx]! >> (walker - 3)) & 9) !== 0;
+    const side = walker % 3;
     // Any other side's gate acts as a wall
     const enemyGateMask =
       side === 0
@@ -345,7 +383,7 @@ export class NavGrid {
     return true;
   }
 
-  isWalkableAt(x: number, z: number, side: SideId): boolean {
+  isWalkableAt(x: number, z: number, side: NavWalker): boolean {
     return this.isWalkableCell(this.worldToCell(x), this.worldToCell(z), side);
   }
 
@@ -385,7 +423,7 @@ export class NavGrid {
   private findNearestWalkable(
     gx: number,
     gz: number,
-    side: SideId,
+    side: NavWalker,
     maxRadiusCells = 12,
     preferGx?: number,
     preferGz?: number,
@@ -423,7 +461,7 @@ export class NavGrid {
   nearestWalkableWorld(
     x: number,
     z: number,
-    side: SideId,
+    side: NavWalker,
     preferX?: number,
     preferZ?: number,
     maxRadiusCells = 12,
@@ -450,7 +488,7 @@ export class NavGrid {
     startZ: number,
     goalX: number,
     goalZ: number,
-    side: SideId,
+    side: NavWalker,
     maxExpansions = 16_000,
     minBudgetRequired = 400,
   ): PathPoint[] | null {
@@ -470,7 +508,7 @@ export class NavGrid {
     startZ: number,
     goalX: number,
     goalZ: number,
-    side: SideId,
+    side: NavWalker,
     maxExpansions = 18_000,
   ): PathPoint[] {
     const startGx = this.worldToCell(startX);
@@ -624,6 +662,9 @@ export class NavGrid {
         if (clr <= 1) cellCost += 0.35;
         else if (clr === 2) cellCost += 0.12;
 
+        // Over the wall by ladder or tower is slow: only worth it where there is no gate or breach near
+        if ((nf & CELL_BLOCKED) !== 0) cellCost += 5;
+
         const tentativeG = curG + stepLen * cellCost;
         if (stamp[nIdx] !== gen || tentativeG < gScore[nIdx]!) {
           stamp[nIdx] = gen;
@@ -684,7 +725,7 @@ export class NavGrid {
   }
 
   /** Checks line segment stays strictly inside walkable cells (never clips water or walls). */
-  hasSafeClearLine(x0: number, z0: number, x1: number, z1: number, side: SideId): boolean {
+  hasSafeClearLine(x0: number, z0: number, x1: number, z1: number, side: NavWalker): boolean {
     const dist = Math.hypot(x1 - x0, z1 - z0);
     const steps = Math.max(2, Math.ceil(dist / 0.5));
     for (let s = 0; s <= steps; s++) {

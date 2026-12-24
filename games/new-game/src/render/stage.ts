@@ -14,6 +14,7 @@ import {
   Vector2,
   Vector3,
   WebGPURenderer,
+  type Node,
 } from 'three/webgpu';
 import {
   Fn,
@@ -43,15 +44,28 @@ import {
 } from 'three/tsl';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
+import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type ToneMappingChoice } from '../config.ts';
 import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
 import { noteReversedDepth } from './decals.ts';
-import { PassTimer } from './perf.ts';
+import { FrameWatch, PassTimer } from './perf.ts';
 import { warmAllPipelines, warmPipelinesInBatches } from './warmup.ts';
 import { webglContextLost } from '../ui/gfxReport.ts';
+
+/** Colour strength and mid-tone contrast before the tone map: 1 leaves the picture as it was lit. */
+const GRADE_SATURATION = 0.98;
+const GRADE_CONTRAST = 1.02;
+/** The meter's middle grey is what a grey card needs; a village of soil, timber and grass is darker than the card. */
+const PICTURE_GAIN = 1.3;
+
+/** Ambient occlusion (from Marchland): how far a corner darkens (m), and the brightness and distance past which it does not. */
+const AO_RADIUS_M = 1.6;
+const AO_SAMPLES = 8;
+const AO_LIT = [0.35, 1.1] as const;
+const AO_FADE_M = [140, 320] as const;
 
 export interface StageOptions {
   readonly container: HTMLElement;
@@ -64,7 +78,11 @@ export class RenderStage {
   readonly scene: Scene;
   readonly camera: PerspectiveCamera;
   readonly passTimer: PassTimer;
-  readonly pipeline: RenderPipeline | null;
+  pipeline: RenderPipeline | null;
+  /** Shade in corners, under eaves and around feet: on the temporal path until the device proves too slow for it. `?ao` keeps it whatever the frame time (captures). */
+  private occlusion = !new URLSearchParams(location.search).has('noao');
+  private readonly keepOcclusion = new URLSearchParams(location.search).has('ao');
+  private readonly watch = new FrameWatch();
   readonly quality: QualityPreset;
   readonly toneMapping: ToneMappingChoice;
 
@@ -72,11 +90,11 @@ export class RenderStage {
   private readonly uSunShaftWeight = uniform(float(0.0));
   private readonly uSunShaftSamples = uniform(int(0));
   private readonly uSunShaftTint = uniform(new Vector3(1, 0.94, 0.82));
-  private readonly uRelativeExposure = uniform(float(1.0));
+  private readonly uRelativeExposure = uniform(float(PICTURE_GAIN));
   private readonly uSharpenStrength = uniform(float(0.3));
   private readonly uTexelSize = uniform(new Vector2(1 / 1280, 1 / 720));
   private readonly uViewportSize = uniform(new Vector2(1280, 720));
-  private readonly bloomNode: ReturnType<typeof bloom> | null;
+  private bloomNode: ReturnType<typeof bloom> | null = null;
 
   private baseDpr = 1;
   private renderScale = 1;
@@ -106,30 +124,25 @@ export class RenderStage {
     const qCfg = QUALITY_PRESETS[quality];
     this.uSunShaftSamples.value = qCfg.sunShaftSamples;
     this.uSharpenStrength.value = qCfg.sharpenStrength;
-    const tmEnum =
-      toneMapping === 'agx'
-        ? AgXToneMapping
-        : toneMapping === 'aces'
-          ? ACESFilmicToneMapping
-          : NeutralToneMapping;
-
-    const isWebGPU = 'isWebGPUBackend' in (renderer.backend as object);
-
     if (!qCfg.traaEnabled) {
       // Minimal preset for low-end / 3 GB mobile & tablet GPUs (iPad 7, Tab S2 / Adreno 510):
       // render directly to the canvas framebuffer with built-in tone mapping — zero HalfFloatType FBO,
       // zero MRT, zero post-processing passes (halves VRAM & works on older WebGL2 drivers).
-      renderer.toneMapping = tmEnum;
-      renderer.toneMappingExposure = 1.0;
-      this.bloomNode = null;
+      renderer.toneMapping = this.toneMappingEnum;
+      renderer.toneMappingExposure = PICTURE_GAIN;
       this.pipeline = null;
       return;
     }
+    this.pipeline = this.buildPipeline();
+  }
 
+  private buildPipeline(): RenderPipeline {
+    const { renderer, scene, camera, quality } = this;
+    const qCfg = QUALITY_PRESETS[quality];
     // Temporal AA needs a velocity MRT which adds 4 previous-instance-matrix attributes on instanced meshes,
     // pushing skinned figures past WebGL2's 16-attribute cap (iPad Safari rejects them at 19).
     // Gate TRAA + velocity MRT strictly to High + WebGPU; use FXAA without velocity MRT on WebGL2 & Low!
-    const useTemporal = quality === 'high' && isWebGPU;
+    const useTemporal = this.temporal;
 
     // 1. HDR scene pass (MRT velocity only when temporal AA is active).
     const scenePass = pass(scene, camera, { type: HalfFloatType });
@@ -141,8 +154,20 @@ export class RenderStage {
     const sceneDepth = scenePass.getTextureNode('depth');
 
     // 2. AA stage: TRAA on High WebGPU, FXAA without velocity MRT on WebGL2 / Low.
+    let litColor = sceneColor as unknown as Node<'vec4'>;
+    if (useTemporal && this.occlusion) {
+      const shade = ao(sceneDepth, null as unknown as Node<'vec3'>, camera);
+      shade.resolutionScale = 0.5;
+      shade.useTemporalFiltering = true;
+      shade.radius.value = AO_RADIUS_M;
+      shade.samples.value = AO_SAMPLES;
+      const eyeM = scenePass.getViewZNode().negate();
+      const lit = smoothstep(AO_LIT[0], AO_LIT[1], dot(sceneColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+      const open = max(lit, smoothstep(AO_FADE_M[0], AO_FADE_M[1], eyeM));
+      litColor = vec4(sceneColor.rgb.mul(mix(shade.getTextureNode().r, float(1), open)), sceneColor.a) as unknown as Node<'vec4'>;
+    }
     const aaNode = useTemporal
-      ? traa(sceneColor, sceneDepth, scenePass.getTextureNode('velocity'), camera)
+      ? traa(litColor, sceneDepth, scenePass.getTextureNode('velocity'), camera)
       : fxaa(sceneColor);
     const aaTex = convertToTexture(aaNode);
 
@@ -179,18 +204,18 @@ export class RenderStage {
     this.bloomNode = bloom(withShafts, qCfg.bloomStrength, qCfg.bloomRadius, qCfg.bloomThreshold);
     const hdrRaw = max(withShafts.rgb.add(this.bloomNode.rgb).mul(this.uRelativeExposure), vec3(0.0));
     const hdrLuma = dot(hdrRaw, vec3(0.2126, 0.7152, 0.0722));
-    // Pre-tonemap linear HDR saturation (1.28) & gentle mid-tone contrast (1.12 around 0.18 middle grey)
-    // + luminance-preserving cool-shade / warm-sun split-toning & subtle 8% optical vignette.
-    const hdrSat = max(mix(vec3(hdrLuma), hdrRaw, float(1.28)), vec3(0.0));
-    const hdrCon = pow(hdrSat.div(float(0.18)), vec3(1.12)).mul(float(0.18));
+    // The scans and the sunlight bring their own colour: more saturation than they have turned roofs to orange plastic
+    // and more contrast sank every shadow to black. What is left is a hint of cool shade against warm sun and the vignette.
+    const hdrSat = max(mix(vec3(hdrLuma), hdrRaw, float(GRADE_SATURATION)), vec3(0.0));
+    const hdrCon = pow(hdrSat.div(float(0.18)), vec3(GRADE_CONTRAST)).mul(float(0.18));
     const toLight = hdrLuma.div(hdrLuma.add(float(0.18)));
-    const splitTint = mix(vec3(0.97, 0.99, 1.08), vec3(1.03, 1.0, 0.95), toLight);
+    const splitTint = mix(vec3(0.99, 1.0, 1.03), vec3(1.01, 1.0, 0.985), toLight);
     const vc = screenUV.sub(vec2(0.5));
     const vig = float(1.0).sub(smoothstep(float(0.18), float(0.56), dot(vc, vc)).mul(0.08));
     const hdrCombined = vec4(hdrCon.mul(splitTint).mul(vig), float(1.0));
 
     // 5. Tone map + sRGB output transform ONCE (Khronos Neutral preserves scan hue fidelity without greying).
-    const toneMapped = renderOutput(hdrCombined, tmEnum, SRGBColorSpace);
+    const toneMapped = renderOutput(hdrCombined, this.toneMappingEnum, SRGBColorSpace);
     const srgbTex = convertToTexture(toneMapped);
 
     // 6. 5-tap CAS-style contrast-adaptive sharpen in sRGB (wins back TRAA/FXAA softness).
@@ -213,8 +238,35 @@ export class RenderStage {
       return vec4(baseCol, float(1.0));
     });
 
-    this.pipeline = new RenderPipeline(renderer, casSharpen());
-    this.pipeline.outputColorTransform = false;
+    const pipeline = new RenderPipeline(renderer, casSharpen());
+    pipeline.outputColorTransform = false;
+    return pipeline;
+  }
+
+  /** High on WebGPU: temporal anti-aliasing with motion vectors, and the ambient occlusion that leans on it. */
+  private get temporal(): boolean {
+    return this.quality === 'high' && this.backendName === 'WebGPU';
+  }
+
+  private get toneMappingEnum(): typeof AgXToneMapping | typeof ACESFilmicToneMapping | typeof NeutralToneMapping {
+    if (this.toneMapping === 'agx') return AgXToneMapping;
+    return this.toneMapping === 'aces' ? ACESFilmicToneMapping : NeutralToneMapping;
+  }
+
+  /**
+   * A frame of play took this long (s). Once they are too slow on average the occlusion goes for good: the governor's
+   * lower resolutions come sooner and are taken back; this is the last thing left to give up.
+   */
+  watchFrames(frameSeconds: number): void {
+    if (!this.occlusion || this.keepOcclusion || !this.temporal) return;
+    if (!this.watch.add(frameSeconds * 1000)) return;
+    this.occlusion = false;
+    const old = this.pipeline;
+    const bloomStrength = this.bloomNode?.strength.value;
+    this.pipeline = this.buildPipeline();
+    if (this.bloomNode && bloomStrength !== undefined) this.bloomNode.strength.value = bloomStrength;
+    old?.dispose();
+    console.log('[graphics] occlusion dropped: the frames are too slow for it');
   }
 
   static async create(opts: StageOptions): Promise<RenderStage> {
@@ -407,7 +459,7 @@ export class RenderStage {
 
   /** Relative exposure offset (stops from preset anchor EV100). 0.0 = exact preset anchor EV100. */
   setExposureOffsetStops(stops: number): void {
-    const gain = Math.pow(2, stops);
+    const gain = Math.pow(2, stops) * PICTURE_GAIN;
     this.uRelativeExposure.value = gain;
     if (!this.pipeline) {
       this.renderer.toneMappingExposure = gain;

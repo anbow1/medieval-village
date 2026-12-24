@@ -213,6 +213,8 @@ function bakeProceduralBuffer(ctx: AudioContext, kind: SoundKind): AudioBuffer {
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainGoal = 0;
   private windGain: GainNode | null = null;
   private buffers = new Map<SoundKind, AudioBuffer>();
   private clipPools = new Map<SoundKind, AudioBuffer[]>();
@@ -348,6 +350,25 @@ export class SoundEngine {
       windGain.connect(master);
       windSrc.start();
       this.windGain = windGain;
+
+      // Rain is the same hiss, taken higher and without the slow swell
+      const rainBuf = ctx.createBuffer(1, windLen, ctx.sampleRate);
+      const rd = rainBuf.getChannelData(0);
+      for (let i = 0; i < windLen; i++) rd[i] = rand() * Math.min(1, i / 1200, (windLen - 1 - i) / 1200);
+      const rainSrc = ctx.createBufferSource();
+      rainSrc.buffer = rainBuf;
+      rainSrc.loop = true;
+      const rainFilter = ctx.createBiquadFilter();
+      rainFilter.type = 'bandpass';
+      rainFilter.frequency.value = 2600;
+      rainFilter.Q.value = 0.5;
+      const rainGain = ctx.createGain();
+      rainGain.gain.value = 0;
+      rainSrc.connect(rainFilter);
+      rainFilter.connect(rainGain);
+      rainGain.connect(master);
+      rainSrc.start();
+      this.rainGain = rainGain;
       this.syncMasterGain();
     } catch {
       this.ctx = null;
@@ -622,6 +643,15 @@ export class SoundEngine {
         this.playWorld(kind, ev.x, ev.z, camX, camY, camZ, camRightX, camRightZ, gain);
       }
     }
+  }
+
+  /** How loud the rain is, 0..1. */
+  setRain(rain: number): void {
+    if (!this.ctx || !this.rainGain) return;
+    const goal = this.paused ? 0 : rain * 0.05;
+    if (goal === this.rainGoal) return;
+    this.rainGoal = goal;
+    this.rainGain.gain.setTargetAtTime(goal, this.ctx.currentTime, 0.6);
   }
 
   /** Steps ambient wind & forest birdsong (< 80 m from mature trees, muted on pause). */

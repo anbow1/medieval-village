@@ -58,6 +58,9 @@ import { type YardSpot, yardSpots } from './yardSpots.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
+import { createFireView } from './fireView.ts';
+import { createWoundedView } from './woundedView.ts';
+import { createSiegeGear } from './siegeGear.ts';
 import { liftDecal } from './decals.ts';
 
 export interface SimBuildingTemplate {
@@ -839,6 +842,8 @@ export function buildSimWorldRenderer(opts: {
   scene.add(dynScafMesh);
   allMeshes.push(dynScafMesh);
 
+  const siegeGear = createSiegeGear(scene, (x, z) => terrain.heightAt(x, z));
+
   // 4. Pre-warmed 3-Layer Realistic Vineyards (ported from FPS/marchland vinesView.ts: oak trellises, alpha leaf cards & ripening grape bunches!)
   const vinePostGeo = buildVineTrellisPostsGeometry();
   const vineLeafGeo = buildVineLeafRowGeometry();
@@ -1085,6 +1090,20 @@ export function buildSimWorldRenderer(opts: {
   };
   const floorOf = (b: BuildingEntity): number => seatOf(b).y;
   const scaleOf = (b: BuildingEntity): number => buildingModelOf(hasPool, b).scale;
+
+  const fireBox = new Box3();
+  const boxOf = (b: BuildingEntity): Box3 => {
+    const { key, scale } = buildingModelOf(hasPool, b);
+    const geo = key
+      ? marchlandLevelPools.get(key)?.near
+      : dynamicBuildingPools.get(BUILDING_DEFS[b.type].modelKind)?.meshes[0]?.geometry;
+    const r = BUILDING_DEFS[b.type].radiusM * 0.6;
+    if (!geo) return fireBox.set(new Vector3(-r, 0, -r), new Vector3(r, 5, r));
+    const box = wallsOf(geo);
+    return fireBox.set(box.min.clone().multiplyScalar(scale), box.max.clone().multiplyScalar(scale));
+  };
+  const fires = createFireView(scene, boxOf, floorOf);
+  const wounded = createWoundedView(scene, boxOf, (x, z) => terrain.heightAt(x, z));
 
   /** When each building last had someone at home or at work (the game's clock). */
   const busyAtS = new Map<number, number>();
@@ -1335,6 +1354,9 @@ export function buildSimWorldRenderer(opts: {
         }
       }
       for (const v of state.citizens) lay(v.x, v.z, v.yawRad, SHADE_MAN[0], SHADE_MAN[1]);
+      for (const c of state.caravans ?? []) {
+        if (c.phase !== 'away') lay(c.driver.x + Math.cos(c.driver.yawRad), c.driver.z - Math.sin(c.driver.yawRad), c.driver.yawRad, SHADE_GUN[0], SHADE_GUN[1]);
+      }
       commitPool([dynUnitContactMesh], uc);
     }
 
@@ -1831,6 +1853,10 @@ export function buildSimWorldRenderer(opts: {
       commitPool([dynWallRubbleMesh], rCount);
     }
 
+    siegeGear.sync(state);
+    fires.sync(state);
+    wounded.sync(state);
+
     // 5. Felled Trees -> Stumps & Saplings (hide mature tree in world batch + render stump/sapling!)
     let stumpCount = 0;
     let saplingCount = 0;
@@ -1874,6 +1900,9 @@ export function buildSimWorldRenderer(opts: {
     floorOf,
     flagAt,
     dispose() {
+      siegeGear.dispose();
+      wounded.dispose();
+      fires.dispose();
       for (const m of allMeshes) scene.remove(m);
       for (const sm of siteSlots) scene.remove(sm);
       for (const g of disposableGeos) g.dispose();

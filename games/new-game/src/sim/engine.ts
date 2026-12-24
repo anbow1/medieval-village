@@ -24,6 +24,10 @@ import { countPopulation, spawnCitizen, stepEconomy } from './economy.ts';
 import { buildMapLayout, type BuildingKind, type MapLayoutSpec } from './maps.ts';
 import { applyMissionSetup, createInitialTutorialSteps, stepScenario } from './modes.ts';
 import { NavGrid } from './pathing.ts';
+import { walkerOf } from './siege.ts';
+import { createWeather, stepWeather } from './weather.ts';
+import { stepCaravans } from './caravans.ts';
+import { stepWounded } from './wounded.ts';
 import { TerrainField } from './terrain.ts';
 import { ForestGrid } from './trees.ts';
 import type {
@@ -46,9 +50,9 @@ function createEmptyStock(): Record<GoodId, number> {
   return s;
 }
 
-function createSideState(side: SideId, difficulty: Difficulty = 'normal'): SideState {
+function createSideState(side: SideId, difficulty: Difficulty = 'normal', stockMul = 1): SideState {
   const stock = createEmptyStock();
-  const mul = side === 0 ? DIFFICULTY_SETTINGS[difficulty].playerStockMul : 1.0;
+  const mul = (side === 0 ? DIFFICULTY_SETTINGS[difficulty].playerStockMul : 1.0) * stockMul;
   for (const g of Object.keys(ECONOMY.startingStock) as GoodId[]) {
     stock[g] = Math.round((ECONOMY.startingStock[g] ?? 0) * mul);
   }
@@ -263,7 +267,7 @@ export class SimEngine {
     const side2 = createSideState(2, 'normal');
     if (sideCount < 3) side2.absent = true;
     const sides: [SideState, SideState, SideState] = [
-      createSideState(0, difficulty),
+      createSideState(0, difficulty, mode === 'defence' ? CAMPAIGN.defenceStockMul : 1),
       createSideState(1, 'normal'),
       side2,
     ];
@@ -278,6 +282,7 @@ export class SimEngine {
       nextAlertId: 1,
       rngState: (seed * 2654435761) >>> 0 || 1,
       sideCount,
+      weather: options.weather && (mode === 'skirmish' || mode === 'defence') ? createWeather(seed) : undefined,
       sides,
       buildings: [],
       walls: [],
@@ -331,6 +336,8 @@ export class SimEngine {
         aiPersonality,
         startAge,
         fastAges,
+        pointsVictory: mode === 'skirmish' && Boolean(options.pointsVictory),
+        pointsHeldS: [0, 0, 0],
         deadlineS: mode === 'defence' ? CAMPAIGN.defenceWinTimeS : null,
         waveIndex: 0,
         nextWaveTimeS: CAMPAIGN.defenceFirstWaveS,
@@ -516,6 +523,13 @@ export class SimEngine {
           addCompletedBuilding(2, 'keep', thirdKeepXZ[0], thirdKeepXZ[1], Math.atan2(-thirdKeepXZ[0], -thirdKeepXZ[1]));
         }
       }
+      if (mode === 'defence') {
+        // The garrison stands before the Keep, on the side the waves come from
+        const toFoe = -pkx > 0 ? 1 : -1;
+        CAMPAIGN.defenceGarrison[startAge - 1]!.forEach((ut, i) => {
+          spawnRegiment(state, 0, ut, pkx + toFoe * 20, pkz + (i - 0.5) * 14, toFoe * Math.PI * 0.5, { noUpkeep: true });
+        });
+      }
     }
 
     this.state = state;
@@ -569,6 +583,7 @@ export class SimEngine {
       this.state.walls,
       this.state.gates,
       (x, z) => this.forest.isForestAt(x, z),
+      this.state.escalades ?? [],
     );
     if (invalidatePaths) {
       // Only invalidate paths that actually cross a newly blocked cell so placing a wall does not trigger an A* storm!
@@ -578,7 +593,7 @@ export class SimEngine {
         }
       }
       for (const reg of this.state.regiments) {
-        if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, reg.side))) {
+        if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, walkerOf(reg)))) {
           reg.path = [];
         }
       }
@@ -610,10 +625,14 @@ export class SimEngine {
 
     this.state.tick++;
     this.state.timeS += dtS;
+    stepWeather(this.state, dtS);
 
     const aiProdMul = getAiProductionMultiplier(this.state.scenario.difficulty);
-    const { forestChanged } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);
-    if (forestChanged) this.navDirty = true;
+    const { forestChanged, burntDown } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);
+    if (forestChanged || burntDown) this.navDirty = true;
+
+    stepCaravans(this.state, dtS, this.nav, this.terrain.halfSizeM);
+    stepWounded(this.state, dtS);
 
     const { navDirty: combatNavDirty } = stepCombat(this.state, dtS, this.terrain, this.nav);
     if (combatNavDirty) this.navDirty = true;

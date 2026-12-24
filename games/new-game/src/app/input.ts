@@ -14,6 +14,7 @@ import {
   pointNearBuildingFootprintL5,
   UNIT_DEFS,
   type BuildingTypeId,
+  type LangCode,
 } from '../config.ts';
 import type { FormationGhostPreview, FormationGhostUnitPreview, PlacementGhostPreview } from '../render/combatFx.ts';
 import { countAliveSoldiers } from '../sim/combat.ts';
@@ -25,10 +26,12 @@ import type {
   PlacementRejectionReason,
   RegimentEntity,
   SavedArmyFormation,
+  SideId,
   SimCommand,
 } from '../sim/types.ts';
 import type { RtsCameraGoal } from '../sim/cameraMath.ts';
 import type { RtsCameraController } from './rtsCamera.ts';
+import { STRINGS } from '../ui/strings.ts';
 
 export type PlacementTool =
   | null
@@ -49,6 +52,8 @@ export interface TouchPendingPlacementView {
 
 export interface RtsInputCallbacks {
   readonly getSim: () => SimEngine;
+  /** The language of the hover label. */
+  readonly getLang: () => LangCode;
   readonly isPlaying: () => boolean;
   readonly onExecute: (cmd: SimCommand) => boolean;
   readonly onPlayUiSound: (kind: 'uiClick' | 'uiError' | 'horn') => void;
@@ -1129,18 +1134,18 @@ export class RtsInputController {
           } else {
             const sim = this.cb.getSim();
             let desc: string | null = null;
+            const s = STRINGS[this.cb.getLang()];
+            const ownerOf = (side: SideId): string => [s.pointsMine, s.jumpRival1Btn, s.jumpRival2Btn][side]!;
             const reg = this.pickNearestRegiment(pt.x, pt.z, undefined, 7.5);
             if (reg) {
               const alive = countAliveSoldiers(reg);
-              const owner = reg.side === 0 ? 'Gracz' : reg.side === 1 ? 'Wróg I' : 'Wróg II';
-              desc = `${reg.unitType} · ${alive}/${reg.soldiers.length} (${owner})${reg.routing ? ' · ucieczka' : ''}`;
+              desc = `${s.units[reg.unitType]} · ${alive}/${reg.soldiers.length} (${ownerOf(reg.side)})${reg.routing ? ` · ${s.hoverRouting}` : ''}`;
             } else {
               const bId = this.pickNearestBuilding(pt.x, pt.z);
               if (bId !== null) {
                 const b = sim.state.buildings.find((x) => x.id === bId);
                 if (b) {
-                  const owner = b.side === 0 ? 'Gracz' : b.side === 1 ? 'Wróg I' : 'Wróg II';
-                  desc = `${b.type} L${b.level} · ${Math.round(b.hp)}/${b.maxHp} HP (${owner})`;
+                  desc = `${s.buildings[b.type]} ${s.levelLabel}${b.level} · ${Math.round(b.hp)}/${b.maxHp} (${ownerOf(b.side)})`;
                 }
               } else {
                 const cp = sim.state.capturePoints.find((c) => Math.hypot(c.x - pt.x, c.z - pt.z) < 11);
@@ -1148,9 +1153,9 @@ export class RtsInputController {
                   const pct = Math.min(100, Math.round((cp.captureProgressS / 15) * 100));
                   desc = `${cp.label} · ${pct}%`;
                 } else if (sim.terrain.waterDepthAt(pt.x, pt.z) > 0.05) {
-                  desc = 'Woda / bród';
+                  desc = s.hoverWater;
                 } else if (sim.nav.isForestCellAt(pt.x, pt.z)) {
-                  desc = 'Las (−35% celności pocisków)';
+                  desc = s.hoverForest;
                 }
               }
             }

@@ -80,6 +80,8 @@ export interface BootOptions {
   readonly aiPersonality?: AiPersonality;
   readonly startAge?: EraNumber;
   readonly fastAges?: boolean;
+  readonly pointsVictory?: boolean;
+  readonly weather?: boolean;
   readonly showcaseMode?: boolean;
   /** Called right when heavy 3D renderer + asset boot actually begins (after instant Start Menu). */
   readonly onStartBoot?: (quality: QualityPreset) => void;
@@ -211,6 +213,7 @@ export class Game {
       },
       onPlacementHover: (reason, sx, sy) => this.ui.setPlacementHover(reason, sx, sy),
       onWorldHover: (text, sx, sy) => this.ui.setWorldHover(text, sx, sy),
+      getLang: () => this.ui.language,
       onRotateHint: (msgKey) => this.ui.showRotateHint(msgKey),
     });
     // FPS/marchland controls: when troops are selected, right-drag rotates target formation instead of orbiting camera!
@@ -259,6 +262,8 @@ export class Game {
     let activeAiPersonality: AiPersonality | undefined = opts.aiPersonality;
     let activeStartAge: EraNumber | undefined = opts.startAge;
     let activeFastAges: boolean | undefined = opts.fastAges;
+    let activePointsVictory: boolean | undefined = opts.pointsVictory;
+    let activeWeather: boolean | undefined = opts.weather;
     let activeShowcaseMode: boolean | undefined = opts.showcaseMode;
     let activeAutostart = opts.autostart;
 
@@ -281,6 +286,8 @@ export class Game {
           activeMissionId = cfg.missionId;
           activeStartAge = cfg.startAge;
           activeFastAges = cfg.fastAges;
+          activePointsVictory = cfg.pointsVictory;
+          activeWeather = cfg.weather;
           activeShowcaseMode = cfg.showcaseMode ?? false;
           activeAutostart = true;
           resolvePreBoot();
@@ -372,6 +379,8 @@ export class Game {
       aiPersonality: activeAiPersonality,
       startAge: activeStartAge,
       fastAges: activeFastAges,
+      pointsVictory: activePointsVictory,
+      weather: activeWeather,
       showcaseMode: activeShowcaseMode,
       autostart: activeAutostart,
     };
@@ -433,6 +442,8 @@ export class Game {
       aiPersonality: resolvedOpts.aiPersonality ?? 'raider',
       startAge: resolvedOpts.startAge ?? 1,
       fastAges: Boolean(resolvedOpts.fastAges),
+      pointsVictory: Boolean(resolvedOpts.pointsVictory),
+      weather: Boolean(resolvedOpts.weather),
       showcaseMode: resolvedOpts.showcaseMode ?? true,
       carryOver,
     });
@@ -605,7 +616,8 @@ export class Game {
       const d = Math.hypot(tr.x - camP.x, tr.z - camP.z);
       if (d < nearestTreeD) nearestTreeD = d;
     }
-    this.sound.updateAmbient(baseDtS, nearestTreeD);
+    // Birds keep silent in the rain
+    if ((this.sim.state.weather?.rain ?? 0) < 0.3) this.sound.updateAmbient(baseDtS, nearestTreeD);
 
     // Play celebratory fanfare when Side 0 advances an Era or completes a Great Building!
     for (const al of this.sim.state.alerts) {
@@ -624,6 +636,9 @@ export class Game {
       this.sound.playUi('fanfare');
     }
 
+    const weather = this.sim.state.weather;
+    this.lighting.setWeather(weather?.rain ?? 0, weather?.mud ?? 0);
+    this.sound.setRain(weather?.rain ?? 0);
     this.lighting.advanceAtmosphere(baseDtS * Math.max(0.5, this.simSpeed));
   }
 
@@ -643,6 +658,8 @@ export class Game {
     missionId?: CampaignMissionId;
     startAge?: EraNumber;
     fastAges?: boolean;
+    pointsVictory?: boolean;
+    weather?: boolean;
     showcaseMode?: boolean;
   }): void {
     this.sound.unlock();
@@ -659,6 +676,10 @@ export class Game {
       else url.searchParams.delete('age');
       if (cfg.fastAges && cfg.mode !== 'campaign') url.searchParams.set('fastAges', '1');
       else url.searchParams.delete('fastAges');
+      if (cfg.pointsVictory && cfg.mode === 'skirmish') url.searchParams.set('points', '1');
+      else url.searchParams.delete('points');
+      if (cfg.weather) url.searchParams.set('weather', '1');
+      else url.searchParams.delete('weather');
       if (cfg.missionId) url.searchParams.set('mission', String(cfg.missionId));
       else url.searchParams.delete('mission');
       window.location.href = url.toString();
@@ -679,6 +700,8 @@ export class Game {
       aiPersonality: cfg.aiPersonality,
       startAge: cfg.startAge ?? 1,
       fastAges: Boolean(cfg.fastAges),
+      pointsVictory: Boolean(cfg.pointsVictory),
+      weather: Boolean(cfg.weather),
       showcaseMode: cfg.showcaseMode ?? false,
       carryOver,
     });
@@ -703,6 +726,8 @@ export class Game {
       missionId: o.missionId,
       startAge: o.startAge,
       fastAges: o.fastAges,
+      pointsVictory: o.pointsVictory,
+      weather: o.weather,
       showcaseMode: o.showcaseMode,
     });
   }
@@ -1201,6 +1226,7 @@ export class Game {
     if (!this.benchSession && this.playing && !this.ui.isPauseMenuOpen()) {
       this.camCtrl.update(realDtS);
       this.governor.update(realDtS);
+      if (this.governor.enabled) this.stage.watchFrames(realDtS);
     }
 
     this.syncVisualFrame(realDtS, this.loop.paused || !this.playing);

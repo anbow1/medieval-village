@@ -163,9 +163,9 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetConfig> = 
     id: 'lateAutumn',
     // Default Marchland look (docs/PLAYBOOK.md §2): vibrant late-afternoon early autumn, 30 deg sun, crisp shadows.
     sunIlluminanceLux: 45_000,
-    skyIlluminanceLux: 11_000,
-    sunKelvin: 4200,
-    skyKelvin: 9400,
+    skyIlluminanceLux: 12_500,
+    sunKelvin: 4700,
+    skyKelvin: 8400,
     sunElevationDeg: 30,
     sunAzimuthDeg: 48,
     sunShaftStrength: 0.48,
@@ -519,6 +519,9 @@ export const ECONOMY = {
   workshopInputMaxByLevel: [8, 12, 16, 20, 24] as readonly [number, number, number, number, number],
   workshopYardMax: 24,
   workshopYardMaxByLevel: [24, 34, 44, 56, 68] as readonly [number, number, number, number, number],
+/** A yard's goods wait the longer the more of them the town has: this many points a unit, up to the limit (4 points = 1 m of the way). */
+  plentyPenaltyPerUnit: 1.2,
+  plentyMaxPenalty: 240,
   yardPickupThreshold: 4,
   /** Role allocator guarantees at least 4 free carriers (+1 builder if building). */
   minFreeCarriers: 4,
@@ -1490,6 +1493,171 @@ export const COMBAT = {
   },
 } as const;
 
+/** Ladders and siege towers, carried by foot regiments to an enemy wall. */
+export type SiegeGearKind = 'ladders' | 'tower';
+
+export const SIEGE_GEAR = {
+  ladders: {
+    cost: { timber: 14 } as ResourceMap,
+    keepLevel: 1,
+    /** Seconds the regiment stands knocking it together, and raising it at the wall. */
+    buildS: 10,
+    raiseS: 5,
+    hp: 220,
+    /** March speed of the regiment carrying it, and of men going over the wall by it. */
+    carrySpeedMul: 0.88,
+    climbSpeedMul: 0.34,
+    /** Damage per second while a defending regiment works at it with nobody holding the wall-foot. */
+    pushedOffPerS: 34,
+  },
+  tower: {
+    cost: { timber: 40, planks: 12, leatherArmour: 4 } as ResourceMap,
+    keepLevel: 2,
+    buildS: 40,
+    raiseS: 8,
+    hp: 1100,
+    carrySpeedMul: 0.45,
+    climbSpeedMul: 0.68,
+    pushedOffPerS: 22,
+  },
+  /** Width of the way over the wall (half, m) and how far it reaches to either side of the wall (m). */
+  halfWidthM: 2.1,
+  reachM: 3.8,
+  /** How near to the wall the gear is set up (m), and how near defenders must be to throw it down (m). */
+  plantM: 5.4,
+  defendM: 7.5,
+  /** Men on the rungs fight badly, and fall when the ladder goes. */
+  climbAttackPenalty: 3,
+  climbDefencePenalty: 2,
+  fallDamage: 16,
+  /** Where the regiment goes once over (m behind the wall). */
+  beyondM: 11,
+} as const;
+
+/** Fires in the town (sim/fire.ts). Heat runs from 0 to 1. */
+export const FIRE = {
+  startHeat: 0.16,
+  /** From a spark to full blaze in about 70 s if nobody comes. */
+  growPerS: 0.012,
+  /** Share of the building eaten each second at full heat. */
+  burnPerS: 0.011,
+  stopsWorkFrom: 0.2,
+  spreadsFrom: 0.55,
+  spreadGapM: 3.5,
+  spreadPerS: 0.03,
+  /** Each of the townsfolk at the fire takes this much heat off it, more with a well at hand. */
+  dousePerS: 0.0065,
+  maxHelpers: 7,
+  helpWithinM: 60,
+  wellM: 45,
+  wellMul: 1.6,
+  /** A downpour alone puts a fire out in under a minute. */
+  rainPerS: 0.03,
+  igniteBy: { arrow: 0.012, bolt: 0.004, cannonball: 0.05, mortar: 0.22, musketball: 0 },
+  torchPerBlow: 0.0045,
+  neverBurns: ['keep', 'well', 'quarry', 'gate', 'ruin'] as readonly string[],
+  stone: ['chapel', 'cathedral', 'watchtower', 'townHall', 'ironMine'] as readonly string[],
+  stoneMul: 0.4,
+} as const;
+
+/** Mending: buildings by the builders for a share of their cost, walls and gates by masons for stone. */
+export const REPAIR = {
+  costShare: 0.4,
+  /** One pair of hands takes this long from ruin to whole. */
+  builderS: 75,
+  wallHpPerS: 9,
+  wallsAtOnce: 4,
+  stonePerWallHp: 0.006,
+  safeM: 40,
+} as const;
+
+/** Rain and mud. Seconds between showers, how much they slow and spoil at their worst (0..1 = share lost). */
+export const WEATHER = {
+  firstRainS: [360, 660] as readonly [number, number],
+  rainS: [100, 210] as readonly [number, number],
+  dryS: [300, 620] as readonly [number, number],
+  /** Clouds gather and part in this long; the ground turns to mud, and dries, in these. */
+  gatherS: 18,
+  soakS: 60,
+  dryUpS: 150,
+  /** Share of musket shots that do not go off in full rain. */
+  misfire: 0.35,
+  reloadSlows: { musketball: 0.3, cannonball: 0.15, mortar: 0.15, arrow: 0.1, bolt: 0.1 } as Partial<Record<string, number>>,
+  bowAimLoss: 0.15,
+  mudSlows: { foot: 0.1, horse: 0.25, guns: 0.35, carts: 0.25 },
+  /** Share of a charge's force that deep mud swallows. */
+  mudChargeLoss: 0.45,
+  /** What full rain leaves of a fire's chances to catch and grow. */
+  fireChanceLeft: 0.15,
+} as const;
+
+/** The wounded: which share of the fallen is saved, how many beds there are, how long they lie, how they come back. */
+export const WOUNDED = {
+  keepShare: 0.2,
+  keepBeds: 6,
+  keepHealS: 150,
+  chapelShare: 0.4,
+  sharePerLevel: 0.04,
+  chapelBeds: 12,
+  bedsPerLevel: 4,
+  chapelHealS: 75,
+  /** A regiment that rests this long, this near to the Keep, a barracks or the chapel takes its men back. */
+  quietS: 8,
+  rejoinM: 45,
+  /** One man every so many seconds; whom nobody fetches in `waitS` goes home as a townsman. */
+  gapS: 2,
+  waitS: 60,
+} as const;
+
+/** Merchant caravans from the markets to the edge of the map and back. */
+export const CARAVAN = {
+  firstS: 40,
+  everyS: 70,
+  retryS: 15,
+  afterRobberyS: 150,
+  /** Units in a load at market level 1, and more for each level. */
+  lot: 12,
+  lotPerLevel: 3,
+  /** Paid for the goods' value (the market itself pays 0.6-0.9). */
+  payMul: 1.25,
+  payPerLevel: 0.08,
+  /** What the town keeps back of each good, and of some of them more. */
+  keepsEach: 30,
+  keeps: { timber: 90, stone: 70, planks: 40, grain: 40 } as Partial<Record<GoodId, number>>,
+  /** Of a load of goods a robber gets this share of the value; gold he gets whole. */
+  lootShare: 0.8,
+  robM: 9,
+  guardM: 24,
+  pace: 1.15,
+  awayS: 20,
+  /** How far from the rim the wagon turns, the length of road it looks for, and how wide it passes enemy Keeps. */
+  rimM: 12,
+  roadM: 190,
+  clearOfKeepM: 90,
+  /** The computer sends one idle regiment after a wagon this near to its Keep. */
+  aiHuntsM: 150,
+} as const;
+
+/** The computer's woodcutters stop above this much timber in store and start again below the lower mark. */
+export const AI_TIMBER = { restAbove: 150, workBelow: 80 } as const;
+
+/** When the computer brings ladders and towers: how much wall is worth it, how many it builds, the timber it keeps back. */
+export const AI_ESCALADE = { minWallSegments: 8, towerWallSegments: 16, maxGear: 3, keepTimber: 25 } as const;
+
+/** The enemy waves of Defence bring ladders against a walled town from this wave on, and a siege tower from the later one. */
+export const DEFENCE_GEAR = { laddersFromWave: 2, towerFromWave: 6 } as const;
+
+/** Skirmish won by holding most of the capture points (switched on in the menu). */
+export const POINTS_VICTORY = {
+  /** This long in all, and what others' time falls back by each second they do not hold them. */
+  holdS: 480,
+  decayPerS: 1.5,
+  /** Everyone is told when this much is left. */
+  warnAtS: [240, 60],
+  /** The computer goes for the points itself once an enemy has held them this long. */
+  aiContestsAfterS: 90,
+} as const;
+
 export const CAMPAIGN = {
   /** Carry-over limits between missions (docs/CAMPAIGN.md §2 & §6). */
   maxCarryOverRegiments: 8,
@@ -1516,9 +1684,16 @@ export const CAMPAIGN = {
   /** Mission 6: The Gunpowder Bastion (Era 2 siege & counter-battery). */
   m6ReliefTimeS: 660,
   m6BarracksSpawnS: 270,
-  /** Defence mode: 25 min prep to first wave, escalating waves every 5 min (10 waves -> win at 75 min). */
-  defenceFirstWaveS: 1500,
-  defenceWaveIntervalS: 300,
-  defenceWinTimeS: 4500,
+  /** Defence mode: 9 min to prepare, then ten waves, one every 2.5 min; whoever stands at 34 min has won. */
+  defenceFirstWaveS: 540,
+  defenceWaveIntervalS: 150,
+  defenceWinTimeS: 2040,
+  /** The town starts with this much more in store than in a Skirmish. */
+  defenceStockMul: 1.6,
+  /** The Keep's own garrison by starting age; the player has it from the start and need not feed or pay it. */
+  defenceGarrison: [['archers', 'pikemen'], ['musketeers', 'pikemen'], ['lineInfantry', 'riflemen']],
+  /** Regiments and men in each of them, wave by wave, on Normal. */
+  defenceWaveRegiments: [1, 1, 1, 2, 2, 2, 3, 3, 4, 5],
+  defenceWaveMen: [12, 14, 16, 12, 13, 14, 14, 15, 15, 16],
 } as const;
 
