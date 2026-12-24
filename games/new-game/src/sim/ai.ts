@@ -8,11 +8,13 @@
 
 import {
   AI_AGES,
+  AI_ESCALADE,
   ALL_GOODS,
   BUILDING_DEFS,
   ECONOMY,
   GOOD_VALUE_GOLD,
   isWatchtowerGarrisonUnit,
+  SIEGE_GEAR,
   UNIT_DEFS,
   type BuildingTypeId,
   type GoodId,
@@ -22,14 +24,18 @@ import { countAliveSoldiers, nextSimRand } from './combat.ts';
 import { executeCommand, hasResources, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, eraOfKeepLevel, findKeep } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
+import { canCarrySiegeGear } from './siege.ts';
 import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, planIntersectionStreet } from './streetNet.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
 import type {
   AiPersonality,
+  BuildingEntity,
+  CommandResult,
   Difficulty,
   RegimentEntity,
   SideId,
+  SimCommand,
   SimWorldState,
 } from './types.ts';
 
@@ -417,6 +423,36 @@ export function pickCounterUnit(
 }
 
 /** Runs one fair-economy AI decision cycle for `side` (supports 2- or 3-lord maps and AI-vs-AI!). */
+/**
+ * Before a wave marches on a walled town its foot knocks ladders together, and a rich lord adds one siege tower.
+ * They set them up by themselves wherever a wall bars their way (see `stormOrBatter` in combat.ts).
+ */
+function prepareEscalade(
+  state: SimWorldState,
+  side: SideId,
+  regs: readonly RegimentEntity[],
+  enemyKeep: BuildingEntity,
+  execute: (cmd: SimCommand) => CommandResult,
+): void {
+  let walls = 0;
+  for (const w of state.walls) {
+    if (w.side === enemyKeep.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - enemyKeep.x, w.z - enemyKeep.z) < 100) walls++;
+  }
+  if (walls < AI_ESCALADE.minWallSegments) return;
+  const stormers = regs.filter((r) => canCarrySiegeGear(r) && !r.siegeGear && !UNIT_DEFS[r.unitType].ranged);
+  let timber = state.sides[side].stock.timber - AI_ESCALADE.keepTimber;
+  for (let i = 0; i < stormers.length && i < AI_ESCALADE.maxGear; i++) {
+    const wantsTower = i === 0 && walls >= AI_ESCALADE.towerWallSegments && timber >= (SIEGE_GEAR.tower.cost.timber ?? 0);
+    const id = stormers[i]!.id;
+    if (wantsTower && execute({ type: 'buildSiegeGear', side, regimentIds: [id], gear: 'tower' }).ok) {
+      timber -= SIEGE_GEAR.tower.cost.timber ?? 0;
+      continue;
+    }
+    if (timber < (SIEGE_GEAR.ladders.cost.timber ?? 0)) break;
+    if (execute({ type: 'buildSiegeGear', side, regimentIds: [id], gear: 'ladders' }).ok) timber -= SIEGE_GEAR.ladders.cost.timber ?? 0;
+  }
+}
+
 export function stepAiForSide(
   state: SimWorldState,
   side: SideId,
@@ -1175,6 +1211,7 @@ export function stepAiForSide(
       sideState.aiWaveStartMen = mobileRegs.reduce((s, r) => s + countAliveSoldiers(r), 0);
       sideState.aiStageTimerS = 0;
       waveMode = 'stage';
+      prepareEscalade(state, side, mobileRegs, enemyKeep, (cmd) => executeCommand(state, cmd, terrain, nav, forest, onNavDirty));
     } else {
       sideState.aiAttacking = false;
       return;

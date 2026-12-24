@@ -9,6 +9,7 @@ import {
   GREAT,
   GUNS,
   SHATTER,
+  SIEGE_GEAR,
   SQUARE_FORMATION,
   STANCES,
   UNIT_DEFS,
@@ -21,6 +22,18 @@ import {
 } from '../config.ts';
 import { consumeRationsFromStock, findKeep, getChapelMoraleBonus, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
+import {
+  beyondEscalade,
+  damageEscaladesAt,
+  hasReadySiegeGear,
+  isFoot,
+  isGate,
+  plantEscalade,
+  stepEscalades,
+  stepSiegeGearBuilding,
+  waitsForEscalade,
+  walkerOf,
+} from './siege.ts';
 import type { TerrainField } from './terrain.ts';
 import type {
   BuildingEntity,
@@ -934,6 +947,9 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
       }
     }
 
+    // Siege gear at a wall is as good a mark as the wall
+    if (p.buildingDamage > 0 && p.splashRadiusM > 0) damageEscaladesAt(state, p.side, p.targetX, p.targetZ, p.splashRadiusM, p.buildingDamage);
+
     // 2. Direct wall / gate siege damage
     if (p.targetWallId !== null && p.buildingDamage > 0) {
       const w = state.walls.find((x) => x.id === p.targetWallId);
@@ -1104,6 +1120,26 @@ export function stepCombat(
   stepFortifications(state, dtS, terrain);
   stepCapturePoints(state, dtS);
   if (stepProjectiles(state, dtS, nav)) navDirty = true;
+  const storm = stepEscalades(state, dtS);
+  if (storm) {
+    if (storm.navDirty) navDirty = true;
+    for (const e of storm.raised) {
+      const wall = state.walls.find((w) => w.id === e.wallId);
+      if (wall) pushAlert(state, wall.side, 'wallScaled', e.x, e.z, e.kind);
+      state.fxEvents.push({ kind: 'buildHammer', x: e.x, y: terrain.heightAt(e.x, e.z) + 2, z: e.z, intensity: 1 });
+    }
+    for (const e of storm.fallen) {
+      // Whoever is on the rungs falls with them
+      for (const reg of state.regiments) {
+        if (reg.side !== e.side || !isFoot(reg)) continue;
+        for (const s of reg.soldiers) {
+          if (!s.alive || Math.hypot(s.x - e.x, s.z - e.z) > 2.2) continue;
+          applyDamageToRegiment(state, reg, null, SIEGE_GEAR.fallDamage, 1, false, 'front', 1.5);
+        }
+      }
+      state.fxEvents.push({ kind: 'wallCollapse', x: e.x, y: terrain.heightAt(e.x, e.z) + 1.5, z: e.z, intensity: 0.6 });
+    }
+  }
 
   const shatteredToDisband: RegimentEntity[] = [];
 
@@ -1119,6 +1155,7 @@ export function stepCombat(
     const def = UNIT_DEFS[reg.unitType];
     refreshRegimentStats(state, reg);
     reg.outOfCombatS += dtS;
+    stepSiegeGearBuilding(reg, dtS);
     if (reg.chargeTimerS > 0) reg.chargeTimerS = Math.max(0, reg.chargeTimerS - dtS);
     if ((reg.aiShieldWallTimerS ?? 0) > 0) reg.aiShieldWallTimerS = Math.max(0, (reg.aiShieldWallTimerS ?? 0) - dtS);
 
@@ -1177,7 +1214,7 @@ export function stepCombat(
           const spd = def.runSpeedMs * 1.05 * nav.speedMultiplierAt(reg.x, reg.z);
           const nx = reg.x + (dx / d) * spd * dtS;
           const nz = reg.z + (dz / d) * spd * dtS;
-          if (nav.isWalkableAt(nx, nz, reg.side)) {
+          if (nav.isWalkableAt(nx, nz, walkerOf(reg))) {
             reg.x = nx;
             reg.z = nz;
           }
@@ -1188,7 +1225,7 @@ export function stepCombat(
         shatteredToDisband.push(reg);
         continue;
       }
-      updateSoldierSlotPositions(reg, dtS, terrain, nav, true);
+      updateSoldierSlotPositions(reg, dtS, state, nav, true);
       continue;
     }
 
@@ -1291,7 +1328,7 @@ export function stepCombat(
         const al = Math.max(0.01, Math.hypot(awayX, awayZ));
         const destX = Math.max(-268, Math.min(268, reg.x + (awayX / al) * 16));
         const destZ = Math.max(-268, Math.min(268, reg.z + (awayZ / al) * 16));
-        if (nav.isWalkableAt(destX, destZ, reg.side)) {
+        if (nav.isWalkableAt(destX, destZ, walkerOf(reg))) {
           reg.order = { kind: 'run', x: destX, z: destZ };
         }
       } else if (reg.stance === 'guard' && !def.ranged && nearestEnemyDist <= COMBAT.guardRadiusM && !nearestEnemy.routing) {
@@ -1349,7 +1386,24 @@ export function stepCombat(
       gunBusy = stepGunLimber(reg, def, wantsMove, dtS);
     }
 
-    if (reg.order && !gunBusy) {
+    /** At a wall that bars the way: up the ladders the regiment brought, or batter it down. */
+    const stormOrBatter = (barrier: WallSegmentEntity | GateEntity): void => {
+      if (isGate(barrier) || !hasReadySiegeGear(reg)) {
+        siegeTargetWall = barrier;
+        return;
+      }
+      let nearest = barrier;
+      for (const w of state.walls) {
+        if (w.side === reg.side || w.destroyed || w.hp <= 0) continue;
+        if (Math.hypot(w.x - reg.x, w.z - reg.z) < Math.hypot(nearest.x - reg.x, nearest.z - reg.z)) nearest = w;
+      }
+      plantEscalade(state, reg, nearest);
+    };
+
+    if (reg.order && !gunBusy && waitsForEscalade(state, reg)) {
+      // Its ladders are going up: it stands ready at the wall-foot
+      reg.currentSpeedMs = 0;
+    } else if (reg.order && !gunBusy) {
       const ord = reg.order;
       if (ord.kind === 'halt') {
         reg.order = null;
@@ -1467,7 +1521,7 @@ export function stepCombat(
                   state.walls.find((w) => w.side !== reg.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - reg.x, w.z - reg.z) <= 5.5) ??
                   state.gates.find((g) => g.side !== reg.side && !g.destroyed && g.hp > 0 && Math.hypot(g.x - reg.x, g.z - reg.z) <= 5.5) ??
                   null;
-                if (bw) siegeTargetWall = bw;
+                if (bw) stormOrBatter(bw);
               }
             }
           }
@@ -1493,7 +1547,7 @@ export function stepCombat(
                   state.walls.find((w) => w.side !== reg.side && !w.destroyed && w.hp > 0 && Math.hypot(w.x - reg.x, w.z - reg.z) <= 5.5) ??
                   state.gates.find((g) => g.side !== reg.side && !g.destroyed && g.hp > 0 && Math.hypot(g.x - reg.x, g.z - reg.z) <= 5.5) ??
                   null;
-                if (bw) siegeTargetWall = bw;
+                if (bw) stormOrBatter(bw);
               }
             }
           }
@@ -1507,7 +1561,24 @@ export function stepCombat(
             reg.path = [];
           } else {
             const d = Math.hypot(tw.x - reg.x, tw.z - reg.z);
-            if (def.ranged && d <= def.ranged.maxRangeM * 0.95 && d >= def.ranged.minRangeM) {
+            // Ladders of ours already at this stretch of wall: over by them
+            const ladder = isFoot(reg)
+              ? state.escalades?.find((e) => e.side === reg.side && Math.hypot(e.x - tw.x, e.z - tw.z) <= 7)
+              : undefined;
+            if (ladder && !hasReadySiegeGear(reg)) {
+              const over = beyondEscalade(ladder);
+              reg.order = { kind: 'attack', x: over.x, z: over.z };
+              reg.path = [];
+            } else if (hasReadySiegeGear(reg) && !isGate(tw)) {
+              if (d > SIEGE_GEAR.plantM && !moveRegimentAlongPath(state, reg, tw.x, tw.z, isRun, dtS, nav)) {
+                // Still on the way there
+              } else if (Math.hypot(tw.x - reg.x, tw.z - reg.z) <= SIEGE_GEAR.plantM + 2.5) {
+                const over = beyondEscalade(plantEscalade(state, reg, tw));
+                reg.order = { kind: 'attack', x: over.x, z: over.z };
+                reg.currentSpeedMs = 0;
+                reg.yawRad = Math.atan2(tw.x - reg.x, tw.z - reg.z);
+              }
+            } else if (def.ranged && d <= def.ranged.maxRangeM * 0.95 && d >= def.ranged.minRangeM) {
               if (!def.limberS) reg.yawRad = Math.atan2(tw.x - reg.x, tw.z - reg.z);
               reg.currentSpeedMs = 0;
               siegeTargetWall = tw;
@@ -1531,7 +1602,7 @@ export function stepCombat(
                 state.gates.find((g) => g.side !== reg.side && !g.destroyed && g.hp > 0 && Math.hypot(g.x - reg.x, g.z - reg.z) <= 5.5) ??
                 null;
               if (bw && Math.hypot(ord.x - reg.x, ord.z - reg.z) > 4.5) {
-                siegeTargetWall = bw;
+                stormOrBatter(bw);
               } else {
                 if (ord.facingYawRad !== undefined) reg.yawRad = ord.facingYawRad;
                 reg.order = reg.orderQueue.shift() ?? null;
@@ -1676,8 +1747,11 @@ export function stepCombat(
                 ? 2
                 : 0
           : 0;
-      const effAtk = def.attack + reg.veteranTier * COMBAT.vetAttackBonusPerTier + chargeAtk + antiCavAtk + arcAtk - capPen - fatPen - uphillPen;
-      const effDef = tgtDef.defence + shieldDef + stanceDef + meleeTarget.veteranTier * COMBAT.vetDefenceBonusPerTier - tgtFatDefPen - (arc === 'rear' ? 4 : arc === 'flank' ? 2 : 0);
+      // Men on the rungs fight one-handed
+      const onRungs = nav.climbingAt(reg.x, reg.z, walkerOf(reg)) === 'ladders' ? SIEGE_GEAR.climbAttackPenalty : 0;
+      const tgtOnRungs = nav.climbingAt(meleeTarget.x, meleeTarget.z, walkerOf(meleeTarget)) === 'ladders' ? SIEGE_GEAR.climbDefencePenalty : 0;
+      const effAtk = def.attack + reg.veteranTier * COMBAT.vetAttackBonusPerTier + chargeAtk + antiCavAtk + arcAtk - capPen - fatPen - uphillPen - onRungs;
+      const effDef = tgtDef.defence + shieldDef + stanceDef + meleeTarget.veteranTier * COMBAT.vetDefenceBonusPerTier - tgtFatDefPen - tgtOnRungs - (arc === 'rear' ? 4 : arc === 'flank' ? 2 : 0);
 
       const hitChance = Math.max(
         COMBAT.minHitChance,
@@ -1994,7 +2068,7 @@ export function stepCombat(
     }
 
     // 12. Update individual soldier slot positions & zero-foot-slide `travelM`
-    updateSoldierSlotPositions(reg, dtS, terrain, nav, false);
+    updateSoldierSlotPositions(reg, dtS, state, nav, false);
   }
 
   // Zero-allocation O(N) spatial-grid physical separation between overlapping soldiers across regiments
@@ -2220,6 +2294,10 @@ function getPassages(state: SimWorldState, nav: NavGrid): readonly CrossingPassa
     cachedPassages.push({ x: g.x, z: g.z, radiusM: 4.2 });
   }
 
+  for (const e of state.escalades ?? []) {
+    if (e.raised) cachedPassages.push({ x: e.x, z: e.z, radiusM: 3.6 });
+  }
+
   // 2. Discover narrow walkable ford bridges flanked by water on opposite sides (skip in O(1) on dry maps!)
   if (!nav.hasWater) return cachedPassages;
   const n = nav.n;
@@ -2342,10 +2420,10 @@ function moveRegimentAlongPath(
 ): boolean {
   const def = UNIT_DEFS[reg.unitType];
   if (reg.path.length === 0) {
-    if (nav.hasSafeClearLine(reg.x, reg.z, destX, destZ, reg.side)) {
+    if (nav.hasSafeClearLine(reg.x, reg.z, destX, destZ, walkerOf(reg))) {
       reg.path = [{ x: destX, z: destZ }];
     } else {
-      const planned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, reg.side, 16_000, 600);
+      const planned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, walkerOf(reg), 16_000, 600);
       if (planned === null) {
         // Global per-frame A* budget reached: defer replanning to the next tick cleanly without cancelling order!
         reg.currentSpeedMs = 0;
@@ -2394,14 +2472,16 @@ function moveRegimentAlongPath(
         : 1.0;
   const effClass = effectiveUnitClass(reg);
   const fatigueMul = 1 - reg.fatigue * (effClass === 'cavalry' ? 0.34 : 0.24);
-  const terrainMul = nav.speedMultiplierAt(reg.x, reg.z);
+  const climbing = nav.climbingAt(reg.x, reg.z, walkerOf(reg));
+  const gearMul = hasReadySiegeGear(reg) ? SIEGE_GEAR[reg.siegeGear!].carrySpeedMul : 1.0;
+  const terrainMul = climbing ? SIEGE_GEAR[climbing].climbSpeedMul : nav.speedMultiplierAt(reg.x, reg.z);
   // Cohesion lag throttle: slow down slightly if rear stragglers lag > 6.5 m behind slots
   const cohesionMul = (reg.lagM ?? 0) > 6.5 ? 0.78 : 1.0;
   const walkMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedWalkMs : def.walkSpeedMs;
   const runMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedRunMs : def.runSpeedMs;
   const baseSpd =
-    run && reg.stance !== 'shieldWall' && reg.stance !== 'pikeWall' && reg.formation !== 'square' ? runMs : walkMs;
-  let speed = baseSpd * formSpeedMul * stanceSpeedMul * fatigueMul * terrainMul * cohesionMul;
+    run && !climbing && !(gearMul < 0.6) && reg.stance !== 'shieldWall' && reg.stance !== 'pikeWall' && reg.formation !== 'square' ? runMs : walkMs;
+  let speed = baseSpd * formSpeedMul * stanceSpeedMul * fatigueMul * terrainMul * cohesionMul * gearMul;
   // Synchronized saved-formation march speed cap
   if ((reg.paceCapMs ?? 0) > 0) {
     speed = Math.min(speed, reg.paceCapMs! * terrainMul);
@@ -2419,7 +2499,7 @@ function moveRegimentAlongPath(
 
   let movedM = 0;
   if (dist <= Math.max(0.55, step)) {
-    if (nav.isWalkableAt(wp.x, wp.z, reg.side)) {
+    if (nav.isWalkableAt(wp.x, wp.z, walkerOf(reg))) {
       movedM = dist;
       reg.x = wp.x;
       reg.z = wp.z;
@@ -2432,13 +2512,13 @@ function moveRegimentAlongPath(
 
   const nx = reg.x + (dx / dist) * step;
   const nz = reg.z + (dz / dist) * step;
-  if (nav.isWalkableAt(nx, nz, reg.side)) {
+  if (nav.isWalkableAt(nx, nz, walkerOf(reg))) {
     reg.x = nx;
     reg.z = nz;
     movedM = step;
-  } else if (!nav.isWalkableAt(reg.x, reg.z, reg.side)) {
+  } else if (!nav.isWalkableAt(reg.x, reg.z, walkerOf(reg))) {
     // Escaping a newly placed building/wall footprint: step directly toward nearest walkable ground!
-    const safe = nav.nearestWalkableWorld(reg.x, reg.z, reg.side, destX, destZ, 12);
+    const safe = nav.nearestWalkableWorld(reg.x, reg.z, walkerOf(reg), destX, destZ, 12);
     if (safe) {
       const sdx = safe.x - reg.x;
       const sdz = safe.z - reg.z;
@@ -2456,7 +2536,7 @@ function moveRegimentAlongPath(
     reg.path = [];
   } else {
     // Recompute safe path around newly built obstacle/wall (budget-capped to avoid frame hitches)
-    const replanned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, reg.side, 16_000, 600);
+    const replanned = nav.findPathBudgeted(reg.x, reg.z, destX, destZ, walkerOf(reg), 16_000, 600);
     if (replanned === null) {
       reg.path = [];
       reg.currentSpeedMs = 0;
@@ -2479,7 +2559,7 @@ function moveRegimentAlongPath(
 function updateSoldierSlotPositions(
   reg: RegimentEntity,
   dtS: number,
-  _terrain: TerrainField,
+  state: SimWorldState,
   nav: NavGrid,
   isRouting: boolean,
 ): void {
@@ -2491,10 +2571,10 @@ function updateSoldierSlotPositions(
   // Automatically narrow into bending snake-column when crossing a narrow ford or 6 m gate,
   // and hold column via `columnLeftM` until the rear rank clears the chokepoint!
   const nearNarrowEdge =
-    !nav.isWalkableAt(reg.x + 3.2, reg.z, reg.side) ||
-    !nav.isWalkableAt(reg.x - 3.2, reg.z, reg.side) ||
-    !nav.isWalkableAt(reg.x, reg.z + 3.2, reg.side) ||
-    !nav.isWalkableAt(reg.x, reg.z - 3.2, reg.side);
+    !nav.isWalkableAt(reg.x + 3.2, reg.z, walkerOf(reg)) ||
+    !nav.isWalkableAt(reg.x - 3.2, reg.z, walkerOf(reg)) ||
+    !nav.isWalkableAt(reg.x, reg.z + 3.2, walkerOf(reg)) ||
+    !nav.isWalkableAt(reg.x, reg.z - 3.2, walkerOf(reg));
 
   const effClass = effectiveUnitClass(reg);
   const rankStepM = effClass === 'cavalry' ? 2.4 : effClass === 'siege' ? 3.2 : 1.35;
@@ -2558,7 +2638,7 @@ function updateSoldierSlotPositions(
     }
 
     // Guarantee individual soldier slot stays strictly walkable (never steps into water or inside a wall!)
-    if (!nav.isWalkableAt(tx, tz, reg.side)) {
+    if (!nav.isWalkableAt(tx, tz, walkerOf(reg))) {
       tx = reg.x;
       tz = reg.z;
     }
@@ -2574,14 +2654,15 @@ function updateSoldierSlotPositions(
 
     // Smooth FPS/marchland catch-up: match regiment gait cleanly instead of overshooting & snapping to 0 every other tick!
     const desiredSpeed = dist > 1.2 ? maxCatchUp : baseCatchUp;
-    const maxStep = desiredSpeed * dtS;
+    const rungs = nav.climbingAt(s.x, s.z, walkerOf(reg));
+    const maxStep = (rungs ? Math.min(desiredSpeed, walkMs * SIEGE_GEAR[rungs].climbSpeedMul * 1.25) : desiredSpeed) * dtS;
     const moveThreshold = regMoving ? 0.015 : 0.06;
 
     if (dist > moveThreshold) {
       const move = Math.min(dist, maxStep);
       const nx = s.x + (dx / dist) * move;
       const nz = s.z + (dz / dist) * move;
-      if (nav.isWalkableAt(nx, nz, reg.side)) {
+      if (nav.isWalkableAt(nx, nz, walkerOf(reg))) {
         s.x = nx;
         s.z = nz;
       } else {
@@ -2644,8 +2725,10 @@ function updateSoldierSlotPositions(
       const centroidLag = Math.hypot(reg.x - cx, reg.z - cz);
       const effLag = Math.max(worstLag, centroidLag);
       const blocked =
-        effLag > COMBAT.regroupWalledLagM && !nav.hasSafeClearLine(cx, cz, reg.x, reg.z, reg.side);
-      const strayed = effLag > COMBAT.regroupLagM || blocked;
+        effLag > COMBAT.regroupWalledLagM && !nav.hasSafeClearLine(cx, cz, reg.x, reg.z, walkerOf(reg));
+      // Men still queueing at the ladders are not lost
+      const atLadders = state.escalades?.some((e) => e.side === reg.side && Math.hypot(e.x - cx, e.z - cz) < 14) === true;
+      const strayed = !atLadders && (effLag > COMBAT.regroupLagM || blocked);
       reg.strayS = strayed && reg.outOfCombatS >= 1.5 ? (reg.strayS ?? 0) + dtS : 0;
       if (reg.strayS >= COMBAT.regroupAfterS) {
         reg.strayS = 0;

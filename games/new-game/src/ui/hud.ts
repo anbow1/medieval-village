@@ -13,6 +13,7 @@ import {
   GOOD_TO_WORKSHOP,
   GOOD_VALUE_GOLD,
   isEquipmentWorkshop,
+  SIEGE_GEAR,
   TRANSPORT_LEVELS,
   UNIT_DEFS,
   WORLD,
@@ -24,13 +25,15 @@ import {
   type LightingPresetId,
   type QualityPreset,
   type ResourceMap,
+  type SiegeGearKind,
   type UnitTypeId,
 } from '../config.ts';
 import type { PlacementTool, TouchPendingPlacementView } from '../app/input.ts';
 import { countAliveSoldiers, countSideArmyMen, getArmyCap } from '../sim/combat.ts';
-import { inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
+import { hasResources, inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
 import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
 import { ALL_MAP_IDS } from '../sim/maps.ts';
+import { canCarrySiegeGear } from '../sim/siege.ts';
 import type { TerrainField, MapLayoutId } from '../sim/terrain.ts';
 import type {
   AiPersonality,
@@ -1293,6 +1296,20 @@ export class GameHud {
     this.rebuildMenus();
   }
 
+  /** What an alert says in the player's language: its kind, and whom or what it is about. */
+  private alertLabel(al: SimWorldState['alerts'][number]): string {
+    const s = STRINGS[this.lang];
+    const what = s.alertLabels[al.kind];
+    const wave = /^Wave (\d+)\//.exec(al.detail);
+    if (wave) return s.waveLabel(Number(wave[1]));
+    const mission = this.latestState?.scenario.missionId;
+    if (al.kind === 'missionInfo' && mission) return s.missions[mission].objective;
+    if (what === undefined) return al.detail || al.kind;
+    const about =
+      s.units[al.detail as UnitTypeId] ?? s.buildings[al.detail as BuildingTypeId] ?? s.siegeGear[al.detail as SiegeGearKind]?.name;
+    return about ? `${what}: ${about}` : what;
+  }
+
   setQuality(quality: QualityPreset): void {
     this.quality = quality;
     this.updateLoadingSubtitle();
@@ -1970,7 +1987,7 @@ export class GameHud {
     for (const al of recentAlerts) {
       const btn = document.createElement('button');
       btn.className = 'rts-alert-btn';
-      let label = `⚑ ${al.detail || al.kind}`;
+      let label = `⚑ ${this.alertLabel(al)}`;
       if (al.kind === 'greatBuilding') {
         const [phase, bKey, sideStr] = al.detail.split(':');
         const bName = s.buildings[bKey as BuildingTypeId] ?? bKey;
@@ -2380,6 +2397,42 @@ export class GameHud {
           this.refreshInspector(true);
         });
         actRow.appendChild(lmBtn);
+      }
+
+      // Ladders and siege towers for foot that storms walls
+      const stormers = regs.filter(canCarrySiegeGear);
+      if (stormers.length > 0) {
+        const gear = primary.siegeGear;
+        if (gear) {
+          const left = Math.ceil(primary.siegeGearLeftS ?? 0);
+          const db = document.createElement('button');
+          db.className = 'insp-btn active';
+          db.textContent = `${s.siegeGear[gear].icon} ${s.siegeGear[gear].name}${left > 0 ? ` ${left} s` : ' ✓'}`;
+          db.title = `${s.siegeGearHint}\n${s.siegeGearDropHint}`;
+          db.addEventListener('click', () => {
+            this.cb.onExecute({ type: 'dropSiegeGear', side: 0, regimentIds: ids });
+            this.refreshInspector(true);
+          });
+          actRow.appendChild(db);
+        } else {
+          const keepLevel = state.buildings.find((b) => b.side === 0 && b.type === 'keep' && b.hp > 0)?.level ?? 0;
+          for (const kind of ['ladders', 'tower'] as const) {
+            const spec = SIEGE_GEAR[kind];
+            const gb = document.createElement('button');
+            gb.className = 'insp-btn';
+            gb.textContent = `${s.siegeGear[kind].icon} ${s.siegeGear[kind].name}`;
+            gb.disabled = keepLevel < spec.keepLevel || !hasResources(state.sides[0].stock, spec.cost);
+            const costStr = Object.entries(spec.cost)
+              .map(([g, a]) => `${a} ${s.goods[g as GoodId]}`)
+              .join(', ');
+            gb.title = `${costStr} · ${spec.buildS} s${keepLevel < spec.keepLevel ? ` · ${s.buildings.keep} ${spec.keepLevel}` : ''}\n${s.siegeGearHint}`;
+            gb.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'buildSiegeGear', side: 0, regimentIds: stormers.map((r) => r.id), gear: kind });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(gb);
+          }
+        }
       }
 
       if (def.ranged) {

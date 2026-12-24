@@ -8,6 +8,7 @@ import type {
   LangCode,
   LightingPresetId,
   QualityPreset,
+  SiegeGearKind,
   UnitTypeId,
 } from '../config.ts';
 import type { MapLayoutId } from '../sim/terrain.ts';
@@ -18,6 +19,7 @@ import type {
   FormationKind,
   GameMode,
   PlacementRejectionReason,
+  SimWorldState,
   StanceKind,
 } from '../sim/types.ts';
 
@@ -138,6 +140,11 @@ export interface Strings {
   readonly moraleLabel: string;
   readonly fatigueLabel: string;
   readonly ammoLabel: string;
+  readonly siegeGear: Record<SiegeGearKind, { readonly icon: string; readonly name: string }>;
+  readonly siegeGearHint: string;
+  readonly siegeGearDropHint: string;
+  /** What happened, by the kind of alert; kinds left out speak through their detail. */
+  readonly alertLabels: Partial<Record<SimWorldState['alerts'][number]['kind'], string>>;
   readonly dismountBtn: string;
   readonly remountBtn: string;
   readonly captainAlive: string;
@@ -379,6 +386,23 @@ const EN: Strings = {
   moraleLabel: 'Morale',
   fatigueLabel: 'Fatigue',
   ammoLabel: 'Powder',
+  siegeGear: { ladders: { icon: '🪜', name: 'Ladders' }, tower: { icon: '🏰', name: 'Siege tower' } },
+  siegeGearHint: 'Then order an attack on the enemy wall: the regiment sets it up and goes over. Horse and guns cannot follow.',
+  siegeGearDropHint: 'Tap to leave it behind.',
+  alertLabels: {
+    enemyInVillage: 'Enemy in the village',
+    enemyAtKeep: 'Enemy at the Keep',
+    hunger: 'The army is hungry',
+    regimentRout: 'Regiment is fleeing',
+    regimentLost: 'Regiment lost',
+    buildingLost: 'Building lost',
+    wallBreached: 'The wall is breached',
+    wallScaled: 'Enemy climbing the wall',
+    yardFull: 'Yard is full',
+    pointCaptured: 'Point captured',
+    tributePaid: 'Tribute paid',
+    townFell: 'A town has fallen',
+  },
   dismountBtn: 'Dismount',
   remountBtn: 'Mount',
   captainAlive: 'Captain alive',
@@ -805,6 +829,23 @@ const PL: Strings = {
   moraleLabel: 'Morale',
   fatigueLabel: 'Zmęczenie',
   ammoLabel: 'Proch',
+  siegeGear: { ladders: { icon: '🪜', name: 'Drabiny' }, tower: { icon: '🏰', name: 'Wieża oblężnicza' } },
+  siegeGearHint: 'Potem rozkaż atak na mur wroga: pułk przystawi sprzęt i przejdzie górą. Konnica i działa tamtędy nie przejdą.',
+  siegeGearDropHint: 'Dotknij, aby porzucić.',
+  alertLabels: {
+    enemyInVillage: 'Wróg we wsi',
+    enemyAtKeep: 'Wróg pod donżonem',
+    hunger: 'Wojsko głoduje',
+    regimentRout: 'Pułk ucieka',
+    regimentLost: 'Utracony pułk',
+    buildingLost: 'Utracony budynek',
+    wallBreached: 'Wyłom w murze',
+    wallScaled: 'Wróg wchodzi na mur',
+    yardFull: 'Pełny skład',
+    pointCaptured: 'Punkt zdobyty',
+    tributePaid: 'Danina zapłacona',
+    townFell: 'Miasto upadło',
+  },
   dismountBtn: 'Spiesz',
   remountBtn: 'Na koń',
   captainAlive: 'Kapitan żywy',

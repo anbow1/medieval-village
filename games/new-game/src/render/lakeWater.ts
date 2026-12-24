@@ -9,7 +9,9 @@
 import {
   BufferGeometry,
   DataTexture,
+  DepthTexture,
   Float32BufferAttribute,
+  FloatType,
   LinearFilter,
   LinearMipmapLinearFilter,
   Mesh,
@@ -21,6 +23,7 @@ import {
   UnsignedByteType,
   type Node,
   type NodeBuilder,
+  UnsignedIntType,
 } from 'three/webgpu';
 import {
   Break,
@@ -79,6 +82,9 @@ function shoreFoam(depth: Node<'float'>, lap: Node<'float'>, broken: Node<'float
   return band.mul(broken).mul(FOAM_SHARE);
 }
 
+/** `viewportDepthTexture` as it is: its typings leave out the third argument, the texture to copy into. */
+const copiedDepth = viewportDepthTexture as unknown as (at: Node<'vec2'>, level: null, into: DepthTexture) => Node<'vec4'>;
+
 /** The march along the mirrored ray: how many steps, how far the first (m), and how much longer each next one is. */
 const MIRROR_STEPS = 18;
 const MIRROR_FIRST_M = 0.7;
@@ -91,8 +97,10 @@ const MIRROR_GROWTH = 1.32;
  */
 function bankReflection(N: Node<'vec3'>, V: Node<'vec3'>, wp: Node<'vec3'>): Node<'vec4'> {
   return Fn((builder: NodeBuilder) => {
-    const backend = (builder as unknown as { renderer: { backend: object } }).renderer.backend;
+    const { backend, reversedDepthBuffer } = (builder as unknown as { renderer: { backend: object; reversedDepthBuffer: boolean } }).renderer;
     if (!('isWebGPUBackend' in backend)) return vec4(0);
+    // A copy of the depth must have the picture's own format: 32-bit float when depth is reversed
+    const drawnDepth = new DepthTexture(1, 1, reversedDepthBuffer ? FloatType : UnsignedIntType);
     const mirror = reflect(V.negate(), normalize(vec3(N.x.mul(0.5), N.y, N.z.mul(0.5))));
     const ray = normalize(vec3(mirror.x, max(mirror.y, float(0.015)), mirror.z)).toVar();
     const along = float(MIRROR_FIRST_M).toVar();
@@ -106,7 +114,7 @@ function bankReflection(N: Node<'vec3'>, V: Node<'vec3'>, wp: Node<'vec3'>): Nod
       If(at.x.lessThan(0).or(at.x.greaterThan(1)).or(at.y.lessThan(0)).or(at.y.greaterThan(1)), () => {
         Break();
       });
-      const sceneZ = perspectiveDepthToViewZ(viewportDepthTexture(at).r, cameraNear, cameraFar);
+      const sceneZ = perspectiveDepthToViewZ(copiedDepth(at, null, drawnDepth).r, cameraNear, cameraFar);
       const behind = sceneZ.sub(eye.z).toVar();
       If(behind.greaterThan(0).and(behind.lessThan(step.mul(1.6).add(0.8))), () => {
         met.assign(at);

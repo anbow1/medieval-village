@@ -5,6 +5,7 @@ import type {
   EraNumber,
   GoodId,
   ResourceMap,
+  SiegeGearKind,
   UnitTypeId,
   WatchtowerGarrisonUnitType,
 } from '../config.ts';
@@ -323,6 +324,28 @@ export interface RegimentEntity {
   volleyWaitS?: number;
   /** Seconds living soldiers have lagged far behind anchor (or across wall/water) out of combat. */
   strayS?: number;
+  /** Ladders or a siege tower the regiment brings along, and the seconds still needed to finish building it. */
+  siegeGear?: SiegeGearKind | null;
+  siegeGearLeftS?: number;
+  /** The gear it has set against a wall and is waiting to climb. */
+  escaladeId?: number | null;
+}
+
+/** Ladders or a siege tower standing against an enemy wall: a way over it for the side that raised it. */
+export interface EscaladeEntity {
+  readonly id: number;
+  readonly side: SideId;
+  readonly kind: SiegeGearKind;
+  readonly wallId: number;
+  /** The wall's middle at the crossing, and the way over it (from the attackers' side inwards). */
+  readonly x: number;
+  readonly z: number;
+  readonly yawRad: number;
+  hp: number;
+  readonly maxHp: number;
+  /** Seconds since it was brought up; it can be climbed once `raised`. */
+  raiseS: number;
+  raised: boolean;
 }
 
 export interface ProjectileEntity {
@@ -388,6 +411,7 @@ export interface AlertEvent {
     | 'regimentLost'
     | 'buildingLost'
     | 'wallBreached'
+    | 'wallScaled'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -620,6 +644,8 @@ export type SimCommand =
   | { readonly type: 'setHoldFire'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly holdFire: boolean }
   | { readonly type: 'setDismounted'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly dismounted: boolean }
   | { readonly type: 'setGunLimber'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly limbered: boolean }
+  | { readonly type: 'buildSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly gear: SiegeGearKind }
+  | { readonly type: 'dropSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[] }
   | { readonly type: 'cancelPlannedRoads'; readonly side: SideId }
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
   | { readonly type: 'upgradeTransport'; readonly side: SideId }
@@ -662,6 +688,8 @@ export interface SimWorldState {
   buildings: BuildingEntity[];
   walls: WallSegmentEntity[];
   gates: GateEntity[];
+  /** Ladders and siege towers at the walls (absent in older saves). */
+  escalades?: EscaladeEntity[];
   roads: RoadSegmentRecord[];
   trees: TreeEntity[];
   outcrops: OutcropEntity[];

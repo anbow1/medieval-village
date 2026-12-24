@@ -58,6 +58,7 @@ import { type YardSpot, yardSpots } from './yardSpots.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
+import { createSiegeGear } from './siegeGear.ts';
 import { liftDecal } from './decals.ts';
 
 export interface SimBuildingTemplate {
@@ -838,6 +839,8 @@ export function buildSimWorldRenderer(opts: {
   dynScafMesh.instanceMatrix.needsUpdate = true;
   scene.add(dynScafMesh);
   allMeshes.push(dynScafMesh);
+
+  const siegeGear = createSiegeGear(scene, (x, z) => terrain.heightAt(x, z));
 
   // 4. Pre-warmed 3-Layer Realistic Vineyards (ported from FPS/marchland vinesView.ts: oak trellises, alpha leaf cards & ripening grape bunches!)
   const vinePostGeo = buildVineTrellisPostsGeometry();
@@ -1831,6 +1834,8 @@ export function buildSimWorldRenderer(opts: {
       commitPool([dynWallRubbleMesh], rCount);
     }
 
+    siegeGear.sync(state);
+
     // 5. Felled Trees -> Stumps & Saplings (hide mature tree in world batch + render stump/sapling!)
     let stumpCount = 0;
     let saplingCount = 0;
@@ -1874,6 +1879,7 @@ export function buildSimWorldRenderer(opts: {
     floorOf,
     flagAt,
     dispose() {
+      siegeGear.dispose();
       for (const m of allMeshes) scene.remove(m);
       for (const sm of siteSlots) scene.remove(sm);
       for (const g of disposableGeos) g.dispose();

@@ -2,9 +2,11 @@
 // Implements Skirmish, Defence, 7-step Tutorial, and Campaign Missions 1–5 per docs/CAMPAIGN.md & BRIEF.md F20–F21.
 
 import {
+  AI_ESCALADE,
   BUILDING_DEFS,
   buildingsOverlapAtMaxLevel,
   CAMPAIGN,
+  DEFENCE_GEAR,
   DIFFICULTY_SETTINGS,
   ECONOMY,
   UNIT_DEFS,
@@ -13,6 +15,7 @@ import {
 } from '../config.ts';
 import { countAliveSoldiers, pushAlert, spawnRegiment } from './combat.ts';
 import { findKeep, spawnCitizen } from './economy.ts';
+import { canCarrySiegeGear } from './siege.ts';
 import type {
   BuildingEntity,
   CampaignCarryOver,
@@ -646,6 +649,16 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
             noUpkeep: true,
           }),
         );
+      }
+      // Against a walled town the wave brings ladders, later a siege tower
+      const walled = state.walls.filter((w) => w.side === 0 && !w.destroyed && w.hp > 0).length >= AI_ESCALADE.minWallSegments;
+      if (walled && sc.waveIndex >= DEFENCE_GEAR.laddersFromWave) {
+        let towers = sc.waveIndex >= DEFENCE_GEAR.towerFromWave ? 1 : 0;
+        for (const r of spawned) {
+          if (!canCarrySiegeGear(r) || UNIT_DEFS[r.unitType].ranged) continue;
+          r.siegeGear = towers-- > 0 ? 'tower' : 'ladders';
+          r.siegeGearLeftS = 0;
+        }
       }
       orderRegimentsTo(spawned, p0Keep.x, p0Keep.z, p0Keep.id);
       pushAlert(state, 0, 'waveIncoming', sx, sz, `Wave ${sc.waveIndex}/10`);

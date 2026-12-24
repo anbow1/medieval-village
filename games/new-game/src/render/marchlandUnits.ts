@@ -61,6 +61,8 @@ import { clusteredIndex } from './farGeometry.ts';
 import { dressFolk } from './folkClothes.ts';
 import type { YardSpot } from './yardSpots.ts';
 import { sendInstances, sendUsed } from './instancing.ts';
+import { WALL_WALK_M } from './siegeGear.ts';
+import { escaladeLiftM } from '../sim/siege.ts';
 import { ViewCull } from './viewCull.ts';
 
 interface ClipSpec {
@@ -2346,11 +2348,13 @@ export async function buildMarchlandUnits(
         reg.unitType === 'dragoons' && reg.dismounted && unitPools.has('musketeers') ? 'musketeers' : reg.unitType;
       const pool = unitPools.get(visualUnitType);
       if (!pool) continue;
+      const escalades = reg.siegeGear || !state.escalades?.length ? null : state.escalades;
       for (const s of reg.soldiers) {
         const deadS = s.deadS ?? 0;
         if (!s.alive && deadS >= BODY_SECONDS) continue;
 
         let y = heightAt(s.x, s.z);
+        if (escalades) y += escaladeLiftM(escalades, reg.side, s.x, s.z, WALL_WALK_M);
         let fall = 0;
         if (!s.alive) {
           if (pool.deaths.length === 0) fall = Math.min(1, deadS / FALL_S) * (Math.PI * 0.5);

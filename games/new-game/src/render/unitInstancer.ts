@@ -56,6 +56,8 @@ import {
 } from 'three/tsl';
 import { QUALITY_PRESETS, UNIT_DEFS, type QualityPreset } from '../config.ts';
 import { selectLodLevel, UNIT_LOD_THRESHOLDS, type LodLevel, type LodThresholds } from '../sim/lodMath.ts';
+import { escaladeLiftM } from '../sim/siege.ts';
+import { WALL_WALK_M } from './siegeGear.ts';
 import type { SimWorldState } from '../sim/types.ts';
 import type { AssetLoader, ByteProgressTracker } from './assetLoader.ts';
 import { SHADOW_ONLY_LAYER } from './lighting.ts';
@@ -738,7 +740,7 @@ export async function buildUnitInstancer(
 
       for (const s of reg.soldiers) {
         if (!s.alive) continue;
-        const groundY = heightAt(s.x, s.z);
+        const groundY = heightAt(s.x, s.z) + (state.escalades?.length ? escaladeLiftM(state.escalades, reg.side, s.x, s.z, WALL_WALK_M) : 0);
         if (isSiege) {
           // Place two visible gunners flanking each cannon/mortar piece
           const rx = Math.cos(s.yawRad);

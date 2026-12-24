@@ -1490,6 +1490,53 @@ export const COMBAT = {
   },
 } as const;
 
+/** Ladders and siege towers, carried by foot regiments to an enemy wall. */
+export type SiegeGearKind = 'ladders' | 'tower';
+
+export const SIEGE_GEAR = {
+  ladders: {
+    cost: { timber: 14 } as ResourceMap,
+    keepLevel: 1,
+    /** Seconds the regiment stands knocking it together, and raising it at the wall. */
+    buildS: 10,
+    raiseS: 5,
+    hp: 220,
+    /** March speed of the regiment carrying it, and of men going over the wall by it. */
+    carrySpeedMul: 0.88,
+    climbSpeedMul: 0.34,
+    /** Damage per second while a defending regiment works at it with nobody holding the wall-foot. */
+    pushedOffPerS: 34,
+  },
+  tower: {
+    cost: { timber: 40, planks: 12, leatherArmour: 4 } as ResourceMap,
+    keepLevel: 2,
+    buildS: 40,
+    raiseS: 8,
+    hp: 1100,
+    carrySpeedMul: 0.45,
+    climbSpeedMul: 0.68,
+    pushedOffPerS: 22,
+  },
+  /** Width of the way over the wall (half, m) and how far it reaches to either side of the wall (m). */
+  halfWidthM: 2.1,
+  reachM: 3.8,
+  /** How near to the wall the gear is set up (m), and how near defenders must be to throw it down (m). */
+  plantM: 5.4,
+  defendM: 7.5,
+  /** Men on the rungs fight badly, and fall when the ladder goes. */
+  climbAttackPenalty: 3,
+  climbDefencePenalty: 2,
+  fallDamage: 16,
+  /** Where the regiment goes once over (m behind the wall). */
+  beyondM: 11,
+} as const;
+
+/** When the computer brings ladders and towers: how much wall is worth it, how many it builds, the timber it keeps back. */
+export const AI_ESCALADE = { minWallSegments: 8, towerWallSegments: 16, maxGear: 3, keepTimber: 25 } as const;
+
+/** The enemy waves of Defence bring ladders against a walled town from this wave on, and a siege tower from the later one. */
+export const DEFENCE_GEAR = { laddersFromWave: 2, towerFromWave: 6 } as const;
+
 export const CAMPAIGN = {
   /** Carry-over limits between missions (docs/CAMPAIGN.md §2 & §6). */
   maxCarryOverRegiments: 8,

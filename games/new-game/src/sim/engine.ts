@@ -24,6 +24,7 @@ import { countPopulation, spawnCitizen, stepEconomy } from './economy.ts';
 import { buildMapLayout, type BuildingKind, type MapLayoutSpec } from './maps.ts';
 import { applyMissionSetup, createInitialTutorialSteps, stepScenario } from './modes.ts';
 import { NavGrid } from './pathing.ts';
+import { walkerOf } from './siege.ts';
 import { TerrainField } from './terrain.ts';
 import { ForestGrid } from './trees.ts';
 import type {
@@ -569,6 +570,7 @@ export class SimEngine {
       this.state.walls,
       this.state.gates,
       (x, z) => this.forest.isForestAt(x, z),
+      this.state.escalades ?? [],
     );
     if (invalidatePaths) {
       // Only invalidate paths that actually cross a newly blocked cell so placing a wall does not trigger an A* storm!
@@ -578,7 +580,7 @@ export class SimEngine {
         }
       }
       for (const reg of this.state.regiments) {
-        if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, reg.side))) {
+        if (reg.path.length > 0 && reg.path.some((p) => !this.nav.isWalkableAt(p.x, p.z, walkerOf(reg)))) {
           reg.path = [];
         }
       }

@@ -17,6 +17,7 @@ import {
   MEDIEVAL_MAX_LEVEL,
   pointNearBuildingFootprintL5,
   REINFORCE,
+  SIEGE_GEAR,
   TRANSPORT_LEVELS,
   UNIT_DEFS,
   type BuildingTypeId,
@@ -36,6 +37,7 @@ import {
 } from './combat.ts';
 import { computeBuildingStripTransform, distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
 import type { NavGrid } from './pathing.ts';
+import { canCarrySiegeGear } from './siege.ts';
 import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, pruneDisconnectedTracks } from './streetNet.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -937,6 +939,7 @@ export function executeCommand(
             reg.ranks = Math.max(1, Math.ceil(Math.max(1, countAliveSoldiers(reg)) / reg.width));
           }
           reg.order = resolvedOrder;
+          reg.escaladeId = null;
           reg.orderQueue = [];
           reg.path = [];
           reg.paceCapMs = 0;
@@ -1284,6 +1287,38 @@ export function executeCommand(
         updated++;
       }
       return { ok: updated > 0, reason: updated > 0 ? 'ok' : 'notThisUnit' };
+    }
+
+    case 'buildSiegeGear': {
+      const spec = SIEGE_GEAR[cmd.gear];
+      if ((findKeep(state, cmd.side)?.level ?? 0) < spec.keepLevel) return { ok: false, reason: 'needsKeepLevel' };
+      let started = 0;
+      let reason = 'notThisUnit';
+      for (const rId of cmd.regimentIds) {
+        const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+        if (!reg || reg.routing || reg.siegeGear || !canCarrySiegeGear(reg)) continue;
+        if (!hasResources(sideState.stock, spec.cost)) {
+          reason = 'insufficientResources';
+          break;
+        }
+        spendAllResources(sideState.stock, spec.cost);
+        reg.siegeGear = cmd.gear;
+        reg.siegeGearLeftS = spec.buildS;
+        started++;
+      }
+      return { ok: started > 0, reason: started > 0 ? 'ok' : reason };
+    }
+
+    case 'dropSiegeGear': {
+      let dropped = 0;
+      for (const rId of cmd.regimentIds) {
+        const reg = state.regiments.find((r) => r.id === rId && r.side === cmd.side);
+        if (!reg?.siegeGear) continue;
+        reg.siegeGear = null;
+        reg.siegeGearLeftS = 0;
+        dropped++;
+      }
+      return { ok: dropped > 0, reason: dropped > 0 ? 'ok' : 'notThisUnit' };
     }
 
     case 'cancelPlannedRoads': {
