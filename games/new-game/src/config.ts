@@ -1531,6 +1531,43 @@ export const SIEGE_GEAR = {
   beyondM: 11,
 } as const;
 
+/** Fires in the town (sim/fire.ts). Heat runs from 0 to 1. */
+export const FIRE = {
+  startHeat: 0.16,
+  /** From a spark to full blaze in about 70 s if nobody comes. */
+  growPerS: 0.012,
+  /** Share of the building eaten each second at full heat. */
+  burnPerS: 0.011,
+  stopsWorkFrom: 0.2,
+  spreadsFrom: 0.55,
+  spreadGapM: 3.5,
+  spreadPerS: 0.03,
+  /** Each of the townsfolk at the fire takes this much heat off it, more with a well at hand. */
+  dousePerS: 0.0065,
+  maxHelpers: 7,
+  helpWithinM: 60,
+  wellM: 45,
+  wellMul: 1.6,
+  /** A downpour alone puts a fire out in under a minute. */
+  rainPerS: 0.03,
+  igniteBy: { arrow: 0.012, bolt: 0.004, cannonball: 0.05, mortar: 0.22, musketball: 0 },
+  torchPerBlow: 0.0045,
+  neverBurns: ['keep', 'well', 'quarry', 'gate', 'ruin'] as readonly string[],
+  stone: ['chapel', 'cathedral', 'watchtower', 'townHall', 'ironMine'] as readonly string[],
+  stoneMul: 0.4,
+} as const;
+
+/** Mending: buildings by the builders for a share of their cost, walls and gates by masons for stone. */
+export const REPAIR = {
+  costShare: 0.4,
+  /** One pair of hands takes this long from ruin to whole. */
+  builderS: 75,
+  wallHpPerS: 9,
+  wallsAtOnce: 4,
+  stonePerWallHp: 0.006,
+  safeM: 40,
+} as const;
+
 /** When the computer brings ladders and towers: how much wall is worth it, how many it builds, the timber it keeps back. */
 export const AI_ESCALADE = { minWallSegments: 8, towerWallSegments: 16, maxGear: 3, keepTimber: 25 } as const;
 

@@ -23,6 +23,7 @@ import {
 import { countAliveSoldiers, nextSimRand } from './combat.ts';
 import { executeCommand, hasResources, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, eraOfKeepLevel, findKeep } from './economy.ts';
+import { canRepair } from './fire.ts';
 import type { NavGrid } from './pathing.ts';
 import { canCarrySiegeGear } from './siege.ts';
 import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, planIntersectionStreet } from './streetNet.ts';
@@ -502,6 +503,12 @@ export function stepAiForSide(
         executeCommand(state, { type: 'marketTrade', side, good: buyGood, action: 'buy' }, terrain, nav, forest, onNavDirty);
       }
     }
+  }
+
+  // 0a. Mend what the last attack left standing, once it is over and there is timber to spare
+  if ((stock.timber ?? 0) >= AI_ESCALADE.keepTimber && state.buildings.some((b) => b.side === side && !b.repairing && canRepair(b) && b.hp < b.maxHp * 0.85)) {
+    const threatened = state.regiments.some((r) => r.side !== side && !r.routing && Math.hypot(r.x - keep.x, r.z - keep.z) < 90 && countAliveSoldiers(r) > 0);
+    if (!threatened) executeCommand(state, { type: 'repair', side, buildingId: null, on: true }, terrain, nav, forest, onNavDirty);
   }
 
   // 0b. Defensive front wall & flexible gate placement across enemy approach once Keep >= L2 & stone >= 42 (Marchland 4c615af)

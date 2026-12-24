@@ -9,6 +9,7 @@ import {
   CART_SPACING,
   ECONOMY,
   EQUIPMENT_GOODS,
+  FIRE,
   FOOD_GOODS,
   FOOD_RATIONS_PER_UNIT,
   GOOD_TO_WORKSHOP,
@@ -21,6 +22,7 @@ import {
   type GoodId,
   type ResourceMap,
 } from '../config.ts';
+import { isBurning, stepFiresAndRepairs, wantsHands } from './fire.ts';
 import { buildingSolidRadiusM, type NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -294,7 +296,7 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
   distributeQueuedEquipmentOrders(state, side);
   const citizens = state.citizens.filter((c) => c.side === side && c.role !== 'recruit');
   const activeSites = state.buildings.filter(
-    (b) => b.side === side && b.hp > 0 && (b.buildProgress < 1 || b.upgradingToLevel !== null),
+    (b) => b.side === side && b.hp > 0 && !isBurning(b) && (b.buildProgress < 1 || b.upgradingToLevel !== null || wantsHands(b)),
   );
   const workshops = state.buildings.filter(
     (b) =>
@@ -316,8 +318,23 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
   const usedCitizenIds = new Set<number>();
   let workerCount = 0;
 
+  // A house on fire comes first: whoever is near drops his work and runs there
+  for (const b of state.buildings) {
+    if (b.side !== side || b.hp <= 0 || !isBurning(b)) continue;
+    const near = citizens
+      .filter((c) => !usedCitizenIds.has(c.id) && !c.fleeing && !c.carryJob?.pickedUp && Math.hypot(c.x - b.x, c.z - b.z) < FIRE.helpWithinM)
+      .sort((a, c) => Math.hypot(a.x - b.x, a.z - b.z) - Math.hypot(c.x - b.x, c.z - b.z) || a.id - c.id)
+      .slice(0, FIRE.maxHelpers);
+    for (const c of near) {
+      c.role = 'builder';
+      c.assignedBuildingId = b.id;
+      c.carryJob = null;
+      usedCitizenIds.add(c.id);
+    }
+  }
+
   for (const c of citizens) {
-    if (c.role === 'worker' && c.assignedBuildingId !== null && workerCount < maxWorkers) {
+    if (c.role === 'worker' && !usedCitizenIds.has(c.id) && c.assignedBuildingId !== null && workerCount < maxWorkers) {
       const shop = workshops.find((w) => w.id === c.assignedBuildingId);
       if (shop && !assignedShopIds.has(shop.id)) {
         assignedShopIds.add(shop.id);
@@ -795,7 +812,7 @@ export function stepEconomy(
   nav: NavGrid,
   forest: ForestGrid,
   aiProdMul: number,
-): { forestChanged: boolean } {
+): { forestChanged: boolean; burntDown: boolean } {
   // 1. 1-second automatic role allocation across all active sides + expired tree reservation sweep
   state.roleAllocTimerS += dtS;
   if (state.roleAllocTimerS >= 1.0) {
@@ -935,7 +952,7 @@ export function stepEconomy(
     // Builder walking to & building construction/upgrade site
     if (c.role === 'builder' && c.assignedBuildingId !== null) {
       const site = buildingById.get(c.assignedBuildingId);
-      if (!site || site.hp <= 0 || (site.buildProgress >= 1 && site.upgradingToLevel === null)) {
+      if (!site || site.hp <= 0 || (site.buildProgress >= 1 && site.upgradingToLevel === null && !wantsHands(site))) {
         c.role = 'carrier';
         c.assignedBuildingId = null;
         c.workPhase = 'atShop';
@@ -1402,6 +1419,8 @@ export function stepEconomy(
     }
   }
 
+  const burntDown = stepFiresAndRepairs(state, dtS, buildersAtSite);
+
   // 4. Step buildings (construction, upgrades, recipes, farms, vineyards, houses, tax, food, wine)
   for (const b of state.buildings) {
     if (b.hp <= 0) continue;
@@ -1410,6 +1429,10 @@ export function stepEconomy(
 
     if (b.type === 'ruin') {
       b.status = 'ruin';
+      continue;
+    }
+    if ((b.fire ?? 0) >= FIRE.stopsWorkFrom) {
+      b.status = 'burning';
       continue;
     }
 
@@ -1810,7 +1833,7 @@ export function stepEconomy(
     }
   }
 
-  return { forestChanged };
+  return { forestChanged, burntDown };
 }
 
 /** Computes live 2-minute production rates and net balances (/min) for the HUD Production tab. */

@@ -6,6 +6,7 @@ import {
   BUILDING_DEFS,
   COMBAT,
   ECONOMY,
+  FIRE,
   GREAT,
   GUNS,
   SHATTER,
@@ -20,7 +21,9 @@ import {
   type UnitDef,
   type UnitTypeId,
 } from '../config.ts';
+import { pushAlert } from './alerts.ts';
 import { consumeRationsFromStock, findKeep, getChapelMoraleBonus, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
+import { igniteAt } from './fire.ts';
 import type { NavGrid } from './pathing.ts';
 import {
   beyondEscalade,
@@ -460,28 +463,7 @@ export function classifyAttackArc(
   return 'flank';
 }
 
-export function pushAlert(
-  state: SimWorldState,
-  side: SideId,
-  kind: SimWorldState['alerts'][number]['kind'],
-  x: number,
-  z: number,
-  detail: string,
-): void {
-  // Throttle duplicate alerts of the same kind within 20 s
-  const recent = state.alerts.find((a) => a.side === side && a.kind === kind && state.timeS - a.timeS < 20);
-  if (recent) return;
-  state.alerts.push({
-    id: state.nextAlertId++,
-    timeS: state.timeS,
-    side,
-    kind,
-    x,
-    z,
-    detail,
-  });
-  if (state.alerts.length > 24) state.alerts.shift();
-}
+export { pushAlert };
 
 function applyDamageToRegiment(
   state: SimWorldState,
@@ -938,6 +920,7 @@ function stepProjectiles(state: SimWorldState, dtS: number, nav: NavGrid): boole
         const heavyOnKeep = b.type === 'keep' && (p.kind === 'cannonball' || p.kind === 'mortar');
         const bldDmg = p.buildingDamage * (heavyOnKeep ? GUNS.keepFactor : 1);
         b.hp = Math.max(0, b.hp - bldDmg);
+        igniteAt(state, b, FIRE.igniteBy[p.kind], p.id);
         if (b.hp <= 0) {
           state.sides[b.side].buildingsLost++;
           pushAlert(state, b.side, 'buildingLost', b.x, b.z, b.type);
@@ -1814,6 +1797,7 @@ export function stepCombat(
           const bDmg = Math.max(1.5, def.meleeDamage * 0.45);
           if (siegeTargetBuilding && !siegeTargetBuilding.indestructible) {
             siegeTargetBuilding.hp = Math.max(0, siegeTargetBuilding.hp - bDmg);
+            igniteAt(state, siegeTargetBuilding, FIRE.torchPerBlow, s.slotIndex);
             if (siegeTargetBuilding.hp <= 0) {
               state.sides[siegeTargetBuilding.side].buildingsLost++;
               pushAlert(state, siegeTargetBuilding.side, 'buildingLost', siegeTargetBuilding.x, siegeTargetBuilding.z, siegeTargetBuilding.type);

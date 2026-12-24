@@ -614,8 +614,8 @@ export class SimEngine {
     this.state.timeS += dtS;
 
     const aiProdMul = getAiProductionMultiplier(this.state.scenario.difficulty);
-    const { forestChanged } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);
-    if (forestChanged) this.navDirty = true;
+    const { forestChanged, burntDown } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);
+    if (forestChanged || burntDown) this.navDirty = true;
 
     const { navDirty: combatNavDirty } = stepCombat(this.state, dtS, this.terrain, this.nav);
     if (combatNavDirty) this.navDirty = true;

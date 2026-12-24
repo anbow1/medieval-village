@@ -58,6 +58,7 @@ import { type YardSpot, yardSpots } from './yardSpots.ts';
 import type { PhysicalSkyUniforms } from './sky.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { markStaticInstances } from './instancing.ts';
+import { createFireView } from './fireView.ts';
 import { createSiegeGear } from './siegeGear.ts';
 import { liftDecal } from './decals.ts';
 
@@ -1089,6 +1090,22 @@ export function buildSimWorldRenderer(opts: {
   const floorOf = (b: BuildingEntity): number => seatOf(b).y;
   const scaleOf = (b: BuildingEntity): number => buildingModelOf(hasPool, b).scale;
 
+  const fireBox = new Box3();
+  const fires = createFireView(
+    scene,
+    (b) => {
+      const { key, scale } = buildingModelOf(hasPool, b);
+      const geo = key
+        ? marchlandLevelPools.get(key)?.near
+        : dynamicBuildingPools.get(BUILDING_DEFS[b.type].modelKind)?.meshes[0]?.geometry;
+      const r = BUILDING_DEFS[b.type].radiusM * 0.6;
+      if (!geo) return fireBox.set(new Vector3(-r, 0, -r), new Vector3(r, 5, r));
+      const box = wallsOf(geo);
+      return fireBox.set(box.min.clone().multiplyScalar(scale), box.max.clone().multiplyScalar(scale));
+    },
+    floorOf,
+  );
+
   /** When each building last had someone at home or at work (the game's clock). */
   const busyAtS = new Map<number, number>();
   const smoking = new Set<number>();
@@ -1835,6 +1852,7 @@ export function buildSimWorldRenderer(opts: {
     }
 
     siegeGear.sync(state);
+    fires.sync(state);
 
     // 5. Felled Trees -> Stumps & Saplings (hide mature tree in world batch + render stump/sapling!)
     let stumpCount = 0;
@@ -1880,6 +1898,7 @@ export function buildSimWorldRenderer(opts: {
     flagAt,
     dispose() {
       siegeGear.dispose();
+      fires.dispose();
       for (const m of allMeshes) scene.remove(m);
       for (const sm of siteSlots) scene.remove(sm);
       for (const g of disposableGeos) g.dispose();

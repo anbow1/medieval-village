@@ -33,6 +33,7 @@ import { countAliveSoldiers, countSideArmyMen, getArmyCap } from '../sim/combat.
 import { hasResources, inspectBuildingUpgrade, inspectRegimentReinforce, inspectTransportUpgrade } from '../sim/commands.ts';
 import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
 import { ALL_MAP_IDS } from '../sim/maps.ts';
+import { canRepair, damagedWalls, repairCost } from '../sim/fire.ts';
 import { canCarrySiegeGear } from '../sim/siege.ts';
 import type { TerrainField, MapLayoutId } from '../sim/terrain.ts';
 import type {
@@ -2935,7 +2936,11 @@ export class GameHud {
                 : String(b.pendingOrders ?? 0);
       const rallyKey = b.rallyPoint ? `${Math.round(b.rallyPoint.x)},${Math.round(b.rallyPoint.z)}` : '';
       const isRallyTool = this.activeTool?.kind === 'rallyPoint' && this.activeTool.buildingId === b.id;
-      const bldSig = `b:${b.id}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${rallyKey}:${isRallyTool}:${this.lang}`;
+      const damagedBlds = b.type === 'keep' ? state.buildings.filter((x) => x.side === 0 && canRepair(x)) : [];
+      const damagedCount = b.type === 'keep' ? damagedBlds.length + damagedWalls(state, 0).length : 0;
+      const allRepairing = damagedCount > 0 && damagedBlds.every((x) => x.repairing) && (state.sides[0].repairWalls === true || damagedWalls(state, 0).length === 0);
+      const repairSig = `${canRepair(b)}:${b.repairing ?? false}:${damagedCount}:${allRepairing}:${canRepair(b) ? Math.ceil((b.hp / b.maxHp) * 12) : 0}`;
+      const bldSig = `b:${b.id}:${repairSig}:${b.type}:${b.level}:${b.upgradingToLevel}:${b.paused}:${b.buildProgress < 1}:${uCheck.canUpgrade}:${uCheck.reason}:${missingSig}:${equipSig}:${rallyKey}:${isRallyTool}:${this.lang}`;
 
       if (!force && bldSig === this.lastInspectorSig) {
         const existingHead = this.inspectorEl.querySelector('.insp-head');
@@ -2991,6 +2996,30 @@ export class GameHud {
             upgradeNoteWarn = true;
           }
         } else {
+          // Mending what was damaged: this building, or from the Keep everything with the walls
+          if (canRepair(b) || b.repairing) {
+            const rb = document.createElement('button');
+            rb.className = `insp-btn ${b.repairing ? 'active' : 'btn-primary'}`;
+            rb.textContent = b.repairing ? `🔨 ${s.repairStopBtn}` : `🔨 ${s.repairBtn} (${formatGoodList(repairCost(b))})`;
+            rb.title = s.repairHint;
+            rb.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'repair', side: 0, buildingId: b.id, on: !b.repairing });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(rb);
+          }
+          if (b.type === 'keep' && damagedCount > 0) {
+            const ab = document.createElement('button');
+            ab.className = `insp-btn ${allRepairing ? 'active' : 'btn-primary'}`;
+            ab.textContent = `🔨 ${allRepairing ? s.repairStopBtn : s.repairAllBtn} (${damagedCount})`;
+            ab.title = s.repairHint;
+            ab.addEventListener('click', () => {
+              this.cb.onExecute({ type: 'repair', side: 0, buildingId: null, on: !allRepairing });
+              this.refreshInspector(true);
+            });
+            actRow.appendChild(ab);
+          }
+
           if (def.maxLevel > 1 && uCheck.targetLevel !== null && uCheck.reason !== 'alreadyUpgrading') {
             const costStr = formatGoodList(uCheck.cost);
             const up = document.createElement('button');

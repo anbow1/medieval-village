@@ -140,6 +140,10 @@ export interface Strings {
   readonly moraleLabel: string;
   readonly fatigueLabel: string;
   readonly ammoLabel: string;
+  readonly repairBtn: string;
+  readonly repairAllBtn: string;
+  readonly repairStopBtn: string;
+  readonly repairHint: string;
   readonly siegeGear: Record<SiegeGearKind, { readonly icon: string; readonly name: string }>;
   readonly siegeGearHint: string;
   readonly siegeGearDropHint: string;
@@ -380,12 +384,17 @@ const EN: Strings = {
     noInput: 'Needs Input',
     yardFull: 'Yard Full',
     idle: 'Idle',
+    burning: 'On fire!',
     ruin: 'Ruin',
   },
 
   moraleLabel: 'Morale',
   fatigueLabel: 'Fatigue',
   ammoLabel: 'Powder',
+  repairBtn: 'Repair',
+  repairAllBtn: 'Repair everything',
+  repairStopBtn: 'Stop repairs',
+  repairHint: 'Builders mend it for a share of its cost. Walls need stone and no enemy near.',
   siegeGear: { ladders: { icon: '🪜', name: 'Ladders' }, tower: { icon: '🏰', name: 'Siege tower' } },
   siegeGearHint: 'Then order an attack on the enemy wall: the regiment sets it up and goes over. Horse and guns cannot follow.',
   siegeGearDropHint: 'Tap to leave it behind.',
@@ -398,6 +407,7 @@ const EN: Strings = {
     buildingLost: 'Building lost',
     wallBreached: 'The wall is breached',
     wallScaled: 'Enemy climbing the wall',
+    fire: 'Fire',
     yardFull: 'Yard is full',
     pointCaptured: 'Point captured',
     tributePaid: 'Tribute paid',
@@ -823,12 +833,17 @@ const PL: Strings = {
     noInput: 'Brak surowców',
     yardFull: 'Pełny plac',
     idle: 'Bezczynny',
+    burning: 'Płonie!',
     ruin: 'Ruina',
   },
 
   moraleLabel: 'Morale',
   fatigueLabel: 'Zmęczenie',
   ammoLabel: 'Proch',
+  repairBtn: 'Napraw',
+  repairAllBtn: 'Napraw wszystko',
+  repairStopBtn: 'Przerwij naprawę',
+  repairHint: 'Budowniczowie naprawiają za część kosztu budowy. Mury wymagają kamienia i spokoju od wroga.',
   siegeGear: { ladders: { icon: '🪜', name: 'Drabiny' }, tower: { icon: '🏰', name: 'Wieża oblężnicza' } },
   siegeGearHint: 'Potem rozkaż atak na mur wroga: pułk przystawi sprzęt i przejdzie górą. Konnica i działa tamtędy nie przejdą.',
   siegeGearDropHint: 'Dotknij, aby porzucić.',
@@ -841,6 +856,7 @@ const PL: Strings = {
     buildingLost: 'Utracony budynek',
     wallBreached: 'Wyłom w murze',
     wallScaled: 'Wróg wchodzi na mur',
+    fire: 'Pożar',
     yardFull: 'Pełny skład',
     pointCaptured: 'Punkt zdobyty',
     tributePaid: 'Danina zapłacona',

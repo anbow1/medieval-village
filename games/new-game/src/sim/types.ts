@@ -112,6 +112,7 @@ export type BuildingStatus =
   | 'noInput'
   | 'yardFull'
   | 'idle'
+  | 'burning'
   | 'ruin';
 
 export interface BuildingEntity {
@@ -164,6 +165,9 @@ export interface BuildingEntity {
   garrisonCount: number;
   /** Optional rally point for newly recruited regiments (Keep, Barracks, Gun Foundry, Stable). */
   rallyPoint?: { readonly x: number; readonly z: number } | null;
+  /** How fiercely it burns, 0..1 (sim/fire.ts), and whether the townsfolk are to mend it. */
+  fire?: number;
+  repairing?: boolean;
   /** Mission 5 indestructible Fortress Donżon flag. */
   indestructible?: boolean;
   /** True if this building is the Fortress Donżon visual override. */
@@ -412,6 +416,7 @@ export interface AlertEvent {
     | 'buildingLost'
     | 'wallBreached'
     | 'wallScaled'
+    | 'fire'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -465,6 +470,8 @@ export interface SideState {
   readonly side: SideId;
   /** True on 3-lord maps once this side's Keep has fallen and its town is knocked out of the match. */
   absent?: boolean;
+  /** Masons are to mend the walls (sim/fire.ts); ends by itself when all is whole. */
+  repairWalls?: boolean;
   /** Shared town warehouse (Keep + all completed Storehouses). */
   stock: Record<GoodId, number>;
   /** Rolling 2-minute production/consumption ledger (sampled every 10 s). */
@@ -646,6 +653,8 @@ export type SimCommand =
   | { readonly type: 'setGunLimber'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly limbered: boolean }
   | { readonly type: 'buildSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly gear: SiegeGearKind }
   | { readonly type: 'dropSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[] }
+  /** Mend a building, or everything damaged with the walls (`buildingId: null`); `on: false` stops it. */
+  | { readonly type: 'repair'; readonly side: SideId; readonly buildingId: number | null; readonly on: boolean }
   | { readonly type: 'cancelPlannedRoads'; readonly side: SideId }
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
   | { readonly type: 'upgradeTransport'; readonly side: SideId }

@@ -36,6 +36,7 @@ import {
   spawnRegiment,
 } from './combat.ts';
 import { computeBuildingStripTransform, distributeQueuedEquipmentOrders, findKeep, getMarketTradeMultipliers } from './economy.ts';
+import { canRepair, damagedWalls } from './fire.ts';
 import type { NavGrid } from './pathing.ts';
 import { canCarrySiegeGear } from './siege.ts';
 import { buildDirtTrackForBuilding, isOutlyingTrackBuilding, pruneDisconnectedTracks } from './streetNet.ts';
@@ -1307,6 +1308,21 @@ export function executeCommand(
         started++;
       }
       return { ok: started > 0, reason: started > 0 ? 'ok' : reason };
+    }
+
+    case 'repair': {
+      let n = 0;
+      for (const b of state.buildings) {
+        if (b.side !== cmd.side || (cmd.buildingId !== null && b.id !== cmd.buildingId)) continue;
+        if (cmd.on ? !canRepair(b) : !b.repairing) continue;
+        b.repairing = cmd.on;
+        n++;
+      }
+      if (cmd.buildingId === null && (cmd.on ? damagedWalls(state, cmd.side).length > 0 : sideState.repairWalls)) {
+        sideState.repairWalls = cmd.on;
+        n++;
+      }
+      return { ok: n > 0, reason: n > 0 ? 'ok' : 'nothingDamaged' };
     }
 
     case 'dropSiegeGear': {
