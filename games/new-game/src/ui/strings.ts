@@ -70,6 +70,12 @@ export interface Strings {
   readonly personalityNames: Record<AiPersonality, string>;
   readonly startAgeLabel: string;
   readonly fastAgesLabel: string;
+  readonly weatherLabel: string;
+  readonly weatherHint: string;
+  readonly rainNow: string;
+  readonly mudNow: string;
+  readonly rainBegins: string;
+  readonly rainEnds: string;
   readonly pointsVictoryLabel: string;
   readonly pointsVictoryHint: (minutes: number) => string;
   readonly pointsMine: string;
@@ -314,6 +320,12 @@ const EN: Strings = {
   },
   startAgeLabel: 'Starting Age',
   fastAgesLabel: 'Fast Ages (-35% Era cost & time)',
+  weatherLabel: 'Weather',
+  weatherHint: 'Rain: muskets misfire and load slowly, bows aim worse, fires die down. Mud: cavalry, guns and carts are slow off the streets and tracks, and cavalry charges are weaker.',
+  rainNow: 'Rain',
+  mudNow: 'Mud',
+  rainBegins: 'It begins to rain: muskets misfire, the ground turns to mud',
+  rainEnds: 'The rain is over; the ground will dry soon',
   pointsVictoryLabel: 'Victory by points',
   pointsVictoryHint: (m) => `Hold most of the capture points (mine, quarry, village) for ${m} minutes and you win. The clock stops while an enemy is taking one.`,
   pointsMine: 'You',
@@ -785,6 +797,12 @@ const PL: Strings = {
   },
   startAgeLabel: 'Epoka startowa',
   fastAgesLabel: 'Szybkie epoki (-35% kosztu i czasu)',
+  weatherLabel: 'Pogoda',
+  weatherHint: 'Deszcz: muszkiety zawodzą i wolniej się ładują, łuki gorzej celują, pożary gasną. Błoto: konnica, działa i wozy zwalniają poza ulicami i drogami, a szarże są słabsze.',
+  rainNow: 'Deszcz',
+  mudNow: 'Błoto',
+  rainBegins: 'Zaczyna padać: muszkiety zawodzą, ziemia zmienia się w błoto',
+  rainEnds: 'Deszcz ustał, ziemia wkrótce wyschnie',
   pointsVictoryLabel: 'Zwycięstwo przez punkty',
   pointsVictoryHint: (m) => `Utrzymaj większość punktów (kopalnia, kamieniołom, wieś) przez ${m} minut, a wygrasz. Zegar stoi, gdy wróg któryś zajmuje.`,
   pointsMine: 'Ty',

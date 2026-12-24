@@ -75,6 +75,9 @@ export function createPhysicalSkyUniforms() {
     uSkyRadiance: perFrame(uniform(0.14)),
     uContactShadowGain: perFrame(uniform(0.4)),
     uWaterTimeS: perFrame(uniform(0.0)),
+    /** How hard it rains and how wet the ground is, 0..1. */
+    uRain: perFrame(uniform(0.0)),
+    uWet: perFrame(uniform(0.0)),
   };
 }
 
@@ -89,6 +92,30 @@ export interface SkyPresetParams {
   readonly config: LightingPresetConfig;
   readonly preExposure: number;
   readonly sunDirection: Vector3;
+}
+
+/**
+ * Draws rain clouds over the preset `updatePhysicalSkyUniforms` has just set: grey from zenith to horizon, no sun disc,
+ * a closed deck, nearer haze. Call it only on fresh preset values; it changes them in place.
+ */
+export function cloudOver(u: PhysicalSkyUniforms, rain: number): void {
+  const grey = (c: Color, tint: readonly [number, number, number], keep: number): void => {
+    const lum = (c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722) * keep;
+    c.setRGB(c.r + (lum * tint[0] - c.r) * rain, c.g + (lum * tint[1] - c.g) * rain, c.b + (lum * tint[2] - c.b) * rain);
+  };
+  grey(u.uZenithColor.value, [0.94, 1.0, 1.12], 0.95);
+  grey(u.uHorizonColor.value, [0.95, 1.0, 1.08], 0.62);
+  grey(u.uAntiSolarHorizon.value, [0.95, 1.0, 1.08], 0.62);
+  grey(u.uCloudSunColor.value, [0.96, 1.0, 1.07], 0.42);
+  grey(u.uCloudShadeColor.value, [0.96, 1.0, 1.08], 0.62);
+  grey(u.uGroundBounceColor.value, [1.0, 1.0, 0.9], 0.45);
+  u.uSunGlowColor.value.multiplyScalar(1 - 0.9 * rain);
+  u.uSunDiskGain.value *= 1 - rain;
+  u.uMieStrength.value *= 1 - 0.7 * rain;
+  u.uCloudCoverage.value += (0.92 - u.uCloudCoverage.value) * rain;
+  u.uCloudSoftness.value += (0.78 - u.uCloudSoftness.value) * rain;
+  u.uFogDensity.value *= 1 + 1.3 * rain;
+  u.uContactShadowGain.value *= 1 - 0.35 * rain;
 }
 
 /**

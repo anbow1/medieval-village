@@ -67,6 +67,7 @@ export interface HudCallbacks {
     startAge?: EraNumber;
     fastAges?: boolean;
     pointsVictory?: boolean;
+    weather?: boolean;
     showcaseMode?: boolean;
   }) => void;
   readonly onResume: () => void;
@@ -294,6 +295,7 @@ export class GameHud {
   private selStartAge: EraNumber = 1;
   private selFastAges = false;
   private selPoints = true;
+  private selWeather = true;
   private selMission: CampaignMissionId = 1;
   private lastJumpSig = '';
 
@@ -1312,6 +1314,7 @@ export class GameHud {
       const [side, left] = al.detail.split(':').map(Number);
       return s.pointsLeadAlert(side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn, left ?? 0);
     }
+    if (al.kind === 'weather') return al.detail === 'rain' ? s.rainBegins : s.rainEnds;
     if (what === undefined) return al.detail || al.kind;
     const about =
       s.units[al.detail as UnitTypeId] ?? s.buildings[al.detail as BuildingTypeId] ?? s.siegeGear[al.detail as SiegeGearKind]?.name;
@@ -1918,6 +1921,14 @@ export class GameHud {
       span.className = 'obj-chip';
       span.textContent = `${s.mapNames[state.mapId]} · ${s.tributeCountdown(state.timeS)}`;
       this.objStripEl.appendChild(span);
+      const sky = state.weather;
+      if (sky && (sky.rain > 0.1 || sky.mud > 0.15)) {
+        const chip = document.createElement('span');
+        chip.className = 'obj-chip';
+        chip.textContent = sky.rain > 0.1 ? `🌧 ${s.rainNow}` : `🟤 ${s.mudNow}`;
+        chip.title = s.weatherHint;
+        this.objStripEl.appendChild(chip);
+      }
       // Who is on the way to win by the capture points, and how long is left
       if (sc.pointsVictory && sc.pointsHeldS) {
         for (const side of [0, 1, 2] as const) {
@@ -3579,7 +3590,15 @@ export class GameHud {
         this.selPoints = !this.selPoints;
         this.rebuildMenus();
       });
-      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn);
+      const weatherBtn = document.createElement('button');
+      weatherBtn.className = `btn ${this.selWeather ? 'btn-primary' : ''}`;
+      weatherBtn.textContent = `🌧 ${s.weatherLabel}: ${this.selWeather ? s.on : s.off}`;
+      weatherBtn.title = s.weatherHint;
+      weatherBtn.addEventListener('click', () => {
+        this.selWeather = !this.selWeather;
+        this.rebuildMenus();
+      });
+      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn, weatherBtn);
 
       const goRow = document.createElement('div');
       goRow.className = 'btn-row';
@@ -3602,6 +3621,7 @@ export class GameHud {
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
           pointsVictory: this.selPoints,
+          weather: this.selWeather,
           showcaseMode: false,
         }),
       );
@@ -3617,6 +3637,7 @@ export class GameHud {
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
           pointsVictory: this.selPoints,
+          weather: this.selWeather,
           showcaseMode: false,
         }),
       );

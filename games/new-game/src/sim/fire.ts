@@ -5,8 +5,9 @@
 // a share of its cost, by the same hands that build. Chance comes from the clock and the building, not from the
 // battle's own dice, so a fire changes nothing else in a fight.
 
-import { BUILDING_DEFS, ECONOMY, FIRE, REPAIR, type GoodId, type ResourceMap } from '../config.ts';
+import { BUILDING_DEFS, ECONOMY, FIRE, REPAIR, WEATHER, type GoodId, type ResourceMap } from '../config.ts';
 import { pushAlert } from './alerts.ts';
+import { rainOf } from './weather.ts';
 import type { BuildingEntity, GateEntity, SideId, SimWorldState, WallSegmentEntity } from './types.ts';
 
 /** 0..1, the same for the same moment, building and purpose. */
@@ -41,7 +42,7 @@ export function igniteAt(state: SimWorldState, b: BuildingEntity, odds: number, 
 }
 
 /** What the weather leaves of a fire's chances. */
-const wetness = (_state: SimWorldState): number => 1;
+const wetness = (state: SimWorldState): number => 1 - (1 - WEATHER.fireChanceLeft) * rainOf(state);
 
 /** What it costs to make good the damage, and nothing for what is whole. */
 export function repairCost(b: BuildingEntity): ResourceMap {

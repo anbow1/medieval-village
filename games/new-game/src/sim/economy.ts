@@ -23,6 +23,7 @@ import {
   type ResourceMap,
 } from '../config.ts';
 import { isBurning, stepFiresAndRepairs, wantsHands } from './fire.ts';
+import { mudAt, mudPace } from './weather.ts';
 import { buildingSolidRadiusM, type NavGrid } from './pathing.ts';
 import type { TerrainField } from './terrain.ts';
 import type { ForestGrid } from './trees.ts';
@@ -1031,6 +1032,7 @@ export function stepEconomy(
         const tLevel = state.sides[c.side].transportLevel ?? 1;
         const storeBonus = getStorehouseBonuses(state, c.side);
         let carrierPace = TRANSPORT_LEVELS[tLevel - 1]!.pace * storeBonus.speedMul;
+        carrierPace *= mudPace(mudAt(state, nav, c.x, c.z), tLevel >= 2 ? 'carts' : 'foot');
         const transferReqS = ECONOMY.carrierTransferS / storeBonus.speedMul;
         // Cart & wagon road spacing: slow slightly if trailing a SAME-DIRECTION carrier closer than barrowGapM/wagonGapM
         // (Marchland errands.ts: oncoming carts passing in the opposite direction never brake each other!)

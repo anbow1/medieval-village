@@ -32,10 +32,12 @@ import {
   createHeightFogNode,
   createPhysicalSkyUniforms,
   createSkyDomeMaterial,
+  cloudOver,
   createSkyProbeMaterial,
   updatePhysicalSkyUniforms,
   type PhysicalSkyUniforms,
 } from './sky.ts';
+import { createRainView, type RainView } from './rainView.ts';
 
 /**
  * Layer reserved for coarse opaque R7 shadow stand-in meshes.
@@ -80,6 +82,13 @@ function shareCsmShaderNode(csm: CSMShadowNode): void {
   };
 }
 
+/** Streaks in the air at full rain. */
+const RAIN_DROPS: Record<QualityPresetConfig['id'], number> = { high: 2600, low: 1700, minimal: 900, veryLow: 450 };
+
+/** What full rain leaves of the sun and of the sky's light. */
+const RAIN_SUN_LEFT = 0.14;
+const RAIN_SKY_LEFT = 0.92;
+
 /** Share of the sky probe's light that reaches surfaces (the hemisphere light brings the rest). */
 const SKY_PROBE_GAIN = 0.95;
 
@@ -89,6 +98,11 @@ export class LightingRig {
   readonly hemi: HemisphereLight;
   readonly skyDome: Mesh;
   readonly skyUniforms: PhysicalSkyUniforms;
+
+  private readonly rainView: RainView;
+  /** Rain the sky, the lamps and the probe were last set for. */
+  private skyRain = 0;
+  private probeRain = 0;
 
   private readonly quality: QualityPresetConfig;
   private readonly hostScene: Scene;
@@ -107,6 +121,7 @@ export class LightingRig {
     this.hostScene = scene;
     this.quality = quality;
     this.skyUniforms = createPhysicalSkyUniforms();
+    this.rainView = createRainView(scene, this.skyUniforms, RAIN_DROPS[quality.id]);
 
     // 1. Directional sun with Cascaded Shadow Maps (High: 3x2048, Low: 2x1024, Minimal: disabled for weak GPUs).
     this.sun = new DirectionalLight(0xffffff, 1);
@@ -222,8 +237,21 @@ export class LightingRig {
     };
   }
 
+  /** Rain and wet ground, 0..1, as the sim has them this frame. The sky is worked out anew only when they change. */
+  setWeather(rain: number, wet: number): void {
+    this.skyUniforms.uRain.value = rain;
+    this.skyUniforms.uWet.value = wet;
+    if (Math.abs(rain - this.skyRain) < 0.02 && (rain === this.skyRain || (rain > 0 && rain < 1))) return;
+    this.skyRain = rain;
+    this.rainView.set(rain);
+    // The probe is dearer than the rest together: four bakes for a whole shower to gather
+    const bake = Math.abs(rain - this.probeRain) >= 0.25 || ((rain === 0 || rain === 1) && rain !== this.probeRain);
+    if (bake) this.probeRain = rain;
+    this.applyPreset(this.state.presetId, bake);
+  }
+
   /** Updates lights, unified sky/fog/water uniforms, and re-bakes the persistent PMREM probe (0 new pipelines). */
-  applyPreset(presetId: LightingPresetId): LightingState {
+  applyPreset(presetId: LightingPresetId, bakeProbe = true): LightingState {
     const baseState = this.buildState(presetId, { r: 1, g: 1, b: 1 });
     const { config, preExposure, sunDirection } = baseState;
 
@@ -234,12 +262,16 @@ export class LightingRig {
       sunDirection,
     });
 
+    const rain = this.skyRain;
+    if (rain > 0) cloudOver(this.skyUniforms, rain);
+    const sunLeft = 1 - (1 - RAIN_SUN_LEFT) * rain;
+
     const st: LightingState = { ...baseState, sunRgb };
     this.state = st;
 
     // Direct sun light: intensity = lux * preExposure (BRDF_Lambert divides by pi in three r186).
     this.sun.color.setRGB(sunRgb.r, sunRgb.g, sunRgb.b);
-    this.sun.intensity = config.sunIlluminanceLux * preExposure;
+    this.sun.intensity = config.sunIlluminanceLux * preExposure * sunLeft;
     this.sun.position.copy(sunDirection).multiplyScalar(140);
     this.sun.target.position.set(0, 0, 0);
     this.sun.target.updateMatrixWorld();
@@ -258,7 +290,7 @@ export class LightingRig {
     const groundTintB = 0.31 * config.groundBounceFactor;
     this.hemi.color.setRGB(skyRgb.r, skyRgb.g, skyRgb.b);
     const totalBounceScale =
-      ((config.sunIlluminanceLux * Math.max(0.16, sunDirection.y) + config.skyIlluminanceLux) /
+      ((config.sunIlluminanceLux * sunLeft * Math.max(0.16, sunDirection.y) + config.skyIlluminanceLux) /
         Math.max(1, config.skyIlluminanceLux)) *
       0.72;
     this.hemi.groundColor.setRGB(
@@ -266,10 +298,11 @@ export class LightingRig {
       groundTintG * sunRgb.g * totalBounceScale + skyRgb.g * 0.16,
       groundTintB * sunRgb.b * totalBounceScale + skyRgb.b * 0.13,
     );
-    this.hemi.intensity = config.skyIlluminanceLux * preExposure * hemiShare;
+    // Clouds send back what they take from the sun: a wet noon is dim, not dark
+    this.hemi.intensity = config.skyIlluminanceLux * preExposure * hemiShare * (1 + (RAIN_SKY_LEFT * 1.8 - 1) * rain);
 
     // Re-bake sky probe in-place into the existing target (zero pipeline or RenderTarget churn).
-    if (this.pmrem) {
+    if (this.pmrem && bakeProbe) {
       this.rebakeSkyProbe();
     }
 
@@ -320,6 +353,7 @@ export class LightingRig {
   }
 
   dispose(): void {
+    this.rainView.dispose();
     this.csm?.dispose();
     this.probeTarget?.dispose();
     this.pmrem?.dispose();

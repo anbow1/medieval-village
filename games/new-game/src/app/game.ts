@@ -81,6 +81,7 @@ export interface BootOptions {
   readonly startAge?: EraNumber;
   readonly fastAges?: boolean;
   readonly pointsVictory?: boolean;
+  readonly weather?: boolean;
   readonly showcaseMode?: boolean;
   /** Called right when heavy 3D renderer + asset boot actually begins (after instant Start Menu). */
   readonly onStartBoot?: (quality: QualityPreset) => void;
@@ -261,6 +262,7 @@ export class Game {
     let activeStartAge: EraNumber | undefined = opts.startAge;
     let activeFastAges: boolean | undefined = opts.fastAges;
     let activePointsVictory: boolean | undefined = opts.pointsVictory;
+    let activeWeather: boolean | undefined = opts.weather;
     let activeShowcaseMode: boolean | undefined = opts.showcaseMode;
     let activeAutostart = opts.autostart;
 
@@ -284,6 +286,7 @@ export class Game {
           activeStartAge = cfg.startAge;
           activeFastAges = cfg.fastAges;
           activePointsVictory = cfg.pointsVictory;
+          activeWeather = cfg.weather;
           activeShowcaseMode = cfg.showcaseMode ?? false;
           activeAutostart = true;
           resolvePreBoot();
@@ -376,6 +379,7 @@ export class Game {
       startAge: activeStartAge,
       fastAges: activeFastAges,
       pointsVictory: activePointsVictory,
+      weather: activeWeather,
       showcaseMode: activeShowcaseMode,
       autostart: activeAutostart,
     };
@@ -438,6 +442,7 @@ export class Game {
       startAge: resolvedOpts.startAge ?? 1,
       fastAges: Boolean(resolvedOpts.fastAges),
       pointsVictory: Boolean(resolvedOpts.pointsVictory),
+      weather: Boolean(resolvedOpts.weather),
       showcaseMode: resolvedOpts.showcaseMode ?? true,
       carryOver,
     });
@@ -610,7 +615,8 @@ export class Game {
       const d = Math.hypot(tr.x - camP.x, tr.z - camP.z);
       if (d < nearestTreeD) nearestTreeD = d;
     }
-    this.sound.updateAmbient(baseDtS, nearestTreeD);
+    // Birds keep silent in the rain
+    if ((this.sim.state.weather?.rain ?? 0) < 0.3) this.sound.updateAmbient(baseDtS, nearestTreeD);
 
     // Play celebratory fanfare when Side 0 advances an Era or completes a Great Building!
     for (const al of this.sim.state.alerts) {
@@ -629,6 +635,9 @@ export class Game {
       this.sound.playUi('fanfare');
     }
 
+    const weather = this.sim.state.weather;
+    this.lighting.setWeather(weather?.rain ?? 0, weather?.mud ?? 0);
+    this.sound.setRain(weather?.rain ?? 0);
     this.lighting.advanceAtmosphere(baseDtS * Math.max(0.5, this.simSpeed));
   }
 
@@ -649,6 +658,7 @@ export class Game {
     startAge?: EraNumber;
     fastAges?: boolean;
     pointsVictory?: boolean;
+    weather?: boolean;
     showcaseMode?: boolean;
   }): void {
     this.sound.unlock();
@@ -667,6 +677,8 @@ export class Game {
       else url.searchParams.delete('fastAges');
       if (cfg.pointsVictory && cfg.mode === 'skirmish') url.searchParams.set('points', '1');
       else url.searchParams.delete('points');
+      if (cfg.weather) url.searchParams.set('weather', '1');
+      else url.searchParams.delete('weather');
       if (cfg.missionId) url.searchParams.set('mission', String(cfg.missionId));
       else url.searchParams.delete('mission');
       window.location.href = url.toString();
@@ -688,6 +700,7 @@ export class Game {
       startAge: cfg.startAge ?? 1,
       fastAges: Boolean(cfg.fastAges),
       pointsVictory: Boolean(cfg.pointsVictory),
+      weather: Boolean(cfg.weather),
       showcaseMode: cfg.showcaseMode ?? false,
       carryOver,
     });
@@ -713,6 +726,7 @@ export class Game {
       startAge: o.startAge,
       fastAges: o.fastAges,
       pointsVictory: o.pointsVictory,
+      weather: o.weather,
       showcaseMode: o.showcaseMode,
     });
   }

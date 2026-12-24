@@ -25,6 +25,7 @@ import { buildMapLayout, type BuildingKind, type MapLayoutSpec } from './maps.ts
 import { applyMissionSetup, createInitialTutorialSteps, stepScenario } from './modes.ts';
 import { NavGrid } from './pathing.ts';
 import { walkerOf } from './siege.ts';
+import { createWeather, stepWeather } from './weather.ts';
 import { TerrainField } from './terrain.ts';
 import { ForestGrid } from './trees.ts';
 import type {
@@ -279,6 +280,7 @@ export class SimEngine {
       nextAlertId: 1,
       rngState: (seed * 2654435761) >>> 0 || 1,
       sideCount,
+      weather: options.weather && (mode === 'skirmish' || mode === 'defence') ? createWeather(seed) : undefined,
       sides,
       buildings: [],
       walls: [],
@@ -621,6 +623,7 @@ export class SimEngine {
 
     this.state.tick++;
     this.state.timeS += dtS;
+    stepWeather(this.state, dtS);
 
     const aiProdMul = getAiProductionMultiplier(this.state.scenario.difficulty);
     const { forestChanged, burntDown } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);

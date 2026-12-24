@@ -1571,6 +1571,26 @@ export const REPAIR = {
   safeM: 40,
 } as const;
 
+/** Rain and mud. Seconds between showers, how much they slow and spoil at their worst (0..1 = share lost). */
+export const WEATHER = {
+  firstRainS: [360, 660] as readonly [number, number],
+  rainS: [100, 210] as readonly [number, number],
+  dryS: [300, 620] as readonly [number, number],
+  /** Clouds gather and part in this long; the ground turns to mud, and dries, in these. */
+  gatherS: 18,
+  soakS: 60,
+  dryUpS: 150,
+  /** Share of musket shots that do not go off in full rain. */
+  misfire: 0.35,
+  reloadSlows: { musketball: 0.3, cannonball: 0.15, mortar: 0.15, arrow: 0.1, bolt: 0.1 } as Partial<Record<string, number>>,
+  bowAimLoss: 0.15,
+  mudSlows: { foot: 0.1, horse: 0.25, guns: 0.35, carts: 0.25 },
+  /** Share of a charge's force that deep mud swallows. */
+  mudChargeLoss: 0.45,
+  /** What full rain leaves of a fire's chances to catch and grow. */
+  fireChanceLeft: 0.15,
+} as const;
+
 /** The computer's woodcutters stop above this much timber in store and start again below the lower mark. */
 export const AI_TIMBER = { restAbove: 150, workBelow: 80 } as const;
 

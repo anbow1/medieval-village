@@ -446,7 +446,23 @@ function createTerrainMaterial(
 
   const cloudShade = skyUniforms && !ultraCheap ? buildCloudShadowNode(xz, skyUniforms, 0.22) : float(1.0);
   const puddleDarkened = mix(borderedCol, borderedCol.mul(vec3(0.54, 0.56, 0.58)), puddleMask.mul(0.72));
-  const finalCol = puddleDarkened.mul(cloudShade);
+  // Rain: earth and cobbles darken more than grass, the meadow is trodden to mud in patches, water stands in the hollows
+  const wet = skyUniforms ? skyUniforms.uWet : float(0.0);
+  const bareW = clamp(dirtSharp.add(cobbleSharp).add(farmGw).add(litterW.mul(0.5)), 0.0, 1.0);
+  const mudW = smoothstep(float(0.56), float(0.74), fineN.mul(0.55).add(coarseN.mul(0.45)).add(wet.mul(0.08)))
+    .mul(wet)
+    .mul(float(1.0).sub(cobbleSharp))
+    .mul(flatGround)
+    .mul(0.5);
+  const soaked = mix(puddleDarkened, dirtCol.mul(vec3(0.62, 0.57, 0.5)), mudW).mul(float(1.0).sub(wet.mul(mix(float(0.13), float(0.36), bareW))));
+  const rainPool = ultraCheap
+    ? float(0.0)
+    : smoothstep(float(0.6), float(0.68), fineN.add(wet.mul(0.06)))
+        .mul(wet)
+        .mul(clamp(bareW.add(mudW), 0.0, 1.0))
+        .mul(flatGround)
+        .mul(aboveWater);
+  const finalCol = mix(soaked, soaked.mul(vec3(0.5, 0.52, 0.55)), rainPool.mul(0.8)).mul(cloudShade);
 
   mat.colorNode = clamp(finalCol, vec3(0.02), vec3(0.76));
 
@@ -467,7 +483,7 @@ function createTerrainMaterial(
     const n2 = mix(n1, dirtNor, dirtSharp);
     const n3 = mix(n2, rockNor, clamp(rockW, 0.0, 0.92));
     const dryNor = mix(n3, cobbleNor, cobbleSharp);
-    const finalNor = mix(dryNor, vec3(0.5, 0.5, 1.0), puddleMask.mul(0.92));
+    const finalNor = mix(dryNor, vec3(0.5, 0.5, 1.0), max(puddleMask, rainPool).mul(0.92));
     const norScale = float(0.88).mul(float(1.0).sub(farFade.mul(0.72)));
     mat.normalNode = normalMap(finalNor, vec2(norScale, norScale));
 
@@ -476,7 +492,8 @@ function createTerrainMaterial(
     const r3 = mix(r2, rockOrm.g, clamp(rockW, 0.0, 0.92));
     const dryRough = mix(r3, cobbleOrm.g, cobbleSharp);
     const shoreRough = mix(dryRough, float(0.42), wetSiltMask.mul(0.85));
-    mat.roughnessNode = clamp(mix(shoreRough, float(0.09), puddleMask), 0.08, 0.96);
+    const wetRough = mix(shoreRough, float(0.46), wet.mul(mix(float(0.25), float(0.8), bareW)));
+    mat.roughnessNode = clamp(mix(wetRough, float(0.09), max(puddleMask, rainPool)), 0.08, 0.96);
 
     const a1 = mix(grassOrm.r, litterOrm.r, litterW);
     const a2 = mix(a1, dirtOrm.r, dirtSharp);
@@ -488,7 +505,8 @@ function createTerrainMaterial(
   } else {
     const baseRough = mix(float(0.88), float(0.74), cobbleSharp);
     const shoreRough = mix(baseRough, float(0.45), wetSiltMask.mul(0.85));
-    mat.roughnessNode = clamp(mix(shoreRough, float(0.12), puddleMask), 0.10, 0.95);
+    const wetRough = mix(shoreRough, float(0.5), wet.mul(mix(float(0.2), float(0.75), bareW)));
+    mat.roughnessNode = clamp(mix(wetRough, float(0.12), max(puddleMask, rainPool)), 0.10, 0.95);
   }
 
   mat.metalnessNode = float(0.0);

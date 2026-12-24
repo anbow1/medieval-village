@@ -355,7 +355,7 @@ export interface EscaladeEntity {
 export interface ProjectileEntity {
   readonly id: number;
   readonly side: SideId;
-  readonly kind: 'arrow' | 'bolt' | 'cannonball' | 'mortar' | 'musketball';
+  readonly kind: ProjectileKind;
   readonly sourceRegimentId: number | null;
   x: number;
   y: number;
@@ -418,6 +418,7 @@ export interface AlertEvent {
     | 'wallScaled'
     | 'fire'
     | 'pointsLead'
+    | 'weather'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -554,6 +555,8 @@ export interface ScenarioState {
   readonly fastAges?: boolean;
   /** Skirmish: holding most of the capture points long enough wins as well. Seconds held by each side. */
   readonly pointsVictory?: boolean;
+  /** Rain and mud in Skirmish and Defence (off unless asked for). */
+  readonly weather?: boolean;
   pointsHeldS?: [number, number, number];
   /** Mission / Defence countdown or elapsed milestones. */
   deadlineS: number | null;
@@ -602,6 +605,8 @@ export interface SimInitOptions {
   readonly fastAges?: boolean;
   /** Skirmish can also be won by holding most of the capture points for POINTS_VICTORY.holdS. */
   readonly pointsVictory?: boolean;
+  /** Rain and mud in Skirmish and Defence (off unless asked for). */
+  readonly weather?: boolean;
   /** If true, populates rich demo town + opposing armies right away (used for Stage 5/6 showcase & battle testing). */
   readonly showcaseMode?: boolean;
   /** Disable AI controller (for deterministic headless unit tests & duels). */
@@ -688,6 +693,18 @@ export interface RoadSegmentRecord {
   readonly stoneNeeded?: number;
 }
 
+export type ProjectileKind = 'arrow' | 'bolt' | 'cannonball' | 'mortar' | 'musketball';
+
+export interface WeatherState {
+  raining: boolean;
+  /** Which spell of dry or wet this is, counted from the start. */
+  spell: number;
+  nextChangeS: number;
+  /** How hard it rains and how deep the mud is, 0..1. */
+  rain: number;
+  mud: number;
+}
+
 export interface SimWorldState {
   readonly mapId: MapLayoutId;
   readonly seed: number;
@@ -699,6 +716,8 @@ export interface SimWorldState {
   nextOrderId: number;
   nextAlertId: number;
   rngState: number;
+  /** Rain and mud; absent where the match has no weather. */
+  weather?: WeatherState;
   sides: [SideState, SideState, SideState];
   buildings: BuildingEntity[];
   walls: WallSegmentEntity[];

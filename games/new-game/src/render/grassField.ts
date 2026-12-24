@@ -445,7 +445,7 @@ export function buildGrassField(
   const rootBlend = mix(sqrt(clamp(t, float(0.0), float(1.0))), float(1.0), farFrac.mul(0.75));
   const shadeCanopy = mix(float(1.0), float(0.68), canopyW);
   const cloudShade = skyUniforms ? buildCloudShadowNode(rootXZ, skyUniforms, 0.20) : float(1.0);
-  const bladeCol = mix(mix(rootTint, bladeTip, rootBlend), ground, tooSmall).mul(shadeCanopy).mul(cloudShade);
+  const bladeCol = mix(mix(rootTint, bladeTip, rootBlend), ground, tooSmall).mul(shadeCanopy).mul(cloudShade).mul(skyUniforms ? float(1.0).sub(skyUniforms.uWet.mul(0.13)) : float(1.0));
   mat.colorNode = varying(bladeCol, 'vGrassCol');
   mat.aoNode = varying(float(1.0).sub(canopyW.mul(0.45)), 'vGrassAo');
 

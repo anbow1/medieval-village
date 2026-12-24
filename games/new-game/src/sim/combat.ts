@@ -20,10 +20,12 @@ import {
   type UnitClass,
   type UnitDef,
   type UnitTypeId,
+  WEATHER,
 } from '../config.ts';
 import { pushAlert } from './alerts.ts';
 import { consumeRationsFromStock, findKeep, getChapelMoraleBonus, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
 import { igniteAt } from './fire.ts';
+import { misfires, mudAt, mudPace, wetAimMul, wetReloadMul } from './weather.ts';
 import type { NavGrid } from './pathing.ts';
 import {
   beyondEscalade,
@@ -1692,7 +1694,7 @@ export function stepCombat(
       const elevDiff = terrain.heightAt(reg.x, reg.z) - terrain.heightAt(meleeTarget.x, meleeTarget.z);
       const uphillPen = elevDiff < -COMBAT.elevationHeightThresholdM ? COMBAT.uphillMeleeAttackPenalty : 0;
 
-      const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - reg.fatigue * 0.85);
+      const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - reg.fatigue * 0.85) * chargeInMud(state, reg);
       const chargeMul =
         (reg.formation === 'wedge' ? 1.3 : 1.0) *
         (elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0) *
@@ -1910,13 +1912,14 @@ export function stepCombat(
             spreadInv *
             dragoonAccMul *
             volleyAccMul *
-            elevAccMul;
+            elevAccMul *
+            wetAimMul(state, rSpec.kind);
 
           const squareReloadMul = reg.formation === 'square' ? SQUARE_FORMATION.reloadMul : 1.0;
           const dragoonReloadMul = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedReloadMul : 1.0;
           const lowAmmoReloadMul =
             def.firearm && (reg.ammoVolleys ?? COMBAT.firearmMaxAmmoVolleys) <= 0.01 ? COMBAT.firearmLowAmmoReloadMul : 1.0;
-          const effReloadS = rSpec.reloadS * squareReloadMul * dragoonReloadMul * lowAmmoReloadMul;
+          const effReloadS = rSpec.reloadS * squareReloadMul * dragoonReloadMul * lowAmmoReloadMul * wetReloadMul(state, rSpec.kind);
 
           // Foot with firearms fire by ranks (one rank a volley, next COMBAT.volleyGapS later; each volley shakes the target)
           const firesByRanks = Boolean(def.firearm && regEffClass !== 'cavalry' && regEffClass !== 'siege');
@@ -1958,6 +1961,7 @@ export function stepCombat(
             if (s.rangedCooldownS <= 0) {
               // Rank fires & reloads together; loose shooters/bows reload with natural individual stagger
               s.rangedCooldownS = firesByRanks ? effReloadS : effReloadS * (0.92 + nextSimRand(state) * 0.16);
+              if (misfires(state, rSpec.kind, reg.id * 64 + s.slotIndex)) continue;
               volleyFired++;
               if (def.firearm && reg.ammoVolleys !== undefined && reg.ammoVolleys > 0) {
                 reg.ammoVolleys = Math.max(0, reg.ammoVolleys - 1 / Math.max(1, aliveMen));
@@ -2122,7 +2126,7 @@ function applyChargeImpact(
   const elevDiff = terrain.heightAt(attacker.x, attacker.z) - terrain.heightAt(defender.x, defender.z);
   const downhillMul = elevDiff > COMBAT.elevationHeightThresholdM ? 1 + COMBAT.downhillChargeBonusFrac : 1.0;
   const wedgeMul = attacker.formation === 'wedge' ? 1.3 : 1.0;
-  const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - attacker.fatigue * 0.85);
+  const staminaChargeMul = Math.max(COMBAT.fatigueChargeScaleMin, 1 - attacker.fatigue * 0.85) * chargeInMud(state, attacker);
   const arcShock = arc === 'rear' ? COMBAT.rearMoraleShock : arc === 'flank' ? COMBAT.flankMoraleShock : 0;
   const shock =
     (def.chargeMoraleShock * (attClass === 'cavalry' ? 1.45 : 1.0) * wedgeMul * staminaChargeMul + arcShock) *
@@ -2392,6 +2396,13 @@ function sampleSnakeTrail(
   return { x: px - fx * rem, z: pz - fz * rem, fx, fz };
 }
 
+const pacedAs = (cls: ReturnType<typeof effectiveUnitClass>): 'foot' | 'horse' | 'guns' =>
+  cls === 'cavalry' ? 'horse' : cls === 'siege' ? 'guns' : 'foot';
+
+/** What deep mud leaves of a charge: horses lose their run-up, men on foot little. */
+const chargeInMud = (state: SimWorldState, reg: RegimentEntity): number =>
+  effectiveUnitClass(reg) === 'cavalry' ? 1 - WEATHER.mudChargeLoss * (state.weather?.mud ?? 0) : 1;
+
 function moveRegimentAlongPath(
   state: SimWorldState,
   reg: RegimentEntity,
@@ -2458,7 +2469,7 @@ function moveRegimentAlongPath(
   const fatigueMul = 1 - reg.fatigue * (effClass === 'cavalry' ? 0.34 : 0.24);
   const climbing = nav.climbingAt(reg.x, reg.z, walkerOf(reg));
   const gearMul = hasReadySiegeGear(reg) ? SIEGE_GEAR[reg.siegeGear!].carrySpeedMul : 1.0;
-  const terrainMul = climbing ? SIEGE_GEAR[climbing].climbSpeedMul : nav.speedMultiplierAt(reg.x, reg.z);
+  const terrainMul = climbing ? SIEGE_GEAR[climbing].climbSpeedMul : nav.speedMultiplierAt(reg.x, reg.z) * mudPace(mudAt(state, nav, reg.x, reg.z), pacedAs(effClass));
   // Cohesion lag throttle: slow down slightly if rear stragglers lag > 6.5 m behind slots
   const cohesionMul = (reg.lagM ?? 0) > 6.5 ? 0.78 : 1.0;
   const walkMs = reg.unitType === 'dragoons' && reg.dismounted ? COMBAT.dragoonDismountedWalkMs : def.walkSpeedMs;

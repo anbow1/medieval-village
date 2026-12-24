@@ -164,6 +164,7 @@ Game.boot({
   startAge: parseStartAge(params.get('age')),
   fastAges: params.get('fastAges') === '1' || params.has('fastages'),
   pointsVictory: params.get('points') === '1',
+  weather: params.get('weather') === '1',
   showcaseMode: !params.has('mode') || params.get('showcase') === '1',
   onStartBoot: startLoadWatch,
 })
