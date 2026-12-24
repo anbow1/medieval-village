@@ -80,6 +80,7 @@ export interface BootOptions {
   readonly aiPersonality?: AiPersonality;
   readonly startAge?: EraNumber;
   readonly fastAges?: boolean;
+  readonly pointsVictory?: boolean;
   readonly showcaseMode?: boolean;
   /** Called right when heavy 3D renderer + asset boot actually begins (after instant Start Menu). */
   readonly onStartBoot?: (quality: QualityPreset) => void;
@@ -259,6 +260,7 @@ export class Game {
     let activeAiPersonality: AiPersonality | undefined = opts.aiPersonality;
     let activeStartAge: EraNumber | undefined = opts.startAge;
     let activeFastAges: boolean | undefined = opts.fastAges;
+    let activePointsVictory: boolean | undefined = opts.pointsVictory;
     let activeShowcaseMode: boolean | undefined = opts.showcaseMode;
     let activeAutostart = opts.autostart;
 
@@ -281,6 +283,7 @@ export class Game {
           activeMissionId = cfg.missionId;
           activeStartAge = cfg.startAge;
           activeFastAges = cfg.fastAges;
+          activePointsVictory = cfg.pointsVictory;
           activeShowcaseMode = cfg.showcaseMode ?? false;
           activeAutostart = true;
           resolvePreBoot();
@@ -372,6 +375,7 @@ export class Game {
       aiPersonality: activeAiPersonality,
       startAge: activeStartAge,
       fastAges: activeFastAges,
+      pointsVictory: activePointsVictory,
       showcaseMode: activeShowcaseMode,
       autostart: activeAutostart,
     };
@@ -433,6 +437,7 @@ export class Game {
       aiPersonality: resolvedOpts.aiPersonality ?? 'raider',
       startAge: resolvedOpts.startAge ?? 1,
       fastAges: Boolean(resolvedOpts.fastAges),
+      pointsVictory: Boolean(resolvedOpts.pointsVictory),
       showcaseMode: resolvedOpts.showcaseMode ?? true,
       carryOver,
     });
@@ -643,6 +648,7 @@ export class Game {
     missionId?: CampaignMissionId;
     startAge?: EraNumber;
     fastAges?: boolean;
+    pointsVictory?: boolean;
     showcaseMode?: boolean;
   }): void {
     this.sound.unlock();
@@ -659,6 +665,8 @@ export class Game {
       else url.searchParams.delete('age');
       if (cfg.fastAges && cfg.mode !== 'campaign') url.searchParams.set('fastAges', '1');
       else url.searchParams.delete('fastAges');
+      if (cfg.pointsVictory && cfg.mode === 'skirmish') url.searchParams.set('points', '1');
+      else url.searchParams.delete('points');
       if (cfg.missionId) url.searchParams.set('mission', String(cfg.missionId));
       else url.searchParams.delete('mission');
       window.location.href = url.toString();
@@ -679,6 +687,7 @@ export class Game {
       aiPersonality: cfg.aiPersonality,
       startAge: cfg.startAge ?? 1,
       fastAges: Boolean(cfg.fastAges),
+      pointsVictory: Boolean(cfg.pointsVictory),
       showcaseMode: cfg.showcaseMode ?? false,
       carryOver,
     });
@@ -703,6 +712,7 @@ export class Game {
       missionId: o.missionId,
       startAge: o.startAge,
       fastAges: o.fastAges,
+      pointsVictory: o.pointsVictory,
       showcaseMode: o.showcaseMode,
     });
   }

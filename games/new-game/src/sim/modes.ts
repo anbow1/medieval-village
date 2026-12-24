@@ -9,6 +9,7 @@ import {
   DEFENCE_GEAR,
   DIFFICULTY_SETTINGS,
   ECONOMY,
+  POINTS_VICTORY,
   UNIT_DEFS,
   type BuildingTypeId,
   type UnitTypeId,
@@ -597,7 +598,7 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
     return;
   }
 
-  // 2. Defence mode: 25 min prep to wave 1, then 10 escalating waves every 5 min (Era-aware waves!)
+  // 2. Defence mode: time to prepare, then ten growing waves (CAMPAIGN.defence*; what they bring depends on the Era)
   if (sc.mode === 'defence') {
     if (!p0Keep) {
       sc.outcome = 'defeat';
@@ -609,7 +610,7 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
       sc.nextWaveTimeS = state.timeS + CAMPAIGN.defenceWaveIntervalS;
       const sx = -p0Keep.x > 0 ? 195 : -195;
       const sz = 0;
-      const baseCount = Math.min(8, 2 + Math.floor(sc.waveIndex * 0.7));
+      const baseCount = CAMPAIGN.defenceWaveRegiments[sc.waveIndex - 1]!;
       const waveCount = Math.max(1, Math.round(baseCount * enemyMul));
       const era = sc.startAge ?? 1;
       let pool: readonly UnitTypeId[];
@@ -630,19 +631,17 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
       } else {
         pool =
           sc.waveIndex <= 2
-            ? ['militia', 'pikemen', 'archers']
+            ? ['archers', 'pikemen']
             : sc.waveIndex <= 4
               ? ['pikemen', 'swordsmen', 'archers', 'crossbowmen']
-              : sc.waveIndex <= 6
+              : sc.waveIndex <= 7
                 ? ['swordsmen', 'halberdiers', 'crossbowmen', 'lightCav']
-                : sc.waveIndex <= 8
-                  ? ['swordsmen', 'musketeers', 'cuirassiers', 'halberdiers', 'falconets']
-                  : ['lineInfantry', 'riflemen', 'hussars', 'heavyCav', 'culverins', 'mortar'];
+                : ['swordsmen', 'halberdiers', 'musketeers', 'heavyCav', 'crossbowmen', 'mortar'];
       }
       const spawned: RegimentEntity[] = [];
       for (let k = 0; k < waveCount; k++) {
         const ut = pool[(sc.waveIndex + k) % pool.length]!;
-        const countOpt = UNIT_DEFS[ut].unitClass === 'siege' ? undefined : scaleMen(12 + Math.min(6, sc.waveIndex));
+        const countOpt = UNIT_DEFS[ut].unitClass === 'siege' ? undefined : scaleMen(CAMPAIGN.defenceWaveMen[sc.waveIndex - 1]!);
         spawned.push(
           spawnRegiment(state, 1, ut, sx, sz + (k - waveCount * 0.5) * 14, Math.atan2(p0Keep.x - sx, p0Keep.z - sz), {
             count: countOpt,
@@ -982,6 +981,34 @@ export function stepScenario(state: SimWorldState, dtS: number): void {
         sc.starsEarned = sc.playerCannonsLost === 0 && state.sides[0].buildingsLost === 0 ? 3 : 2;
       }
       return;
+    }
+  }
+
+  // 4a. Skirmish won by the capture points: most of them held long enough
+  if (sc.pointsVictory && state.capturePoints.length > 0) {
+    const held = (sc.pointsHeldS ??= [0, 0, 0]);
+    const need = Math.floor(state.capturePoints.length / 2) + 1;
+    for (const s of state.sides) {
+      if (s.absent) continue;
+      const own = state.capturePoints.filter((cp) => cp.owner === s.side);
+      const before = held[s.side];
+      if (own.length < need) {
+        held[s.side] = Math.max(0, before - POINTS_VICTORY.decayPerS * dtS);
+        continue;
+      }
+      // An enemy taking one of them stops the clock
+      if (own.some((cp) => cp.capturingSide !== null && cp.captureProgressS > 0)) continue;
+      const now = (held[s.side] = before + dtS);
+      const left = POINTS_VICTORY.holdS - now;
+      for (const at of POINTS_VICTORY.warnAtS) {
+        if (left <= at && POINTS_VICTORY.holdS - before > at) pushAlert(state, 0, 'pointsLead', own[0]!.x, own[0]!.z, `${s.side}:${at}`);
+      }
+      if (left <= 0) {
+        sc.outcome = s.side === 0 ? 'victory' : 'defeat';
+        sc.outcomeReason = s.side === 0 ? 'pointsHeld' : 'pointsLost';
+        if (s.side === 0) sc.starsEarned = state.sides[0].buildingsLost === 0 ? 3 : 2;
+        return;
+      }
     }
   }
 

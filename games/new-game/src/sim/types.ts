@@ -417,6 +417,7 @@ export interface AlertEvent {
     | 'wallBreached'
     | 'wallScaled'
     | 'fire'
+    | 'pointsLead'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -551,6 +552,9 @@ export interface ScenarioState {
   readonly startAge?: EraNumber;
   /** Fast Ages toggle: -35% Keep L4/L5 cost & build time and AI enters Ages at 25 min instead of 50 min. */
   readonly fastAges?: boolean;
+  /** Skirmish: holding most of the capture points long enough wins as well. Seconds held by each side. */
+  readonly pointsVictory?: boolean;
+  pointsHeldS?: [number, number, number];
   /** Mission / Defence countdown or elapsed milestones. */
   deadlineS: number | null;
   waveIndex: number;
@@ -596,6 +600,8 @@ export interface SimInitOptions {
   readonly startAge?: EraNumber;
   /** Fast Ages toggle (0.65x Keep L4/L5 cost & duration, AI enters Ages at 25 min). */
   readonly fastAges?: boolean;
+  /** Skirmish can also be won by holding most of the capture points for POINTS_VICTORY.holdS. */
+  readonly pointsVictory?: boolean;
   /** If true, populates rich demo town + opposing armies right away (used for Stage 5/6 showcase & battle testing). */
   readonly showcaseMode?: boolean;
   /** Disable AI controller (for deterministic headless unit tests & duels). */

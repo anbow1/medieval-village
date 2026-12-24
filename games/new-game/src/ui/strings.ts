@@ -70,6 +70,12 @@ export interface Strings {
   readonly personalityNames: Record<AiPersonality, string>;
   readonly startAgeLabel: string;
   readonly fastAgesLabel: string;
+  readonly pointsVictoryLabel: string;
+  readonly pointsVictoryHint: (minutes: number) => string;
+  readonly pointsMine: string;
+  readonly pointsLeadAlert: (who: string, secondsLeft: number) => string;
+  /** Why the match ended, by `scenario.outcomeReason`. */
+  readonly outcomeReasons: Readonly<Record<string, string>>;
   readonly eraNames: readonly [string, string, string];
   readonly controlsHint: string;
 
@@ -292,7 +298,7 @@ const EN: Strings = {
   },
   modeNames: {
     skirmish: 'Skirmish',
-    defence: 'Defence (25m + 10 Waves)',
+    defence: 'Defence (9 min + 10 waves)',
     tutorial: 'Tutorial (7 Steps)',
     campaign: 'Campaign (7 Missions)',
   },
@@ -308,6 +314,28 @@ const EN: Strings = {
   },
   startAgeLabel: 'Starting Age',
   fastAgesLabel: 'Fast Ages (-35% Era cost & time)',
+  pointsVictoryLabel: 'Victory by points',
+  pointsVictoryHint: (m) => `Hold most of the capture points (mine, quarry, village) for ${m} minutes and you win. The clock stops while an enemy is taking one.`,
+  pointsMine: 'You',
+  pointsLeadAlert: (who, left) => `${who}: ${Math.round(left / 60)} min to win by the points`,
+  outcomeReasons: {
+    armyLost: 'No army left in the field.',
+    bastionCaptured: 'The bastion is taken.',
+    campCleared: 'The enemy camp is cleared.',
+    campLost: 'Your camp has fallen.',
+    defenceSurvived: 'The town withstood every wave.',
+    enemyKeepDestroyed: 'The last enemy Keep has fallen.',
+    fortressCaptured: 'The Fortress is taken.',
+    greatArmyRaised: 'The great army stands ready.',
+    imperialCorpsBroken: 'The Imperial Corps is broken.',
+    invadersDefeated: 'The invaders are beaten.',
+    keepLost: 'Your Keep has fallen.',
+    pointsHeld: 'You held the capture points.',
+    pointsLost: 'A rival held the capture points for too long.',
+    tributePaid: 'The tribute is paid.',
+    tutorialComplete: 'You know the ropes.',
+    villageRetaken: 'The village is retaken.',
+  },
   eraNames: ['Middle Ages', 'Early Modern', '19th Century'],
   controlsHint: 'L-drag: select · R-click: order · R-hold+drag / Ctrl: position & facing · Shift: queue · Space: Active Pause · G: road · R: rotate · Ctrl+1–9: groups',
 
@@ -741,7 +769,7 @@ const PL: Strings = {
   },
   modeNames: {
     skirmish: 'Potyczka',
-    defence: 'Obrona (25 min + 10 fal)',
+    defence: 'Obrona (9 min + 10 fal)',
     tutorial: 'Samouczek (7 kroków)',
     campaign: 'Kampania (7 misji)',
   },
@@ -757,6 +785,28 @@ const PL: Strings = {
   },
   startAgeLabel: 'Epoka startowa',
   fastAgesLabel: 'Szybkie epoki (-35% kosztu i czasu)',
+  pointsVictoryLabel: 'Zwycięstwo przez punkty',
+  pointsVictoryHint: (m) => `Utrzymaj większość punktów (kopalnia, kamieniołom, wieś) przez ${m} minut, a wygrasz. Zegar stoi, gdy wróg któryś zajmuje.`,
+  pointsMine: 'Ty',
+  pointsLeadAlert: (who, left) => `${who}: ${Math.round(left / 60)} min do zwycięstwa przez punkty`,
+  outcomeReasons: {
+    armyLost: 'W polu nie została żadna armia.',
+    bastionCaptured: 'Bastion zdobyty.',
+    campCleared: 'Obóz wroga rozbity.',
+    campLost: 'Twój obóz padł.',
+    defenceSurvived: 'Osada przetrwała wszystkie fale.',
+    enemyKeepDestroyed: 'Padł ostatni donżon wroga.',
+    fortressCaptured: 'Twierdza zdobyta.',
+    greatArmyRaised: 'Wielka armia gotowa.',
+    imperialCorpsBroken: 'Korpus cesarski rozbity.',
+    invadersDefeated: 'Najeźdźcy pobici.',
+    keepLost: 'Twój donżon padł.',
+    pointsHeld: 'Punkty strategiczne utrzymane.',
+    pointsLost: 'Rywal zbyt długo trzymał punkty strategiczne.',
+    tributePaid: 'Danina zapłacona.',
+    tutorialComplete: 'Znasz już podstawy.',
+    villageRetaken: 'Wieś odbita.',
+  },
   eraNames: ['Średniowiecze', 'Wczesna nowożytność', 'XIX wiek'],
   controlsHint: 'LPM: zaznacz · PPM: rozkaz · Przytrzymaj PPM+obrót / Ctrl: pozycja i kierunek · Shift: kolejka · Spacja: Pauza · G: droga · R: obrót · Ctrl+1–9: grupy',
 

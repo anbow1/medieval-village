@@ -690,6 +690,17 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
     }
   }
 
+  // What a workshop stands idle for goes to it straight from the yard (tier 5), not by way of the Keep
+  const idleShopWants = new Set<GoodId>();
+  for (const b of buildings) {
+    if (b.side !== side || b.hp <= 0 || b.buildProgress < 1 || b.paused) continue;
+    const recipe = BUILDING_DEFS[b.type].recipe;
+    if (!recipe || totalMapUnits(b.yard) >= getWorkshopYardMax(b.level)) continue;
+    for (const g of Object.keys(recipe.inputs) as GoodId[]) {
+      if ((b.inputs[g] ?? 0) + getReserved(b.id, g) < (recipe.inputs[g] ?? 1)) idleShopWants.add(g);
+    }
+  }
+
   // Tier 4: Yard output to nearest depot when Keep stock of that good is low (< 8) or marked high priority
   let bestTier4: { b: BuildingEntity; g: GoodId; amt: number; depot: BuildingEntity; score: number } | null = null;
   for (const b of buildings) {
@@ -698,7 +709,7 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
       const avail = Math.floor(b.yard[g] ?? 0);
       if (avail <= 0) continue;
       const pri = goodPriScore(g) + (wantedForOrders.has(g) ? 100 : 0);
-      if ((sideState.stock[g] ?? 0) >= 8 && pri <= 0) continue;
+      if (((sideState.stock[g] ?? 0) >= 8 || idleShopWants.has(g)) && pri <= 0) continue;
       const depot = findNearestDepot(state, side, b.x, b.z);
       if (!depot || depot.id === b.id) continue;
       const d = Math.hypot(b.x - c.x, b.z - c.z);
@@ -778,7 +789,9 @@ function assignCarrierJob(state: SimWorldState, c: TownsfolkEntity): void {
       const depot = findNearestDepot(state, side, b.x, b.z);
       if (!depot || depot.id === b.id) continue;
       const d = Math.hypot(b.x - c.x, b.z - c.z);
-      const score = goodPriScore(g) - d * 4;
+      // What the town is short of comes first: not the tenth load of timber while stone lies in the quarry
+      const plenty = Math.min(ECONOMY.plentyMaxPenalty, (sideState.stock[g] ?? 0) * ECONOMY.plentyPenaltyPerUnit);
+      const score = goodPriScore(g) - d * 4 - plenty;
       if (!bestTier6 || score > bestTier6.score) {
         bestTier6 = { b, g, amt: Math.min(carryCap, avail), depot, score };
       }

@@ -223,7 +223,7 @@ describe('Stage 6 campaign missions 1-5, defence, tutorial & deterministic save/
     expect(enemyTypes.has('musketeers') || enemyTypes.has('pikemen') || enemyTypes.has('crossbowmen')).toBe(true);
   });
 
-  it('spawns Defence waves starting at minute 25, escalates every 5 min, scales with difficulty, and awards victory at 75 min', () => {
+  it('spawns Defence waves from minute 9, one every 2.5 min, scales them with difficulty, and awards victory at 34 min', () => {
     const defEasy = new SimEngine({ mapId: 'crossing', mode: 'defence', difficulty: 'easy', disableAi: true, seed: 909 });
     const defNorm = new SimEngine({ mapId: 'crossing', mode: 'defence', difficulty: 'normal', disableAi: true, seed: 909 });
     const defHard = new SimEngine({ mapId: 'crossing', mode: 'defence', difficulty: 'hard', disableAi: true, seed: 909 });
@@ -232,14 +232,16 @@ describe('Stage 6 campaign missions 1-5, defence, tutorial & deterministic save/
     expect(defEasy.state.sides[0].stock.gold).toBeGreaterThan(defNorm.state.sides[0].stock.gold);
     expect(defNorm.state.sides[0].stock.gold).toBeGreaterThan(defHard.state.sides[0].stock.gold);
 
-    // No wave before minute 25
-    expect(CAMPAIGN.defenceFirstWaveS).toBe(1500);
-    expect(CAMPAIGN.defenceWaveIntervalS).toBe(300);
+    // No wave before minute 9, and the whole match fits in a 25-35 min sitting
+    expect(CAMPAIGN.defenceFirstWaveS).toBe(540);
+    expect(CAMPAIGN.defenceWaveIntervalS).toBe(150);
+    expect(CAMPAIGN.defenceWinTimeS).toBeLessThanOrEqual(35 * 60);
+    expect(CAMPAIGN.defenceWinTimeS).toBeGreaterThan(CAMPAIGN.defenceFirstWaveS + 9 * CAMPAIGN.defenceWaveIntervalS);
     defNorm.state.timeS = CAMPAIGN.defenceFirstWaveS - 2.0;
     stepSeconds(defNorm, 1.0);
     expect(defNorm.state.scenario.waveIndex).toBe(0);
 
-    // Wave 1 arrives at 25:00 and scales with difficulty (Easy < Normal < Hard)
+    // Wave 1 arrives at 9:00 and scales with difficulty (Easy < Normal < Hard)
     for (const sim of [defEasy, defNorm, defHard]) {
       sim.state.timeS = CAMPAIGN.defenceFirstWaveS - 0.4;
       stepSeconds(sim, 1.6);
@@ -250,17 +252,17 @@ describe('Stage 6 campaign missions 1-5, defence, tutorial & deterministic save/
     const easyMen = menOf(defEasy);
     const normMen = menOf(defNorm);
     const hardMen = menOf(defHard);
-    expect(normMen).toBeGreaterThanOrEqual(20);
+    expect(normMen).toBeGreaterThanOrEqual(10);
     expect(easyMen).toBeLessThan(normMen);
     expect(hardMen).toBeGreaterThan(normMen);
 
-    // Wave 2 arrives 5 minutes later (30:00) and is stronger
+    // Wave 2 arrives 2.5 minutes later and is stronger
     defNorm.state.timeS = CAMPAIGN.defenceFirstWaveS + CAMPAIGN.defenceWaveIntervalS - 0.4;
     stepSeconds(defNorm, 1.6);
     expect(defNorm.state.scenario.waveIndex).toBe(2);
     expect(menOf(defNorm)).toBeGreaterThan(normMen);
 
-    // Reaching 75 min with Keep intact wins Defence!
+    // Reaching 34 min with Keep intact wins Defence!
     defNorm.state.timeS = CAMPAIGN.defenceWinTimeS - 0.2;
     stepSeconds(defNorm, 1.0);
     expect(defNorm.state.scenario.outcome).toBe('victory');

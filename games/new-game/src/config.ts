@@ -519,6 +519,9 @@ export const ECONOMY = {
   workshopInputMaxByLevel: [8, 12, 16, 20, 24] as readonly [number, number, number, number, number],
   workshopYardMax: 24,
   workshopYardMaxByLevel: [24, 34, 44, 56, 68] as readonly [number, number, number, number, number],
+/** A yard's goods wait the longer the more of them the town has: this many points a unit, up to the limit (4 points = 1 m of the way). */
+  plentyPenaltyPerUnit: 1.2,
+  plentyMaxPenalty: 240,
   yardPickupThreshold: 4,
   /** Role allocator guarantees at least 4 free carriers (+1 builder if building). */
   minFreeCarriers: 4,
@@ -1568,11 +1571,25 @@ export const REPAIR = {
   safeM: 40,
 } as const;
 
+/** The computer's woodcutters stop above this much timber in store and start again below the lower mark. */
+export const AI_TIMBER = { restAbove: 150, workBelow: 80 } as const;
+
 /** When the computer brings ladders and towers: how much wall is worth it, how many it builds, the timber it keeps back. */
 export const AI_ESCALADE = { minWallSegments: 8, towerWallSegments: 16, maxGear: 3, keepTimber: 25 } as const;
 
 /** The enemy waves of Defence bring ladders against a walled town from this wave on, and a siege tower from the later one. */
 export const DEFENCE_GEAR = { laddersFromWave: 2, towerFromWave: 6 } as const;
+
+/** Skirmish won by holding most of the capture points (switched on in the menu). */
+export const POINTS_VICTORY = {
+  /** This long in all, and what others' time falls back by each second they do not hold them. */
+  holdS: 480,
+  decayPerS: 1.5,
+  /** Everyone is told when this much is left. */
+  warnAtS: [240, 60],
+  /** The computer goes for the points itself once an enemy has held them this long. */
+  aiContestsAfterS: 90,
+} as const;
 
 export const CAMPAIGN = {
   /** Carry-over limits between missions (docs/CAMPAIGN.md §2 & §6). */
@@ -1600,9 +1617,16 @@ export const CAMPAIGN = {
   /** Mission 6: The Gunpowder Bastion (Era 2 siege & counter-battery). */
   m6ReliefTimeS: 660,
   m6BarracksSpawnS: 270,
-  /** Defence mode: 25 min prep to first wave, escalating waves every 5 min (10 waves -> win at 75 min). */
-  defenceFirstWaveS: 1500,
-  defenceWaveIntervalS: 300,
-  defenceWinTimeS: 4500,
+  /** Defence mode: 9 min to prepare, then ten waves, one every 2.5 min; whoever stands at 34 min has won. */
+  defenceFirstWaveS: 540,
+  defenceWaveIntervalS: 150,
+  defenceWinTimeS: 2040,
+  /** The town starts with this much more in store than in a Skirmish. */
+  defenceStockMul: 1.6,
+  /** The Keep's own garrison by starting age; the player has it from the start and need not feed or pay it. */
+  defenceGarrison: [['archers', 'pikemen'], ['musketeers', 'pikemen'], ['lineInfantry', 'riflemen']],
+  /** Regiments and men in each of them, wave by wave, on Normal. */
+  defenceWaveRegiments: [1, 1, 1, 2, 2, 2, 3, 3, 4, 5],
+  defenceWaveMen: [12, 14, 16, 12, 13, 14, 14, 15, 15, 16],
 } as const;
 

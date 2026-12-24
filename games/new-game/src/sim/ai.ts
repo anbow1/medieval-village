@@ -9,11 +9,13 @@
 import {
   AI_AGES,
   AI_ESCALADE,
+  AI_TIMBER,
   ALL_GOODS,
   BUILDING_DEFS,
   ECONOMY,
   GOOD_VALUE_GOLD,
   isWatchtowerGarrisonUnit,
+  POINTS_VICTORY,
   SIEGE_GEAR,
   UNIT_DEFS,
   type BuildingTypeId,
@@ -99,15 +101,17 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
     { type: 'windmill', count: 1 },
     { type: 'bakery', count: 1 },
     { type: 'quarry', count: 1 },
+    // Game is no food until it is butchered; without sausages the first two regiments starve
+    { type: 'butcher', count: 1 },
     { type: 'tannery', count: 1 },
     { type: 'fletcher', count: 1 },
     { type: 'barracks', count: 1 },
+    { type: 'farm', count: 2 },
     { type: 'house', count: 4 },
+    { type: 'hunter', count: 2 },
     { type: 'ironMine', count: 1 },
     { type: 'smelter', count: 1 },
     { type: 'smithy', count: 1 },
-    { type: 'hunter', count: 2 },
-    { type: 'farm', count: 2 },
     { type: 'woodcutter', count: 3 },
     { type: 'house', count: 6 },
     { type: 'sawmill', count: 1 },
@@ -116,7 +120,6 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
   if (personality === 'raider') {
     base.push(
       { type: 'stable', count: 1 },
-      { type: 'butcher', count: 1 },
       { type: 'house', count: 7 },
       { type: 'armourer', count: 1 },
     );
@@ -135,7 +138,6 @@ function getBuildOrder(personality: AiPersonality): readonly BuildGoal[] {
       { type: 'farm', count: 3 },
       { type: 'house', count: 8 },
       { type: 'armourer', count: 1 },
-      { type: 'butcher', count: 1 },
       { type: 'market', count: 1 },
       { type: 'chapel', count: 1 },
       { type: 'gunFoundry', count: 1 },
@@ -625,6 +627,7 @@ export function stepAiForSide(
     }
   }
 
+  let lacking: GoodId | null = null;
   // 1. Fair-economy building construction (max 2 concurrent sites; check materials so workshops never starve!)
   if (!placedAgesBuilding && constructingCount < 2) {
     const order = getBuildOrder(personality);
@@ -633,8 +636,14 @@ export function stepAiForSide(
       if (existing >= goal.count) continue;
       const def = BUILDING_DEFS[goal.type];
       if ((stock.gold ?? 0) < (def.cost.gold ?? 0)) break;
-      if (goal.type !== 'woodcutter' && (stock.timber ?? 0) < (def.cost.timber ?? 0)) break;
-      if (goal.type !== 'quarry' && (stock.stone ?? 0) < (def.cost.stone ?? 0)) break;
+      if (goal.type !== 'woodcutter' && (stock.timber ?? 0) < (def.cost.timber ?? 0)) {
+        lacking = 'timber';
+        break;
+      }
+      if (goal.type !== 'quarry' && (stock.stone ?? 0) < (def.cost.stone ?? 0)) {
+        lacking = 'stone';
+        break;
+      }
       const site = findLegalSiteForBuilding(state, side, goal.type, keep.x, keep.z, terrain, forest);
       if (!site) continue;
       const res = executeCommand(
@@ -667,6 +676,25 @@ export function stepAiForSide(
         placedAgesBuilding = true;
         break;
       }
+    }
+  }
+
+  // Carriers fetch first what the next building waits for, or it would lie in the quarry's yard for good
+  // and bring grain and game to the bakery and the butcher first while the men go hungry
+  for (const g of ['timber', 'stone', 'bread', 'sausages'] as const) {
+    const isFood = g === 'bread' || g === 'sausages';
+    const wanted = isFood ? (sideState.armyStarving || (stock[g] ?? 0) < 4 ? 1 : 0) : lacking === g ? 1 : 0;
+    if ((sideState.goodPriorities?.[g] ?? 0) !== wanted) {
+      executeCommand(state, { type: 'setGoodPriority', side, good: g, priority: wanted }, terrain, nav, forest, onNavDirty);
+    }
+  }
+
+  // With the timber yard full the woodcutters rest: their hands and the carriers' are worth more elsewhere
+  const timberFull = (stock.timber ?? 0) > AI_TIMBER.restAbove;
+  if (timberFull || (stock.timber ?? 0) < AI_TIMBER.workBelow) {
+    for (const b of sideBuildings) {
+      if (b.type !== 'woodcutter' || b.buildProgress < 1 || b.paused === timberFull) continue;
+      executeCommand(state, { type: 'togglePauseBuilding', side, buildingId: b.id }, terrain, nav, forest, onNavDirty);
     }
   }
 
@@ -865,7 +893,9 @@ export function stepAiForSide(
   const nextKeepDef = ECONOMY.keepLevels[keep.level as 1 | 2 | 3 | 4];
   const savingForKeep = wantKeepSave && nextKeepDef !== undefined && stock.gold < (nextKeepDef.cost.gold ?? 0) + 30;
 
-  if (!savingForKeep && pop.total >= ECONOMY.minFreeCarriers + 6) {
+  // More mouths would only starve the men already under arms
+  const hungry = sideState.armyStarving && !homeUnderAttack;
+  if (!savingForKeep && !hungry && pop.total >= ECONOMY.minFreeCarriers + 6) {
     const unitChoice = pickCounterUnit(state, side, personality, barracksLvl, foundryLvl, enemySide);
     if (unitChoice) {
       executeCommand(state, { type: 'recruit', side, unitType: unitChoice }, terrain, nav, forest, onNavDirty);
@@ -1192,6 +1222,29 @@ export function stepAiForSide(
         forest,
         onNavDirty,
       );
+    }
+  }
+
+  // 4b2. An enemy about to win by the points: regiments at home march on the nearest one he holds
+  if (state.scenario.pointsVictory) {
+    const leader = state.sides.find((s) => s.side !== side && !s.absent && (state.scenario.pointsHeldS?.[s.side] ?? 0) > POINTS_VICTORY.aiContestsAfterS);
+    const prize = leader
+      ? state.capturePoints
+          .filter((cp) => cp.owner === leader.side)
+          .sort((a, b) => Math.hypot(a.x - keep.x, a.z - keep.z) - Math.hypot(b.x - keep.x, b.z - keep.z))[0]
+      : undefined;
+    if (prize) {
+      const band = mobileRegs.filter((r) => !r.order && UNIT_DEFS[r.unitType].unitClass !== 'siege').slice(0, 3);
+      if (band.length >= 2) {
+        executeCommand(
+          state,
+          { type: 'issueOrder', side, regimentIds: band.map((r) => r.id), order: { kind: 'attack', x: prize.x, z: prize.z } },
+          terrain,
+          nav,
+          forest,
+          onNavDirty,
+        );
+      }
     }
   }
 

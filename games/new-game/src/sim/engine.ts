@@ -47,9 +47,9 @@ function createEmptyStock(): Record<GoodId, number> {
   return s;
 }
 
-function createSideState(side: SideId, difficulty: Difficulty = 'normal'): SideState {
+function createSideState(side: SideId, difficulty: Difficulty = 'normal', stockMul = 1): SideState {
   const stock = createEmptyStock();
-  const mul = side === 0 ? DIFFICULTY_SETTINGS[difficulty].playerStockMul : 1.0;
+  const mul = (side === 0 ? DIFFICULTY_SETTINGS[difficulty].playerStockMul : 1.0) * stockMul;
   for (const g of Object.keys(ECONOMY.startingStock) as GoodId[]) {
     stock[g] = Math.round((ECONOMY.startingStock[g] ?? 0) * mul);
   }
@@ -264,7 +264,7 @@ export class SimEngine {
     const side2 = createSideState(2, 'normal');
     if (sideCount < 3) side2.absent = true;
     const sides: [SideState, SideState, SideState] = [
-      createSideState(0, difficulty),
+      createSideState(0, difficulty, mode === 'defence' ? CAMPAIGN.defenceStockMul : 1),
       createSideState(1, 'normal'),
       side2,
     ];
@@ -332,6 +332,8 @@ export class SimEngine {
         aiPersonality,
         startAge,
         fastAges,
+        pointsVictory: mode === 'skirmish' && Boolean(options.pointsVictory),
+        pointsHeldS: [0, 0, 0],
         deadlineS: mode === 'defence' ? CAMPAIGN.defenceWinTimeS : null,
         waveIndex: 0,
         nextWaveTimeS: CAMPAIGN.defenceFirstWaveS,
@@ -516,6 +518,13 @@ export class SimEngine {
         if (thirdKeepXZ) {
           addCompletedBuilding(2, 'keep', thirdKeepXZ[0], thirdKeepXZ[1], Math.atan2(-thirdKeepXZ[0], -thirdKeepXZ[1]));
         }
+      }
+      if (mode === 'defence') {
+        // The garrison stands before the Keep, on the side the waves come from
+        const toFoe = -pkx > 0 ? 1 : -1;
+        CAMPAIGN.defenceGarrison[startAge - 1]!.forEach((ut, i) => {
+          spawnRegiment(state, 0, ut, pkx + toFoe * 20, pkz + (i - 0.5) * 14, toFoe * Math.PI * 0.5, { noUpkeep: true });
+        });
       }
     }
 

@@ -13,6 +13,7 @@ import {
   GOOD_TO_WORKSHOP,
   GOOD_VALUE_GOLD,
   isEquipmentWorkshop,
+  POINTS_VICTORY,
   SIEGE_GEAR,
   TRANSPORT_LEVELS,
   UNIT_DEFS,
@@ -65,6 +66,7 @@ export interface HudCallbacks {
     missionId?: CampaignMissionId;
     startAge?: EraNumber;
     fastAges?: boolean;
+    pointsVictory?: boolean;
     showcaseMode?: boolean;
   }) => void;
   readonly onResume: () => void;
@@ -291,6 +293,7 @@ export class GameHud {
   private selPers: AiPersonality = 'raider';
   private selStartAge: EraNumber = 1;
   private selFastAges = false;
+  private selPoints = true;
   private selMission: CampaignMissionId = 1;
   private lastJumpSig = '';
 
@@ -1305,6 +1308,10 @@ export class GameHud {
     if (wave) return s.waveLabel(Number(wave[1]));
     const mission = this.latestState?.scenario.missionId;
     if (al.kind === 'missionInfo' && mission) return s.missions[mission].objective;
+    if (al.kind === 'pointsLead') {
+      const [side, left] = al.detail.split(':').map(Number);
+      return s.pointsLeadAlert(side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn, left ?? 0);
+    }
     if (what === undefined) return al.detail || al.kind;
     const about =
       s.units[al.detail as UnitTypeId] ?? s.buildings[al.detail as BuildingTypeId] ?? s.siegeGear[al.detail as SiegeGearKind]?.name;
@@ -1911,6 +1918,19 @@ export class GameHud {
       span.className = 'obj-chip';
       span.textContent = `${s.mapNames[state.mapId]} · ${s.tributeCountdown(state.timeS)}`;
       this.objStripEl.appendChild(span);
+      // Who is on the way to win by the capture points, and how long is left
+      if (sc.pointsVictory && sc.pointsHeldS) {
+        for (const side of [0, 1, 2] as const) {
+          const heldS = sc.pointsHeldS[side];
+          if (heldS < 1) continue;
+          const chip = document.createElement('span');
+          chip.className = `obj-chip ${side === 0 ? '' : 'warn'}`;
+          const who = side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn;
+          chip.textContent = `⚑ ${who} ${s.tributeCountdown(Math.max(0, POINTS_VICTORY.holdS - heldS))}`;
+          chip.title = s.pointsVictoryHint(Math.round(POINTS_VICTORY.holdS / 60));
+          this.objStripEl.appendChild(chip);
+        }
+      }
     }
 
     if (p0.unpaidPenaltyActive) {
@@ -3217,6 +3237,7 @@ export class GameHud {
     const starsStr = isWin ? '★'.repeat(sc.starsEarned || 1) + '☆'.repeat(3 - (sc.starsEarned || 1)) : '';
     panel.innerHTML =
       `<h1>${isWin ? s.victoryTitle : s.defeatTitle} ${starsStr}</h1>` +
+      (s.outcomeReasons[state.scenario.outcomeReason] ? `<p>${s.outcomeReasons[state.scenario.outcomeReason]}</p>` : '') +
       `<p class="subtitle">${s.timeLabel}: ${s.tributeCountdown(state.timeS)} · ${s.killsLabel}: ${state.sides[0].totalKills} · ${s.lossesLabel}: ${state.sides[0].totalLosses}</p>`;
 
     // Timeline Chart Canvas (Population, Army & Gold over match time!)
@@ -3550,7 +3571,15 @@ export class GameHud {
         this.selFastAges = !this.selFastAges;
         this.rebuildMenus();
       });
-      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn);
+      const pointsBtn = document.createElement('button');
+      pointsBtn.className = `btn ${this.selPoints ? 'btn-primary' : ''}`;
+      pointsBtn.textContent = `⚑ ${s.pointsVictoryLabel}: ${this.selPoints ? s.on : s.off}`;
+      pointsBtn.title = s.pointsVictoryHint(Math.round(POINTS_VICTORY.holdS / 60));
+      pointsBtn.addEventListener('click', () => {
+        this.selPoints = !this.selPoints;
+        this.rebuildMenus();
+      });
+      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn);
 
       const goRow = document.createElement('div');
       goRow.className = 'btn-row';
@@ -3572,6 +3601,7 @@ export class GameHud {
           aiPersonality: this.selPers,
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
+          pointsVictory: this.selPoints,
           showcaseMode: false,
         }),
       );
@@ -3586,6 +3616,7 @@ export class GameHud {
           aiPersonality: this.selPers,
           startAge: this.selStartAge,
           fastAges: this.selFastAges,
+          pointsVictory: this.selPoints,
           showcaseMode: false,
         }),
       );
