@@ -26,6 +26,7 @@ import { pushAlert } from './alerts.ts';
 import { consumeRationsFromStock, findKeep, getChapelMoraleBonus, recordConsumed, recordProduced, spawnCitizen } from './economy.ts';
 import { igniteAt } from './fire.ts';
 import { misfires, mudAt, mudPace, wetAimMul, wetReloadMul } from './weather.ts';
+import { carryOff } from './wounded.ts';
 import type { NavGrid } from './pathing.ts';
 import {
   beyondEscalade,
@@ -510,6 +511,7 @@ function applyDamageToRegiment(
     victim.alive = false;
     victim.deadS = 0;
     killed = 1;
+    carryOff(state, defender, victim.slotIndex);
     state.sides[defender.side].totalLosses++;
     const defCls = def.unitClass;
     const defLosses = (state.sides[defender.side].lossesByClass ??= {});

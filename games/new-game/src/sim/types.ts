@@ -142,6 +142,10 @@ export interface BuildingEntity {
   yard: ResourceMap;
   /** Remaining production orders for armament workshops (starts at 0; regulated via Barracks). */
   pendingOrders?: number;
+  /** Market: no caravans wanted, seconds to the next, trips made. */
+  noCaravans?: boolean;
+  caravanInS?: number;
+  caravanTrips?: number;
   /** House residents & pantry (rations + wine casks). */
   residents: number;
   houseFoodRations: number;
@@ -421,6 +425,9 @@ export interface AlertEvent {
     | 'fire'
     | 'pointsLead'
     | 'weather'
+    | 'caravanHome'
+    | 'caravanLost'
+    | 'caravanRobbed'
     | 'yardFull'
     | 'pointCaptured'
     | 'tributePaid'
@@ -488,6 +495,10 @@ export interface SideState {
   unpaidPenaltyActive: boolean;
   /** Starvation flag (Keep food store empty -> −25 army morale). */
   armyStarving: boolean;
+  /** Men in the infirmary, and how many have left it healed. */
+  wounded?: WoundedMan[];
+  woundedGapS?: number;
+  woundedBack?: number;
   /** Active Chapel count (> 0 -> +6 army morale). */
   hasChapel: boolean;
   /** Active Great Buildings (marchland GREAT): Cathedral, Town Hall, Manufactory. */
@@ -667,6 +678,7 @@ export type SimCommand =
   | { readonly type: 'buildSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[]; readonly gear: SiegeGearKind }
   | { readonly type: 'dropSiegeGear'; readonly side: SideId; readonly regimentIds: readonly number[] }
   /** Mend a building, or everything damaged with the walls (`buildingId: null`); `on: false` stops it. */
+  | { readonly type: 'setCaravans'; readonly side: SideId; readonly buildingId: number; readonly on: boolean }
   | { readonly type: 'repair'; readonly side: SideId; readonly buildingId: number | null; readonly on: boolean }
   | { readonly type: 'cancelPlannedRoads'; readonly side: SideId }
   | { readonly type: 'setGoodPriority'; readonly side: SideId; readonly good: GoodId; readonly priority: -1 | 0 | 1 }
@@ -707,6 +719,29 @@ export interface WeatherState {
   mud: number;
 }
 
+/** A merchant's wagon on its way between a market and the edge of the map. */
+export interface CaravanEntity {
+  readonly id: number;
+  readonly side: SideId;
+  readonly marketId: number;
+  /** Out with goods, beyond the edge, back with gold. */
+  phase: 'out' | 'away' | 'back';
+  readonly good: GoodId;
+  readonly amount: number;
+  readonly gold: number;
+  readonly outX: number;
+  readonly outZ: number;
+  awayS: number;
+  /** He walks like any townsman but is not one of the town. */
+  readonly driver: TownsfolkEntity;
+}
+
+export interface WoundedMan {
+  readonly unitType: UnitTypeId;
+  leftS: number;
+  waitedS: number;
+}
+
 export interface SimWorldState {
   readonly mapId: MapLayoutId;
   readonly seed: number;
@@ -726,6 +761,8 @@ export interface SimWorldState {
   gates: GateEntity[];
   /** Ladders and siege towers at the walls (absent in older saves). */
   escalades?: EscaladeEntity[];
+  /** Wagons on the road (absent in older saves). */
+  caravans?: CaravanEntity[];
   roads: RoadSegmentRecord[];
   trees: TreeEntity[];
   outcrops: OutcropEntity[];

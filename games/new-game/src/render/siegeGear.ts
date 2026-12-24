@@ -7,6 +7,7 @@ import {
   BoxGeometry,
   BufferAttribute,
   CylinderGeometry,
+  SphereGeometry,
   DynamicDrawUsage,
   Euler,
   InstancedMesh,
@@ -37,7 +38,7 @@ const LADDER_CAP = 120;
 const TOWER_CAP = 16;
 
 /** Beams of one colour each, darkened towards the ground and varied from plank to plank. */
-class Joiner {
+export class Joiner {
   private readonly parts: BufferGeometry[] = [];
 
   beam(w: number, h: number, d: number, x: number, y: number, z: number, wood: readonly [number, number, number], tilt = 0): void {
@@ -47,6 +48,11 @@ class Joiner {
   wheel(x: number, z: number, r: number): void {
     this.add(new CylinderGeometry(r, r, 0.16, 14).rotateZ(Math.PI / 2).translate(x, r, z), [0.12, 0.082, 0.05]);
     this.add(new CylinderGeometry(0.11, 0.11, 0.26, 8).rotateZ(Math.PI / 2).translate(x, r, z), [0.11, 0.1, 0.095]);
+  }
+
+  /** An egg of the given half-sizes. */
+  lump(rx: number, ry: number, rz: number, x: number, y: number, z: number, colour: readonly [number, number, number]): void {
+    this.add(new SphereGeometry(1, 10, 7).scale(rx, ry, rz).translate(x, y, z), colour);
   }
 
   private add(geo: BufferGeometry, wood: readonly [number, number, number]): void {
@@ -123,7 +129,7 @@ const SIZE = new Vector3();
 const EUL = new Euler();
 const MAT = new Matrix4();
 
-class Pieces {
+export class Pieces {
   readonly mesh: InstancedMesh;
   private n = 0;
   private last = -1;

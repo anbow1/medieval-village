@@ -419,7 +419,7 @@ export function allocateRolesForSide(state: SimWorldState, side: SideId): void {
 }
 
 /** Moves a citizen along their current path/destination with road (1.4x) and forest (0.7x) speeds. */
-function moveCitizenToward(
+export function moveCitizenToward(
   c: TownsfolkEntity,
   tx: number,
   tz: number,

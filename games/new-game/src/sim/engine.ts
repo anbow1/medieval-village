@@ -26,6 +26,8 @@ import { applyMissionSetup, createInitialTutorialSteps, stepScenario } from './m
 import { NavGrid } from './pathing.ts';
 import { walkerOf } from './siege.ts';
 import { createWeather, stepWeather } from './weather.ts';
+import { stepCaravans } from './caravans.ts';
+import { stepWounded } from './wounded.ts';
 import { TerrainField } from './terrain.ts';
 import { ForestGrid } from './trees.ts';
 import type {
@@ -628,6 +630,9 @@ export class SimEngine {
     const aiProdMul = getAiProductionMultiplier(this.state.scenario.difficulty);
     const { forestChanged, burntDown } = stepEconomy(this.state, dtS, this.terrain, this.nav, this.forest, aiProdMul);
     if (forestChanged || burntDown) this.navDirty = true;
+
+    stepCaravans(this.state, dtS, this.nav, this.terrain.halfSizeM);
+    stepWounded(this.state, dtS);
 
     const { navDirty: combatNavDirty } = stepCombat(this.state, dtS, this.terrain, this.nav);
     if (combatNavDirty) this.navDirty = true;

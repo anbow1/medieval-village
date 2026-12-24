@@ -1591,6 +1591,53 @@ export const WEATHER = {
   fireChanceLeft: 0.15,
 } as const;
 
+/** The wounded: which share of the fallen is saved, how many beds there are, how long they lie, how they come back. */
+export const WOUNDED = {
+  keepShare: 0.2,
+  keepBeds: 6,
+  keepHealS: 150,
+  chapelShare: 0.4,
+  sharePerLevel: 0.04,
+  chapelBeds: 12,
+  bedsPerLevel: 4,
+  chapelHealS: 75,
+  /** A regiment that rests this long, this near to the Keep, a barracks or the chapel takes its men back. */
+  quietS: 8,
+  rejoinM: 45,
+  /** One man every so many seconds; whom nobody fetches in `waitS` goes home as a townsman. */
+  gapS: 2,
+  waitS: 60,
+} as const;
+
+/** Merchant caravans from the markets to the edge of the map and back. */
+export const CARAVAN = {
+  firstS: 40,
+  everyS: 70,
+  retryS: 15,
+  afterRobberyS: 150,
+  /** Units in a load at market level 1, and more for each level. */
+  lot: 12,
+  lotPerLevel: 3,
+  /** Paid for the goods' value (the market itself pays 0.6-0.9). */
+  payMul: 1.25,
+  payPerLevel: 0.08,
+  /** What the town keeps back of each good, and of some of them more. */
+  keepsEach: 30,
+  keeps: { timber: 90, stone: 70, planks: 40, grain: 40 } as Partial<Record<GoodId, number>>,
+  /** Of a load of goods a robber gets this share of the value; gold he gets whole. */
+  lootShare: 0.8,
+  robM: 9,
+  guardM: 24,
+  pace: 1.15,
+  awayS: 20,
+  /** How far from the rim the wagon turns, the length of road it looks for, and how wide it passes enemy Keeps. */
+  rimM: 12,
+  roadM: 190,
+  clearOfKeepM: 90,
+  /** The computer sends one idle regiment after a wagon this near to its Keep. */
+  aiHuntsM: 150,
+} as const;
+
 /** The computer's woodcutters stop above this much timber in store and start again below the lower mark. */
 export const AI_TIMBER = { restAbove: 150, workBelow: 80 } as const;
 

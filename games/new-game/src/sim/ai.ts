@@ -10,6 +10,7 @@ import {
   AI_AGES,
   AI_ESCALADE,
   AI_TIMBER,
+  CARAVAN,
   ALL_GOODS,
   BUILDING_DEFS,
   ECONOMY,
@@ -22,6 +23,7 @@ import {
   type GoodId,
   type UnitTypeId,
 } from '../config.ts';
+import { preyNear } from './caravans.ts';
 import { countAliveSoldiers, nextSimRand } from './combat.ts';
 import { executeCommand, hasResources, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, eraOfKeepLevel, findKeep } from './economy.ts';
@@ -1246,6 +1248,15 @@ export function stepAiForSide(
         );
       }
     }
+  }
+
+  // 4b3. A merchant's wagon passing near home: one idle regiment goes after it
+  const idle = mobileRegs.filter((r) => !r.order && UNIT_DEFS[r.unitType].unitClass !== 'siege');
+  const prey = idle.length > 0 ? preyNear(state, side, keep.x, keep.z, CARAVAN.aiHuntsM) : null;
+  if (prey) {
+    const [px, pz] = [prey.driver.x, prey.driver.z];
+    const hunter = idle.reduce((a, b) => (Math.hypot(b.x - px, b.z - pz) < Math.hypot(a.x - px, a.z - pz) ? b : a));
+    executeCommand(state, { type: 'issueOrder', side, regimentIds: [hunter.id], order: { kind: 'march', x: px, z: pz } }, terrain, nav, forest, onNavDirty);
   }
 
   // 4c. Structured 3-phase wave lifecycle: gather -> stage (battle line 115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)

@@ -2495,23 +2495,29 @@ export async function buildMarchlandUnits(
       goodCounts[kind] = cnt + 1;
     };
 
-    for (const c of state.citizens) {
+    // The merchants on the road walk behind the townsfolk in the list, always with a wagon
+    const merchants = (state.caravans ?? []).filter((v) => v.phase !== 'away').map((v) => v.driver);
+    const townN = state.citizens.length;
+    for (let ci = 0; ci < townN + merchants.length; ci++) {
+      const merchant = ci >= townN;
+      const c = merchant ? merchants[ci - townN]! : state.citizens[ci]!;
       if (folkPools.length === 0) break;
       const fp = folkPools[c.id % folkPools.length]!;
       const y = heightAt(c.x, c.z);
       const pathHint = c.path.length > 0 ? 1.0 : 0;
       const ctr = updateTracker(citizenMotion, c.id, c.x, c.z, pathHint, simClockS, 0.12, 0.05);
       // A carrier's cart, wagon and horse reach farther than he does
-      const reachM = c.carryJob !== null ? REACH_FOOT_M + 1.5 : REACH_FOOT_M;
-      if (!cull.within(c.x, y + 1, c.z, reachM, 155)) continue;
+      const hauls = c.carryJob !== null || merchant;
+      const reachM = hauls ? REACH_FOOT_M + 1.5 : REACH_FOOT_M;
+      if (!cull.within(c.x, y + 1, c.z, reachM, merchant ? 260 : 155)) continue;
       const list = listFor(fp, cull, c.x, y, c.z);
       if (!list) continue;
       const clips = fp.clips;
 
-      const tLvl = state.sides[c.side]?.transportLevel ?? 1;
+      const tLvl = merchant ? 3 : (state.sides[c.side]?.transportLevel ?? 1);
       const isCarrier = c.role === 'carrier';
       const carrying = c.carryingGood !== null;
-      const pushingCart = isCarrier && c.carryJob !== null && tLvl === 2;
+      const pushingCart = isCarrier && hauls && tLvl === 2;
       const handsForward = (carrying && (!isCarrier || tLvl === 1)) || pushingCart;
       const moving = ctr.moving;
       const strideM = Math.max(c.travelM, ctr.strideM);
@@ -2556,7 +2562,7 @@ export async function buildMarchlandUnits(
       // Compute gentle terrain-following pitch & stride bob for L2 handcart carriers
       let cartSlopePitch = 0;
       let cartBob = 0;
-      if (isCarrier && c.carryJob !== null && tLvl === 2) {
+      if (isCarrier && hauls && tLvl === 2) {
         const wheelGroundY = heightAt(c.x + sinY * 1.72, c.z + cosY * 1.72);
         cartSlopePitch = Math.max(-0.32, Math.min(0.32, Math.atan2(y - wheelGroundY, 1.72)));
         cartBob = moving ? Math.abs(Math.sin(strideM * 3.8)) * 0.02 : 0;
@@ -2566,7 +2572,7 @@ export async function buildMarchlandUnits(
       if (c.carryingGood !== null) {
         const gKind = mapGoodToProp(c.carryingGood);
         const baseScale = GOOD_PROP_SCALES[gKind].carry;
-        if (isCarrier && c.carryJob !== null && tLvl === 2) {
+        if (isCarrier && hauls && tLvl === 2) {
           const bedDist = 1.02;
           pushGood(
             c.carryingGood,
@@ -2576,7 +2582,7 @@ export async function buildMarchlandUnits(
             c.yawRad,
             baseScale * 1.12,
           );
-        } else if (isCarrier && c.carryJob !== null && tLvl === 3) {
+        } else if (isCarrier && hauls && tLvl === 3) {
           pushGood(
             c.carryingGood,
             c.x + 1.0 * cosY - 0.3 * sinY,
@@ -2592,7 +2598,7 @@ export async function buildMarchlandUnits(
       }
 
       // Render L2 Handcart or L3 Horse & Wagon for active carriers!
-      if (isCarrier && c.carryJob !== null) {
+      if (isCarrier && hauls) {
         if (tLvl === 2 && handcartMesh && handcartCount < CART_CAP) {
           TEMP_POS.set(c.x, y + cartBob, c.z);
           TEMP_EULER.set(cartSlopePitch, c.yawRad, 0, 'YXZ');

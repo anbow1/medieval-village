@@ -35,6 +35,7 @@ import { hasResources, inspectBuildingUpgrade, inspectRegimentReinforce, inspect
 import { computeProductionRates, countFoodRationsInStock, countPopulation, eraOfSide, findKeep, getMarketTradeMultipliers, listBottlenecks } from '../sim/economy.ts';
 import { ALL_MAP_IDS } from '../sim/maps.ts';
 import { canRepair, damagedWalls, repairCost } from '../sim/fire.ts';
+import { infirmaryOf, woundedBeds } from '../sim/wounded.ts';
 import { canCarrySiegeGear } from '../sim/siege.ts';
 import type { TerrainField, MapLayoutId } from '../sim/terrain.ts';
 import type {
@@ -836,6 +837,20 @@ export class GameHud {
       if (cpSummary) this.minimapCanvas.title = cpSummary;
     }
 
+    // Merchants' wagons
+    for (const c of state.caravans ?? []) {
+      if (c.phase === 'away') continue;
+      const [cx, cy] = [toPx(c.driver.x), toPy(c.driver.z)];
+      ctx.fillStyle = c.side === 0 ? '#ffe08a' : '#ffb27a';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 3);
+      ctx.lineTo(cx + 3, cy);
+      ctx.lineTo(cx, cy + 3);
+      ctx.lineTo(cx - 3, cy);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     // Regiments
     for (const r of state.regiments) {
       if (countAliveSoldiers(r) === 0) continue;
@@ -1292,6 +1307,10 @@ export class GameHud {
     }
   }
 
+  get language(): LangCode {
+    return this.lang;
+  }
+
   setLighting(preset: LightingPresetId): void {
     this.lighting = preset;
     this.rebuildMenus();
@@ -1300,6 +1319,14 @@ export class GameHud {
   setGovernorEnabled(enabled: boolean): void {
     this.governorEnabled = enabled;
     this.rebuildMenus();
+  }
+
+  /** Where the market's wagon is, or when the next one leaves. */
+  private caravanLine(state: SimWorldState, b: SimWorldState['buildings'][number]): string {
+    const s = STRINGS[this.lang];
+    const c = state.caravans?.find((v) => v.marketId === b.id);
+    if (c) return c.phase === 'out' ? s.caravanOut(`${c.amount} ${GOOD_ICONS[c.good]}`, c.gold) : s.caravanBack(c.gold);
+    return b.noCaravans ? s.caravansOff : s.caravansWait;
   }
 
   /** What an alert says in the player's language: its kind, and whom or what it is about. */
@@ -1314,6 +1341,7 @@ export class GameHud {
       const [side, left] = al.detail.split(':').map(Number);
       return s.pointsLeadAlert(side === 0 ? s.pointsMine : side === 1 ? s.jumpRival1Btn : s.jumpRival2Btn, left ?? 0);
     }
+    if (al.kind === 'caravanHome' || al.kind === 'caravanLost' || al.kind === 'caravanRobbed') return s.caravanAlerts[al.kind](Number(al.detail));
     if (al.kind === 'weather') return al.detail === 'rain' ? s.rainBegins : s.rainEnds;
     if (what === undefined) return al.detail || al.kind;
     const about =
@@ -1872,7 +1900,8 @@ export class GameHud {
       `<span class="res-sep">|</span>` +
       `<span class="res-chip ${rations < 10 ? 'warn' : ''}" title="Racje żywności">🍽 ${rations}</span>` +
       `<span class="res-chip">👥 ${pop.total}/${pop.capacity} (${s.freeCarriersLabel} ${pop.carriers + pop.builders})</span>` +
-      `<span class="res-chip ${p0.armyStarving || p0.unpaidPenaltyActive ? 'warn' : ''}">⚔ ${armyMen}/${armyCap}</span>`;
+      `<span class="res-chip ${p0.armyStarving || p0.unpaidPenaltyActive ? 'warn' : ''}">⚔ ${armyMen}/${armyCap}</span>` +
+      (p0.wounded?.length ? `<span class="res-chip" title="${s.woundedHint}">✚ ${p0.wounded.length}</span>` : '');
 
     // Objective / Scenario strip
     this.objStripEl.innerHTML = '';
@@ -2756,6 +2785,7 @@ export class GameHud {
             prodInfoText = isPl
               ? `${lblProd}: handel po 10 szt. (sprzedaż ${sellPct}% / kupno ${buyPct}%${tollNote})`
               : `${lblProd}: 10-unit trades (sell ${sellPct}% / buy ${buyPct}%${tollNote})`;
+            if (b.side === 0) prodInfoText += `<br>🐴 ${this.caravanLine(state, b)}`;
             break;
           }
           case 'chapel': {
@@ -2763,6 +2793,7 @@ export class GameHud {
             prodInfoText = isPl
               ? `${lblProd}: +${mor} morale dla całej armii · ${lblCost}: ${lblFree}`
               : `${lblProd}: +${mor} morale for all armies · ${lblCost}: ${lblFree}`;
+            prodInfoText += `<br>✚ ${s.woundedLine(infirmaryOf(state, 0)?.id === b.id ? (state.sides[0].wounded?.length ?? 0) : 0, woundedBeds(b))}`;
             break;
           }
           case 'well': {
@@ -2963,7 +2994,7 @@ export class GameHud {
             : b.type === 'watchtower'
               ? `g:${b.garrisonCount}:${b.garrisonType ?? ''}:${b.garrisonRegimentIds.join(',')}`
               : b.type === 'market'
-                ? `mk:${marketRates.level}`
+                ? `mk:${marketRates.level}:${b.noCaravans === true}`
                 : String(b.pendingOrders ?? 0);
       const rallyKey = b.rallyPoint ? `${Math.round(b.rallyPoint.x)},${Math.round(b.rallyPoint.z)}` : '';
       const isRallyTool = this.activeTool?.kind === 'rallyPoint' && this.activeTool.buildingId === b.id;
@@ -3197,6 +3228,12 @@ export class GameHud {
 
         // Market (`Targ`): full 20-good trade grid (from raw materials to weapons & armour) with level-scaled spread!
         if (b.type === 'market' && b.buildProgress >= 1) {
+          const cBtn = document.createElement('button');
+          cBtn.className = `insp-btn ${b.noCaravans ? '' : 'active'}`;
+          cBtn.textContent = `🐴 ${s.caravansLabel}: ${b.noCaravans ? s.off : s.on}`;
+          cBtn.title = s.caravansHint;
+          cBtn.addEventListener('click', () => this.cb.onExecute({ type: 'setCaravans', side: 0, buildingId: b.id, on: b.noCaravans === true }));
+          this.inspectorEl.appendChild(cBtn);
           const mRow = document.createElement('div');
           mRow.className = 'insp-market-grid';
           for (const g of MARKET_GOODS) {

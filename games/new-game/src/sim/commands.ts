@@ -1310,6 +1310,13 @@ export function executeCommand(
       return { ok: started > 0, reason: started > 0 ? 'ok' : reason };
     }
 
+    case 'setCaravans': {
+      const b = state.buildings.find((x) => x.id === cmd.buildingId && x.side === cmd.side && x.type === 'market' && x.hp > 0);
+      if (!b) return { ok: false, reason: 'invalidBuilding' };
+      b.noCaravans = !cmd.on;
+      return { ok: true, reason: 'ok' };
+    }
+
     case 'repair': {
       let n = 0;
       for (const b of state.buildings) {

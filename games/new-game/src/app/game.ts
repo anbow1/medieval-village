@@ -213,6 +213,7 @@ export class Game {
       },
       onPlacementHover: (reason, sx, sy) => this.ui.setPlacementHover(reason, sx, sy),
       onWorldHover: (text, sx, sy) => this.ui.setWorldHover(text, sx, sy),
+      getLang: () => this.ui.language,
       onRotateHint: (msgKey) => this.ui.showRotateHint(msgKey),
     });
     // FPS/marchland controls: when troops are selected, right-drag rotates target formation instead of orbiting camera!
