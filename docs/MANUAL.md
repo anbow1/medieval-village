@@ -1,4 +1,4 @@
-# Marchland — podręcznik gry
+# Medieval village — podręcznik gry
 
 Wszystko, co gracz widzi i czym steruje: menu i ustawienia, ekran gry z każdą liczbą na nim, panele, sterowanie
 myszą, klawiaturą i dotykiem, prowadzenie wojska, gospodarka w skrócie, animacje pracy i walki, kampania.
@@ -8,20 +8,27 @@ Liczby reguł (ceny, siła jednostek, produkcja) są w dokumentach generowanych 
 (techniki) — w [PLAYBOOK.md](PLAYBOOK.md); misje — w [CAMPAIGN.md](CAMPAIGN.md). Napisy w nawiasach
 „tak” są dokładnie tymi z polskiej wersji gry.
 
+*Rozdziały 3–8 powstały dla pierwszej wersji gry i opisują ją przy trzech poziomach budynków. Dziś budynki i gród mają
+pięć poziomów, a doszły epoki, szturm murów, pożary, pogoda, ranni i karawany (§12). Gdzie liczby się różnią, ważne są
+dokumenty z ustawień gry: RULES, UNITS, BUILDINGS, ECONOMY.*
+
 ---
 
 ## 1. Menu główne
 
-Ekran tytułowy („Marchland”) ustawia grę przed startem. Wybór jest zapamiętany do następnej gry na tym
+Ekran tytułowy ustawia grę przed startem. Wybór jest zapamiętany do następnej gry na tym
 urządzeniu (grafika) albo przez adres strony (mapa, zamek).
 
 | Wiersz | Wybory | Co zmienia |
 |---|---|---|
-| **Poziom** | Łatwy · Normalny · Trudny | tempo pracy miasta komputera (×0,7 / ×1 / ×1,35) i wielkość jego fal ataku |
-| **Grafika** | Wysoka · Niska · Bardzo niska | patrz niżej; wybór z menu wygrywa z `q=` w adresie i jest zapamiętany |
+| **Poziom** | Łatwy · Średni · Trudny | tempo pracy miasta komputera, twoje zapasy na start i liczebność fal (RULES §17) |
+| **Grafika** | Wysoka · Średnia · Niska · Ultra niska | patrz niżej; wybór z menu wygrywa z `q=` w adresie i jest zapamiętany |
 | **Tryb** | Potyczka · Obrona · Samouczek · Kampania | rodzaj gry (§1.1) |
-| **Przeciwnik gra** | z umiarem · jak budowniczy · jak najeźdźca | charakter komputera: budowniczy atakuje później większymi falami (×1,5 ludzi, ×1,35 czasu), najeźdźca wcześniej mniejszymi i co 150 s wysyła oddział palić budynki na skraju miasta |
-| **Mapa** | Otwarte pole · Przeprawa · Bór · Dolina | układ mapy (§1.2); *Twierdza* jest tylko w kampanii |
+| **Przeciwnik gra** | Gospodarz · Zagończyk · Rycerz | charakter komputera: gospodarz rozwija osadę i uderza później większą siłą, zagończyk najeżdża wcześnie małymi siłami, rycerz stawia na ciężką jazdę i oblężenie |
+| **Epoka startowa**, **Szybkie epoki** | Średniowiecze · Wczesna nowożytność · XIX wiek | od czego zaczyna się gra; szybkie epoki: poziomy 4 i 5 grodu tańsze i krótsze o 35 % |
+| **Zwycięstwo przez punkty** | wł. · wył. | tylko potyczka: wygrywa też ten, kto przez 8 minut trzyma większość punktów na mapie |
+| **Pogoda** | wł. · wył. | deszcz i błoto w potyczce i obronie (§12.3) |
+| **Mapa** | Przeprawa · Otwarte pole · Bór · Dolina · Trzech panów | układ mapy (§1.2); *Twierdza* jest tylko w kampanii |
 | **Zamek** | 1. Róg · 2. Zachód · 3. Południe | miejsce zamku gracza; zamek komputera stoi zawsze naprzeciw (ten sam układ obrócony o pół koła); obok mała mapka z oboma zamkami, górami i skałami |
 
 Wiersze *Przeciwnik gra*, *Mapa* i *Zamek* znikają w kampanii; w ich miejscu jest **lista misji** (§10).
@@ -30,7 +37,7 @@ i numer wersji.
 
 **Grafika — co robi każdy poziom:**
 
-| | Wysoka | Niska | Bardzo niska |
+| | Wysoka | Średnia i Niska | Ultra niska |
 |---|---|---|---|
 | gęstość pikseli | do 2 × | do 1,5 × | 1 × |
 | cienie | tak (mapa 2048) | tak (1024) | nie |
@@ -45,10 +52,10 @@ ruszy, gra sama przechodzi na WebGL2 i pokazuje okno z raportem grafiki do wysł
 ### 1.1 Tryby
 
 - **Potyczka** — miasto przeciw miastu komputera; wygrywa ten, kto zburzy zamek przeciwnika.
-- **Obrona** — 30 minut przeciw falom (pierwsza po 7 min, potem co 4 min, coraz większe); komputer nie
-  buduje. Pasek u góry: „Obrona: do końca mm:ss · fal N · następna za N s”.
+- **Obrona** — 9 minut na przygotowania, potem 10 fal co 2,5 minuty, coraz większych; kto stoi po 34 minutach,
+  wygrywa. Komputer nie buduje. Pasek u góry: „Obrona: do końca mm:ss · fal N · następna za N s”.
 - **Samouczek** — 7 kroków od drwala do koszar; pasek u góry pokazuje bieżący krok i odhacza go sam.
-- **Kampania** — 5 misji jednej wojny (§10).
+- **Kampania** — 7 misji jednej wojny (§10).
 
 ### 1.2 Mapy
 
@@ -59,6 +66,7 @@ ruszy, gra sama przechodzi na WebGL2 i pokazuje okno z raportem grafiki do wysł
 | Bór | las prawie wszędzie, polana przy każdym zamku i wąska droga między nimi |
 | Dolina | dwa grzbiety gór wzdłuż drogi między zamkami, przełęcz przy drugim końcu |
 | Twierdza (kampania) | zamek wroga na płaskowyżu, bez jeziora, złóż i lasu wokół |
+| Trzech panów | większa mapa (860 m) i dwóch przeciwników, którzy walczą też ze sobą |
 
 Na każdej mapie są trzy **punkty do zajęcia** w środku: bogata kopalnia (ruda), kamieniołom w polu (kamień),
 wieś (złoto i zboże). Oddział postawiony przy punkcie na 20 s, bez wroga w promieniu 30 m, zajmuje go; punkt
@@ -66,7 +74,8 @@ daje towary co minutę, dopóki nie zajmie go przeciwnik. Maszt nad punktem ma b
 
 ### 1.3 Adres strony (dla zaawansowanych)
 
-`?map=field|river|forest|valley|fortress`, `&start=0|1|2`, `&mode=campaign&mission=N`, `&q=high|low|minimal`,
+`?map=openField|crossing|forest|valley|fortress|triangle`, `&mode=campaign&mission=N`, `&q=high|low|minimal|veryLow`,
+`&weather=1` (pogoda), `&points=1` (zwycięstwo przez punkty), `&age=1|2|3`, `&fastAges=1`,
 `&lang=pl|en`, `&gl` (wymusza WebGL2), `&seed=N` (te same losowania), `&autostart` (bez menu), `&debug`
 (okno `window.__debug` do pomiarów), `&scene=battle|town` (gotowa sytuacja do zrzutów).
 
@@ -520,13 +529,15 @@ Lista misji w menu: numer, tytuł, gwiazdki (☆ puste), „najpierw wygraj popr
 odprawa wybranej misji. Do następnej misji idzie najwyżej 8 najsilniejszych oddziałów (z doświadczeniem)
 i połowa złota (do 800); postęp zapisuje się na urządzeniu.
 
-| Misja | Mapa | Cel | Druga gwiazdka |
+| Misja | Mapa | Cel | Trzecia gwiazdka |
 |---|---|---|---|
-| 1. Trybut | Przeprawa | zapłać trybut w 30 min (albo odeprzyj 200 najeźdźców) | 4 oddziały przy zapłacie (obrona: do 3 gwiazdek za ocalałych) |
-| 2. Obóz za rzeką | Przeprawa | nie zostaje żaden oddział wroga | straty poniżej 30% |
-| 3. Odbicie osady | Dolina | 20 s na rynku wsi bez wroga w 30 m | przed odsieczą (12. min) |
-| 4. Odbudowa i wielka armia | Dolina | 160 ludzi w 10 oddziałach i zamek 3; 6 ruin do odbudowy za pół ceny | wróg nie zburzy budynku |
-| 5. Twierdza | Twierdza | rozbić gwardię na dziedzińcu | wyłom w 10 min, żadne działo nie stracone |
+| 1. Danina pograniczna | Przeprawa | zapłacić daninę w 30 min albo odeprzeć najazd | cztery oddziały przy zapłacie albo odparty najazd |
+| 2. Mroczny Bór | Bór | oczyścić obóz rozbójników na wschodniej polanie | straty poniżej 30 % |
+| 3. Osada w Dolinie | Dolina | zająć środkową osadę | przed odsieczą (12. min) |
+| 4. Wielki Zaciąg | Dolina | 160 ludzi w 10 oddziałach i gród poziomu 3 | żaden budynek nie stracony |
+| 5. Donżon Twierdzy | Twierdza | rozbić gwardię na dziedzińcu | wyłom w 10 min, żadne działo nie stracone |
+| 6. Bastion Epoki Prochu | Twierdza | rozbić Gwardię Prochową bastionu | wyłom w 12 min, żadne działo nie stracone |
+| 7. Pole Artylerii | Otwarte pole | rozbić Wielką Baterię i gwardię Karmazynu albo zburzyć ich gród | żadne działo i żaden budynek nie stracone |
 
 Szczegóły i pomiary: [CAMPAIGN.md](CAMPAIGN.md).
 
@@ -538,7 +549,37 @@ pobiera się w tle i włącza przy następnym uruchomieniu albo od razu z paska 
 tablecie wybierz grafikę „Bardzo niska”. Gdy coś pójdzie źle, przy następnym uruchomieniu pojawia się przycisk
 „Błędy z poprzedniego uruchomienia” z tekstem do skopiowania.
 
-## 12. Zastosowane techniki — gdzie są opisane
+## 12. Nowe mechaniki
+
+Wszystkie liczby: [RULES.md](RULES.md), §4–6, §8 i §16.
+
+### 12.1 Szturm murów
+
+Zaznacz oddział pieszy do walki wręcz i zamów **drabiny** (od razu) albo **wieżę oblężniczą** (gród poziomu 2). Oddział
+buduje sprzęt na miejscu, najszybciej, gdy stoi, i niesie go ze sobą. Prawy klik w mur wroga: ustawia sprzęt i przechodzi
+górą, a za nim może iść każda inna piechota. Obrońca zrzuca drabinę, jeśli postawi oddział tuż za murem.
+
+### 12.2 Pożary i naprawa
+
+Zapalony budynek gaszą mieszkańcy z okolicy; studnia w pobliżu przyspiesza gaszenie. Uszkodzony budynek ma w panelu przycisk
+**Napraw**, a panel grodu naprawia wszystko naraz razem z murami. Nikt nie naprawia, gdy wróg jest obok.
+
+### 12.3 Pogoda
+
+U góry widać, czy pada i czy jest błoto. W deszczu muszkiety nie odpalają co trzeci raz, a łucznicy celują gorzej; w błocie
+grzęzną działa i jazda. Deszcz to dobra chwila na atak na linię muszkieterów, a zła na szarżę.
+
+### 12.4 Ranni
+
+Część poległych trafia na sienniki przed kaplicą, a gdy jej nie ma, przed grodem. Liczbę rannych pokazuje **✚** u góry, a panel
+kaplicy liczbę posłań. Wyleczeni wracają za darmo: niech przerzedzony oddział odpocznie przy grodzie, koszarach lub kaplicy.
+
+### 12.5 Karawany
+
+Targ sam wysyła nadwyżki na skraj mapy i zarabia na nich więcej niż przy zwykłej sprzedaży. Wóz to mały romb na mapce. Oddział
+idący obok chroni go przed rabunkiem; twój oddział przy wrogim wozie zabiera jego ładunek. Wysyłanie wyłącza się w panelu targu.
+
+## 13. Zastosowane techniki — gdzie są opisane
 
 | Temat | PLAYBOOK |
 |---|---|

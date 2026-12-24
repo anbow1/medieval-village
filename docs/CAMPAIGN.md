@@ -1,5 +1,8 @@
 # Marchland — kampania (propozycja do decyzji)
 
+*Gra ma dziś siedem misji: po pięciu opisanych niżej są jeszcze VI. Bastion Epoki Prochu i VII. Pole Artylerii. Ich cele i
+czasy oraz aktualne liczby wszystkich misji: [RULES.md](RULES.md) §18.*
+
 Pięć misji jednej opowieści: księstwo na pograniczu kupuje czas trybutem, rozbija obóz najeźdźcy,
 odbija swoją osadę, odbudowuje ją w pełną armię i zdobywa twierdzę wroga. Kolejność i treść misji
 pochodzą od właściciela projektu; tu jest to, jak je zrobić **z tego, co gra już ma**, i krótka lista

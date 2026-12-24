@@ -2,6 +2,15 @@
 
 > Newest entries first (`GUIDE.md` §1, §6). Every measurement includes date, commit, exact method (script, preset, view, alternating before/after runs), Before | After table (pipelines, draw calls / triangles, texture memory, ready / GPU idle, build size), screenshot comparison crops in `games/new-game/results/<date>/`, and the decision + number behind it. Reverted attempts are logged too.
 
+## 2026-12-24 · Siege, fires, points, weather, wounded, caravans
+
+- **Pathing:** a regiment shut in by walls searched the whole map every tick (3 ms each); it now asks again once a second.
+  The escalade test scene went from 4.5 s to 0.54 s.
+- **Computer's town (20 min, no player):** 11-12 buildings and 24 men before, 17-22 buildings after the timber and food fixes.
+- **Defence, the computer playing the defender:** falls on wave 9 (easy), 7 (normal), 6 (hard). Not yet tried on a person.
+- **Draw calls:** rain, ladders, towers, bridges and pallets are one instanced call each, hidden while there are none.
+- Frame rate on a real tablet or graphics card was **not** measured: only a software renderer was at hand.
+
 ## 2026-12-22 · Marchland's techniques on every preset; building solutions exchanged between the two games
 
 Contains the unmerged branch `claude/wonderful-noether-jnxnx9` (iPad boot crash, batched warm-up, shared shaders, recovery from a lost GPU).

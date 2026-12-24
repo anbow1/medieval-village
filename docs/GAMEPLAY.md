@@ -235,7 +235,13 @@ jednostka nie wygrywa z każdą inną; każda ma kontrę tańszą od siebie.
    zbudowania drugi tryb: korzysta z gotowych fal komputera.
 3. **Samouczek** — pierwsze 8 minut potyczki z podpowiedziami wyzwalanymi
    stanem gry („zboże leży pod polem — brakuje tragarzy”).
-4. **Kampania** pięciu misji z przenoszeniem wojska — propozycja do decyzji: `CAMPAIGN.md`.
+4. **Kampania** siedmiu misji z przenoszeniem wojska — propozycja do decyzji: `CAMPAIGN.md`.
+
+5. **Zwycięstwo przez punkty** — przełącznik potyczki: 8 minut z większością punktów na mapie też wygrywa.
+
+**Mechaniki dodane później** (liczby w [RULES.md](RULES.md)): szturm murów drabinami i wieżą oblężniczą; pożary, które gaszą
+mieszkańcy, i naprawa budynków oraz murów; deszcz i błoto (przełącznik); ranni, którzy wracają do oddziałów; karawany z
+targu, które można ograbić. Komputer używa ich wszystkich.
 
 ## 9. Interfejs
 
@@ -263,8 +269,8 @@ zapamiętuje widok kamery, F5…F8 do niego wraca. **Kontry** w podpowiedzi przy
 
 **Tryby** (menu „Tryb”): *Potyczka* z komputerem, który gra *z umiarem*, *jak budowniczy*
 (fale później, większe) albo *jak najeźdźca* (mniejsze fale wcześniej i co 2,5 min zagon
-szybkiego oddziału na zabudowania za miastem); *Obrona* — bez miasta wroga, fale spod jego
-zamku od 7. minuty co 4 min, większe co drugą, wygrana po 30 minutach; *Samouczek* — siedem
+szybkiego oddziału na zabudowania za miastem); *Obrona* — bez miasta wroga, 9 minut na
+przygotowania i 10 fal co 2,5 min, wygrana po 34 minutach; *Samouczek* — siedem
 kroków (drwal, zagroda i chata, młyn i piekarnia, kamieniołom, milicja, ruch oddziałem,
 koszary) z plakietką u góry, każdy zaliczany sam, gdy miasto go pokazuje.
 

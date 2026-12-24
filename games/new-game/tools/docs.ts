@@ -2,6 +2,7 @@
 //   - docs/BUILDINGS.md  (English — all 36 buildings, Keep L1-L5, L1-L5 upgrade perks, streets & dirt tracks)
 //   - docs/ECONOMY.md    (Polish  — people, transport L1-L3, logistics, food/wine, streets/tracks, L1-L5 scaling)
 //   - docs/UNITS.md      (Polish  — all 20 units across 3 Ages, shooters, field artillery, refit paths & counters)
+//   - docs/RULES.md      (Polish  — every rule with its numbers, text in tools/rulesDoc.ts)
 //
 // Run `npm run docs` (tools/write-docs.ts) after any change to `src/config.ts`.
 // `tests/docs.test.ts` fails if any generated document on disk differs from what this module produces.
@@ -25,6 +26,7 @@ import {
   type ResourceMap,
   type UnitTypeId,
 } from '../src/config.ts';
+import { rulesDoc } from './rulesDoc.ts';
 
 const GOOD_EN: Record<GoodId, string> = {
   gold: 'gold',
@@ -540,4 +542,5 @@ export const DOCS: readonly { path: string; render: () => string }[] = [
   { path: 'docs/BUILDINGS.md', render: buildingsDoc },
   { path: 'docs/ECONOMY.md', render: economyDoc },
   { path: 'docs/UNITS.md', render: unitsDoc },
+  { path: 'docs/RULES.md', render: rulesDoc },
 ];
