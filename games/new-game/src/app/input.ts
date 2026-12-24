@@ -14,6 +14,7 @@ import {
   pointNearBuildingFootprintL5,
   UNIT_DEFS,
   type BuildingTypeId,
+  type LangCode,
 } from '../config.ts';
 import type { FormationGhostPreview, FormationGhostUnitPreview, PlacementGhostPreview } from '../render/combatFx.ts';
 import { countAliveSoldiers } from '../sim/combat.ts';
@@ -25,11 +26,12 @@ import type {
   PlacementRejectionReason,
   RegimentEntity,
   SavedArmyFormation,
+  SideId,
   SimCommand,
 } from '../sim/types.ts';
 import type { RtsCameraGoal } from '../sim/cameraMath.ts';
 import type { RtsCameraController } from './rtsCamera.ts';
-import { STRINGS, type LangCode } from '../ui/strings.ts';
+import { STRINGS } from '../ui/strings.ts';
 
 export type PlacementTool =
   | null
