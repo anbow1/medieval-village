@@ -2,6 +2,16 @@
 
 > Newest entries first (`GUIDE.md` §1, §6). Every measurement includes date, commit, exact method (script, preset, view, alternating before/after runs), Before | After table (pipelines, draw calls / triangles, texture memory, ready / GPU idle, build size), screenshot comparison crops in `games/new-game/results/<date>/`, and the decision + number behind it. Reverted attempts are logged too.
 
+## 2026-12-25 · Torn figures on Low
+
+- **Reported:** on an iPad (Low) knights and riders seen from a few metres had holes, specks round the waist and torn sleeves.
+- **Cause:** the models, on every preset: thinning had left the swordsman in 393 loose pieces with straps in the air, and
+  tore the knight rider's sleeves and boots. Low showed it most, drawing under one pixel per point with no anti-aliasing.
+- **Changed:** `tools/assets/mend_figures.py` (swordsman 4 103 → 5 013 triangles, landsknecht 4 311 → 6 121, hussar
+  3 191 → 3 255); heavy cavalry on the whole `rider.json`, with lance and shield; 4× MSAA on Low except on weak GPUs.
+- **Checked:** close views before and after on Low (WebGL2), Low (WebGPU) and Medium, no console errors.
+  Frame rate on a real tablet was not measured.
+
 ## 2026-12-25 · Windows program, Ultra, larger armies in Skirmish
 
 - **Measured how:** production build, map `crossing`, WebGL2 on SwiftShader, 480×270; **draw calls / million triangles** per frame.

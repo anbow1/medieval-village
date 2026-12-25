@@ -78,10 +78,13 @@
   **CC BY 4.0**: thinned to about 1 600 triangles, the jacket in the side's colour. Motion from Mixamo (a standing
   idle — the infantry's, on the same author's skeleton, since the townsmen's bent his elbows out — Walking, Picking
   Up, Putting Down).
-- `knight_rider.json` — the knights (heavy cavalry), made by `rigged.py --seated` from **"Hospitaler Talking"** by
+- `knight_rider.json` — the knights' former rider (not drawn now: thinning tore him; they ride as `rider.json`), made by `rigged.py --seated` from **"Hospitaler Talking"** by
   **putns** (https://sketchfab.com/3d-models/hospitaler-talking-a640ec0a01c1480d8d9531e1c26e4777), licensed
   **CC BY 4.0**: thinned to about 3 200 triangles, the surcoat in the side's colour (over the order's cross: the
   game's sides are invented); his flag left out.
 
 - The musketeers', line infantry's and riflemen's standing idle is Mixamo's **Rifle Idle** (the musket held at the
   port), sent by the owner.
+- `swordsman.json`, `landsknecht.json` and `hussar_rider.json` were then mended by `tools/assets/mend_figures.py`: the
+  loose straps that thinning had left in the air taken off, a closed body put under the armour so that no gap shows the
+  ground behind, and the hussar's missing forearms added.
