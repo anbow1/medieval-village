@@ -47,7 +47,7 @@ import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { isHighOrUltra, CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type ToneMappingChoice } from '../config.ts';
-import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
+import { FORCE_GL_KEY, isWeakGpu, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
 import { noteReversedDepth } from './decals.ts';
@@ -324,7 +324,9 @@ export class RenderStage {
     const qCfg = QUALITY_PRESETS[opts.quality];
     const usePostPipeline = qCfg.traaEnabled;
     const renderer = new WebGPURenderer({
-      antialias: false,
+      // Low draws at less than one pixel per point and without FXAA: armour from close up fell apart into stairs and
+      // specks. Four samples cost a tablet's tiled GPU little; the weakest GPUs and Ultra Low do without.
+      antialias: opts.quality === 'minimal' && !isWeakGpu(),
       powerPreference: 'high-performance',
       trackTimestamp: usePostPipeline,
       reversedDepthBuffer: usePostPipeline && !forceWebGL && isHighOrUltra(opts.quality),

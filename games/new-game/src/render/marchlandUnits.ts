@@ -1926,7 +1926,7 @@ export async function buildMarchlandUnits(
             'townswoman-worker.json',
           ];
 
-  const totalSteps = 9 + 5 + 12 + folkFiles.length;
+  const totalSteps = 9 + 4 + 12 + folkFiles.length;
   let doneSteps = 0;
   const stepDone = () => {
     doneSteps++;
@@ -1970,12 +1970,11 @@ export async function buildMarchlandUnits(
     stepDone();
   });
 
-  // Mounted units + draft horse share warhorse.json & medieval/era riders (including Hospitaller knight_rider.json!)
+  // Mounted units + draft horse share warhorse.json & medieval/era riders (all medieval riders on rider.json: thinning tore knight_rider.json's sleeves and boots)
   // Cuirassiers use the watertight seated `rider.json` body with polished steel cuirass & sculpted brass-crested plumed helm
   // instead of the over-decimated photogrammetry `cuirassier_rider.json` (which had missing triangles).
-  const [riderM, knightRiderM, warhorseM, dragoonM, hussarM, lanceW, spearW, sabreW, kiteW] = await Promise.all([
+  const [riderM, warhorseM, dragoonM, hussarM, lanceW, spearW, sabreW, kiteW] = await Promise.all([
     fetchJson<BodyModel>(`${base}/soldiers/rider.json`).finally(stepDone),
-    fetchJson<BodyModel>(`${base}/soldiers/knight_rider.json`).finally(stepDone),
     fetchJson<RiggedModel>(`${base}/soldiers/warhorse.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/dragoon_rider.json`).finally(stepDone),
     fetchJson<BodyModel>(`${base}/soldiers/hussar_rider.json`).finally(stepDone),
@@ -1988,8 +1987,7 @@ export async function buildMarchlandUnits(
   if (riderM && warhorseM) {
     const lc = buildMountedPool(scene, 'ML_Unit_lightCav', false, warhorseM, riderM, false, false, kitWeapons);
     if (lc) unitPools.set('lightCav', lc);
-    const heavyRider = knightRiderM ?? riderM;
-    const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, heavyRider, Boolean(knightRiderM), false, kitWeapons);
+    const hc = buildMountedPool(scene, 'ML_Unit_heavyCav', true, warhorseM, riderM, false, false, kitWeapons);
     if (hc) unitPools.set('heavyCav', hc);
     const cr = buildMountedPool(scene, 'ML_Unit_cuirassiers', true, warhorseM, riderM, true, true, kitWeapons);
     if (cr) unitPools.set('cuirassiers', cr);
