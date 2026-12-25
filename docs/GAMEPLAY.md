@@ -101,7 +101,7 @@ minut (dziś na normalnym poziomie nie kończy się wcale — obrona jest za moc
   z chaty do warsztatu; bez niego budynek stoi.
 - **Werbunek zabiera ludzi**: regiment to 12 (jazda 8, balisty 6, trebusz 8)
   mieszkańców, którzy idą do koszar po ekwipunek i dopiero wtedy stają w szyku.
-  Limit armii to nadal 100, ale realnym ograniczeniem jest ludność.
+  Limit armii to zwykle 100 (w potyczce do wyboru 200 albo 300), ale realnym ograniczeniem jest ludność.
 - Rozwiązany oddział wraca do pracy; ekwipunek wraca do magazynu.
 - Podatek: 1 złota na osobę na 50 s, tylko od najedzonych.
 

@@ -22,12 +22,13 @@ urządzeniu (grafika) albo przez adres strony (mapa, zamek).
 | Wiersz | Wybory | Co zmienia |
 |---|---|---|
 | **Poziom** | Łatwy · Średni · Trudny | tempo pracy miasta komputera, twoje zapasy na start i liczebność fal (RULES §17) |
-| **Grafika** | Wysoka · Średnia · Niska · Ultra niska | patrz niżej; wybór z menu wygrywa z `q=` w adresie i jest zapamiętany |
+| **Grafika** | Ultra (PC) · Wysoka · Średnia · Niska · Ultra niska | patrz niżej; wybór z menu wygrywa z `q=` w adresie i jest zapamiętany |
 | **Tryb** | Potyczka · Obrona · Samouczek · Kampania | rodzaj gry (§1.1) |
 | **Przeciwnik gra** | Gospodarz · Zagończyk · Rycerz | charakter komputera: gospodarz rozwija osadę i uderza później większą siłą, zagończyk najeżdża wcześnie małymi siłami, rycerz stawia na ciężką jazdę i oblężenie |
 | **Epoka startowa**, **Szybkie epoki** | Średniowiecze · Wczesna nowożytność · XIX wiek | od czego zaczyna się gra; szybkie epoki: poziomy 4 i 5 grodu tańsze i krótsze o 35 % |
 | **Zwycięstwo przez punkty** | wł. · wył. | tylko potyczka: wygrywa też ten, kto przez 8 minut trzyma większość punktów na mapie |
 | **Pogoda** | wł. · wył. | deszcz i błoto w potyczce i obronie (§12.3) |
+| **Limit armii** | 100 · 200 · 300 | tylko potyczka: ilu ludzi może mieć każda strona. Przy większym limicie żołnierz mniej je i bierze mniejszy żołd, a komputer zbiera więcej oddziałów, zanim uderzy; 300 jest do wyboru na komputerze (z myszą) |
 | **Mapa** | Przeprawa · Otwarte pole · Bór · Dolina · Trzech panów | układ mapy (§1.2); *Twierdza* jest tylko w kampanii |
 | **Zamek** | 1. Róg · 2. Zachód · 3. Południe | miejsce zamku gracza; zamek komputera stoi zawsze naprzeciw (ten sam układ obrócony o pół koła); obok mała mapka z oboma zamkami, górami i skałami |
 
@@ -37,15 +38,17 @@ i numer wersji.
 
 **Grafika — co robi każdy poziom:**
 
-| | Wysoka | Średnia i Niska | Ultra niska |
-|---|---|---|---|
-| gęstość pikseli | do 2 × | do 1,5 × | 1 × |
-| cienie | tak (mapa 2048) | tak (1024) | nie |
-| trawa przy kamerze | gęsta | rzadsza | nie |
-| wygładzanie | czasowe (TRAA, tylko WebGPU) | zwykłe | nie |
-| las i drobiazgi | pełne | ok. połowa | ok. połowa |
-| teren | pełne powierzchnie | pełne | lekki shader (słabe tablety) |
+| | Ultra (PC) | Wysoka | Średnia i Niska | Ultra niska |
+|---|---|---|---|---|
+| gęstość pikseli | do 2 × | do 2 × | do 1,5 × | 1 × |
+| cienie | tak (mapa 4096, do 440 m) | tak (mapa 2048, do 320 m) | tak (1024) | nie |
+| trawa przy kamerze | bardzo gęsta, do 66 m | gęsta, do 46 m | rzadsza | nie |
+| wygładzanie | czasowe (TRAA, tylko WebGPU) | czasowe (TRAA, tylko WebGPU) | zwykłe | nie |
+| pełne modele z daleka | 1,8 × dalej | zwykle | zwykle | najbliżej |
+| las i drobiazgi | najwięcej | pełne | ok. połowa | ok. połowa |
+| teren | pełne powierzchnie | pełne powierzchnie | pełne | lekki shader (słabe tablety) |
 
+„Ultra (PC)” jest widoczna tylko tam, gdzie jest mysz, i jest dla komputera z osobną kartą graficzną.
 Niezależnie od wyboru „regulator klatek” obniża rozdzielczość, gdy klatki się spóźniają. Gdy WebGPU nie
 ruszy, gra sama przechodzi na WebGL2 i pokazuje okno z raportem grafiki do wysłania.
 
@@ -74,10 +77,17 @@ daje towary co minutę, dopóki nie zajmie go przeciwnik. Maszt nad punktem ma b
 
 ### 1.3 Adres strony (dla zaawansowanych)
 
-`?map=openField|crossing|forest|valley|fortress|triangle`, `&mode=campaign&mission=N`, `&q=high|low|minimal|veryLow`,
-`&weather=1` (pogoda), `&points=1` (zwycięstwo przez punkty), `&age=1|2|3`, `&fastAges=1`,
+`?map=openField|crossing|forest|valley|fortress|triangle`, `&mode=campaign&mission=N`, `&q=ultra|high|low|minimal|veryLow`,
+`&weather=1` (pogoda), `&army=200|300` (limit armii), `&points=1` (zwycięstwo przez punkty), `&age=1|2|3`, `&fastAges=1`,
 `&lang=pl|en`, `&gl` (wymusza WebGL2), `&seed=N` (te same losowania), `&autostart` (bez menu), `&debug`
 (okno `window.__debug` do pomiarów), `&scene=battle|town` (gotowa sytuacja do zrzutów).
+
+### 1.4 Program na Windows
+
+`MedievalVillage.exe` to cała gra w jednym pliku: bez instalacji i bez internetu. Windows przy pierwszym
+uruchomieniu ostrzega, bo plik nie ma płatnego podpisu: „Więcej informacji” → „Uruchom mimo to”. Gra otwiera się na
+pełnym ekranie; **F11** albo **Alt+Enter** przełącza okno, a w menu jest **Wyjdź z gry**. Zapisy zostają na tym
+komputerze (osobno od zapisów w przeglądarce). Nowa wersja gry to nowy plik.
 
 ## 2. Menu w czasie gry (przycisk „Menu” albo Esc bez zaznaczenia)
 

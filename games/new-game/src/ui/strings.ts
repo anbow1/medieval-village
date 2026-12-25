@@ -46,6 +46,8 @@ export interface Strings {
   readonly playBtn: string;
   readonly menuBtn: string;
   readonly qualityLabel: string;
+  readonly qualityUltra: string;
+  readonly qualityUltraHint: string;
   readonly qualityHigh: string;
   readonly qualityLow: string;
   readonly qualityMinimal: string;
@@ -81,6 +83,8 @@ export interface Strings {
   readonly caravanAlerts: Readonly<Record<'caravanHome' | 'caravanLost' | 'caravanRobbed', (gold: number) => string>>;
   readonly weatherLabel: string;
   readonly weatherHint: string;
+  readonly armySizeLabel: string;
+  readonly armySizeHint: string;
   readonly rainNow: string;
   readonly mudNow: string;
   readonly rainBegins: string;
@@ -239,6 +243,8 @@ export interface Strings {
   readonly defeatTitle: string;
   readonly nextMissionBtn: string;
   readonly returnMenuBtn: string;
+  readonly quitGameBtn: string;
+  readonly quitGameHint: string;
   readonly killsLabel: string;
   readonly lossesLabel: string;
   readonly timeLabel: string;
@@ -283,6 +289,8 @@ const EN: Strings = {
   playBtn: 'Play',
   menuBtn: 'Menu',
   qualityLabel: 'Graphics',
+  qualityUltra: 'Ultra (PC)',
+  qualityUltraHint: 'For a PC with a graphics card of its own: denser and wider grass, shadows twice as sharp, full detail farther off.',
   qualityHigh: 'High',
   qualityLow: 'Medium',
   qualityMinimal: 'Low',
@@ -345,6 +353,8 @@ const EN: Strings = {
     caravanLost: (g) => `The enemy has robbed your caravan (${g} g)`,
     caravanRobbed: (g) => `Enemy caravan taken: +${g} g`,
   },
+  armySizeLabel: 'Army limit',
+  armySizeHint: 'Skirmish: how many men each side may have. In a larger army a man eats less and takes less pay, and the enemy gathers more regiments before he attacks. 300 is for a strong computer.',
   weatherLabel: 'Weather',
   weatherHint: 'Rain: muskets misfire and load slowly, bows aim worse, fires die down. Mud: cavalry, guns and carts are slow off the streets and tracks, and cavalry charges are weaker.',
   rainNow: 'Rain',
@@ -686,6 +696,8 @@ const EN: Strings = {
   defeatTitle: 'DEFEAT',
   nextMissionBtn: 'Next Mission',
   returnMenuBtn: 'Main Menu',
+  quitGameBtn: 'Quit game',
+  quitGameHint: 'Closes the program. F11 switches between full screen and a window.',
   killsLabel: 'Enemy Defeated',
   lossesLabel: 'Own Losses',
   timeLabel: 'Time',
@@ -776,6 +788,8 @@ const PL: Strings = {
   playBtn: 'Start',
   menuBtn: 'Menu',
   qualityLabel: 'Grafika',
+  qualityUltra: 'Ultra (PC)',
+  qualityUltraHint: 'Na komputer z osobną kartą graficzną: gęstsza i szersza trawa, dwa razy ostrzejsze cienie, pełne szczegóły z większej odległości.',
   qualityHigh: 'Wysoka',
   qualityLow: 'Średnia',
   qualityMinimal: 'Niska',
@@ -838,6 +852,8 @@ const PL: Strings = {
     caravanLost: (g) => `Wróg ograbił twoją karawanę (${g} zł)`,
     caravanRobbed: (g) => `Zdobyta karawana wroga: +${g} zł`,
   },
+  armySizeLabel: 'Limit armii',
+  armySizeHint: 'Potyczka: ilu ludzi może mieć każda strona. W większej armii żołnierz mniej je i bierze mniejszy żołd, a przeciwnik zbiera więcej oddziałów, zanim uderzy. 300 jest dla mocnego komputera.',
   weatherLabel: 'Pogoda',
   weatherHint: 'Deszcz: muszkiety zawodzą i wolniej się ładują, łuki gorzej celują, pożary gasną. Błoto: konnica, działa i wozy zwalniają poza ulicami i drogami, a szarże są słabsze.',
   rainNow: 'Deszcz',
@@ -1179,6 +1195,8 @@ const PL: Strings = {
   defeatTitle: 'PORAŻKA',
   nextMissionBtn: 'Następna misja',
   returnMenuBtn: 'Menu główne',
+  quitGameBtn: 'Wyjdź z gry',
+  quitGameHint: 'Zamyka program. F11 przełącza pełny ekran i okno.',
   killsLabel: 'Pokonani wrogowie',
   lossesLabel: 'Straty własne',
   timeLabel: 'Czas',
@@ -1255,6 +1273,7 @@ const PL: Strings = {
 export const STRINGS: Record<LangCode, Strings> = { en: EN, pl: PL };
 
 export function qualityLabel(s: Strings, q: QualityPreset): string {
+  if (q === 'ultra') return s.qualityUltra;
   if (q === 'high') return s.qualityHigh;
   if (q === 'low') return s.qualityLow;
   if (q === 'veryLow') return s.qualityVeryLow;

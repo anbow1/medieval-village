@@ -55,7 +55,7 @@ import {
   vec4,
   vertexStage,
 } from 'three/tsl';
-import { BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId, type GoodId, type QualityPreset, type UnitTypeId } from '../config.ts';
+import { isHighOrUltra, BUILDING_DEFS, UNIT_DEFS, type BuildingTypeId, type GoodId, type QualityPreset, type UnitTypeId } from '../config.ts';
 import type { BuildingEntity, RegimentEntity, SimWorldState, SoldierEntity } from '../sim/types.ts';
 import { clusteredIndex } from './farGeometry.ts';
 import { dressFolk } from './folkClothes.ts';
@@ -205,7 +205,8 @@ export interface MarchlandUnitsHandles {
 }
 
 const TEAM_COLORS = [new Color(0x2858a8), new Color(0xa82828), new Color(0xc8971e)] as const;
-const UNIT_CAP = 260;
+/** Men of one kind in the picture: two armies of 300 (COMBAT.skirmishArmyCaps) all of the same arm, and the fallen. */
+const UNIT_CAP = 680;
 const FOLK_CAP = 120;
 const CART_CAP = 160;
 const WALK_SWING_RAD = 0.62;
@@ -1959,7 +1960,7 @@ export async function buildMarchlandUnits(
     ['riflemen', 'rifleman.json', false],
   ];
 
-  const unitConcurrency = quality === 'high' ? 6 : 4;
+  const unitConcurrency = isHighOrUltra(quality) ? 6 : 4;
   await runLimited(footSpecs, unitConcurrency, async ([kind, file, largeShield]) => {
     const m = await fetchJson<RiggedModel>(`${base}/soldiers/${file}`);
     if (m) {

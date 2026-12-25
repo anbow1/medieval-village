@@ -82,6 +82,7 @@ export interface BootOptions {
   readonly fastAges?: boolean;
   readonly pointsVictory?: boolean;
   readonly weather?: boolean;
+  readonly armyCap?: number;
   readonly showcaseMode?: boolean;
   /** Called right when heavy 3D renderer + asset boot actually begins (after instant Start Menu). */
   readonly onStartBoot?: (quality: QualityPreset) => void;
@@ -264,6 +265,7 @@ export class Game {
     let activeFastAges: boolean | undefined = opts.fastAges;
     let activePointsVictory: boolean | undefined = opts.pointsVictory;
     let activeWeather: boolean | undefined = opts.weather;
+    let activeArmyCap: number | undefined = opts.armyCap;
     let activeShowcaseMode: boolean | undefined = opts.showcaseMode;
     let activeAutostart = opts.autostart;
 
@@ -288,6 +290,7 @@ export class Game {
           activeFastAges = cfg.fastAges;
           activePointsVictory = cfg.pointsVictory;
           activeWeather = cfg.weather;
+          activeArmyCap = cfg.armyCap;
           activeShowcaseMode = cfg.showcaseMode ?? false;
           activeAutostart = true;
           resolvePreBoot();
@@ -381,6 +384,7 @@ export class Game {
       fastAges: activeFastAges,
       pointsVictory: activePointsVictory,
       weather: activeWeather,
+      armyCap: activeArmyCap,
       showcaseMode: activeShowcaseMode,
       autostart: activeAutostart,
     };
@@ -409,7 +413,7 @@ export class Game {
       typeof (stage.renderer as unknown as { getMaxAnisotropy?: () => number }).getMaxAnisotropy === 'function'
         ? (stage.renderer as unknown as { getMaxAnisotropy: () => number }).getMaxAnisotropy()
         : 8;
-    const targetAniso = resolvedOpts.quality === 'high' ? 8 : resolvedOpts.quality === 'low' ? 4 : 1;
+    const targetAniso = resolvedOpts.quality === 'ultra' ? 16 : resolvedOpts.quality === 'high' ? 8 : resolvedOpts.quality === 'low' ? 4 : 1;
     const anisotropy = Math.min(targetAniso, maxAniso);
 
     const world = await buildStage5World(
@@ -444,6 +448,7 @@ export class Game {
       fastAges: Boolean(resolvedOpts.fastAges),
       pointsVictory: Boolean(resolvedOpts.pointsVictory),
       weather: Boolean(resolvedOpts.weather),
+      armyCap: resolvedOpts.armyCap,
       showcaseMode: resolvedOpts.showcaseMode ?? true,
       carryOver,
     });
@@ -660,6 +665,7 @@ export class Game {
     fastAges?: boolean;
     pointsVictory?: boolean;
     weather?: boolean;
+    armyCap?: number;
     showcaseMode?: boolean;
   }): void {
     this.sound.unlock();
@@ -680,6 +686,8 @@ export class Game {
       else url.searchParams.delete('points');
       if (cfg.weather) url.searchParams.set('weather', '1');
       else url.searchParams.delete('weather');
+      if (cfg.armyCap && cfg.mode === 'skirmish') url.searchParams.set('army', String(cfg.armyCap));
+      else url.searchParams.delete('army');
       if (cfg.missionId) url.searchParams.set('mission', String(cfg.missionId));
       else url.searchParams.delete('mission');
       window.location.href = url.toString();
@@ -702,6 +710,7 @@ export class Game {
       fastAges: Boolean(cfg.fastAges),
       pointsVictory: Boolean(cfg.pointsVictory),
       weather: Boolean(cfg.weather),
+      armyCap: cfg.armyCap,
       showcaseMode: cfg.showcaseMode ?? false,
       carryOver,
     });
@@ -728,6 +737,7 @@ export class Game {
       fastAges: o.fastAges,
       pointsVictory: o.pointsVictory,
       weather: o.weather,
+      armyCap: o.armyCap,
       showcaseMode: o.showcaseMode,
     });
   }

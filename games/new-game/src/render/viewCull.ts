@@ -21,9 +21,10 @@ export class ViewCull {
   /**
    * Call once a frame, when the camera stands where it will draw from. Whoever stands up to `shadowReachM`
    * outside the picture is still drawn: his shadow may fall into it. `nearOnly`: the weak presets also leave
-   * out whoever stands farther than the view draws his kind (`within`).
+   * out whoever stands farther than the view draws his kind (`within`). `detailReach`: how many times farther
+   * than usual things keep their full models (Ultra).
    */
-  set(camera: PerspectiveCamera, viewportHeightPx: number, shadowReachM: number, nearOnly = false): void {
+  set(camera: PerspectiveCamera, viewportHeightPx: number, shadowReachM: number, nearOnly = false, detailReach = 1): void {
     this.looking = true;
     this.nearOnly = nearOnly;
     camera.updateMatrixWorld();
@@ -33,7 +34,7 @@ export class ViewCull {
     this.y = camera.position.y;
     this.z = camera.position.z;
     this.marginM = shadowReachM;
-    this.pxPerM = viewportHeightPx / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    this.pxPerM = (detailReach * viewportHeightPx) / (2 * Math.tan((camera.fov * Math.PI) / 360));
   }
 
   /** Whether a ball of this radius round a point (or the shadow it casts) may show in the picture. */

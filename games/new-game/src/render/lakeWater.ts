@@ -63,7 +63,7 @@ import {
   viewportDepthTexture,
   viewportSharedTexture,
 } from 'three/tsl';
-import type { QualityPreset } from '../config.ts';
+import { isHighOrUltra, type QualityPreset } from '../config.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import { buildFullSkyNodeForWater, type PhysicalSkyUniforms } from './sky.ts';
 
@@ -260,7 +260,7 @@ export function buildLakeWater(
   // High adds real 4-tap underwater refraction via viewportSharedTexture (FPS/marchland landView.ts).
   if (quality !== 'minimal' && quality !== 'veryLow') {
     const ripples = buildTileableRippleTexture(128);
-    const useRefraction = quality === 'high';
+    const useRefraction = isHighOrUltra(quality);
     const mat = new MeshPhysicalNodeMaterial({
       transparent: true,
       depthWrite: useRefraction,

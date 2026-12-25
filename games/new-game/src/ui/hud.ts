@@ -58,6 +58,11 @@ import { offlineManager, type OfflineStatus } from './offlineCache.ts';
 import { setPwaUpdaterLang } from './pwaUpdate.ts';
 import { qualityLabel, STRINGS, type Strings } from './strings.ts';
 
+/** A mouse, so a computer: what only a strong machine draws well is offered there. */
+function onPc(): boolean {
+  return !window.matchMedia?.('(pointer: coarse)').matches;
+}
+
 export interface HudCallbacks {
   readonly onLaunchGame: (cfg: {
     mode: GameMode;
@@ -69,6 +74,7 @@ export interface HudCallbacks {
     fastAges?: boolean;
     pointsVictory?: boolean;
     weather?: boolean;
+    armyCap?: number;
     showcaseMode?: boolean;
   }) => void;
   readonly onResume: () => void;
@@ -297,6 +303,7 @@ export class GameHud {
   private selFastAges = false;
   private selPoints = true;
   private selWeather = true;
+  private selArmyCap: number = COMBAT.skirmishArmyCap;
   private selMission: CampaignMissionId = 1;
   private lastJumpSig = '';
 
@@ -1186,7 +1193,7 @@ export class GameHud {
     selectedRegimentIds: ReadonlySet<number>,
     onAttackEnemy: (reg: RegimentEntity, isDoubleTap: boolean) => void,
   ): void {
-    const MAX_CARDS = 48;
+    const MAX_CARDS = 60;
     const w = window.innerWidth;
     const h = window.innerHeight;
     let used = 0;
@@ -3364,6 +3371,38 @@ export class GameHud {
     this.endModalEl.classList.remove('hidden');
   }
 
+  /** Ultra is offered where there is a mouse: a phone or a tablet would only choke on it. */
+  private makeQualityPicker(): HTMLDivElement {
+    const row = document.createElement('div');
+    row.className = 'btn-row';
+    row.style.gap = '6px';
+    row.style.flexWrap = 'wrap';
+    const pc = this.quality === 'ultra' || onPc();
+    for (const preset of ['veryLow', 'minimal', 'low', 'high', ...(pc ? (['ultra'] as const) : [])] as const) {
+      const b = document.createElement('button');
+      b.className = `btn ${this.quality === preset ? 'btn-primary' : ''}`;
+      b.style.flex = '1 1 44%';
+      b.textContent = qualityLabel(this.str, preset);
+      if (preset === 'ultra') b.title = this.str.qualityUltraHint;
+      b.addEventListener('click', () => {
+        if (this.quality !== preset) this.cb.onChangeQuality(preset);
+      });
+      row.appendChild(b);
+    }
+    return row;
+  }
+
+  /** The program for Windows (desktop/) is full screen and has no cross to close it with. */
+  private makeQuitButton(): HTMLButtonElement[] {
+    if (window.location.protocol !== 'app:') return [];
+    const btn = document.createElement('button');
+    btn.className = 'btn';
+    btn.textContent = `✕ ${this.str.quitGameBtn}`;
+    btn.title = this.str.quitGameHint;
+    btn.addEventListener('click', () => window.close());
+    return [btn];
+  }
+
   private makeOfflineButton(): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.className = 'btn';
@@ -3460,24 +3499,6 @@ export class GameHud {
       langBtn.textContent = `${s.langLabel}: ${this.lang === 'pl' ? 'Polski' : 'English'}`;
       langBtn.addEventListener('click', () => this.cb.onChangeLang(this.lang === 'pl' ? 'en' : 'pl'));
 
-      const buildQualityPicker = (): HTMLDivElement => {
-        const wrap = document.createElement('div');
-        wrap.className = 'btn-row';
-        wrap.style.gap = '6px';
-        wrap.style.flexWrap = 'wrap';
-        for (const preset of ['veryLow', 'minimal', 'low', 'high'] as const) {
-          const b = document.createElement('button');
-          b.className = `btn ${this.quality === preset ? 'btn-primary' : ''}`;
-          b.style.flex = '1 1 44%';
-          b.textContent = qualityLabel(s, preset);
-          b.addEventListener('click', () => {
-            if (this.quality !== preset) this.cb.onChangeQuality(preset);
-          });
-          wrap.appendChild(b);
-        }
-        return wrap;
-      };
-
       const qualHead = document.createElement('div');
       qualHead.className = 'rts-sec-title';
       qualHead.style.marginTop = '4px';
@@ -3490,8 +3511,9 @@ export class GameHud {
         tutBtn,
         langBtn,
         qualHead,
-        buildQualityPicker(),
+        this.makeQualityPicker(),
         this.makeOfflineButton(),
+        ...this.makeQuitButton(),
       );
     } else if (this.menuView === 'campaign') {
       const prog = loadCampaignProgress();
@@ -3635,7 +3657,17 @@ export class GameHud {
         this.selWeather = !this.selWeather;
         this.rebuildMenus();
       });
-      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn, weatherBtn);
+      const armyBtn = document.createElement('button');
+      armyBtn.className = `btn ${this.selArmyCap === COMBAT.skirmishArmyCap ? '' : 'btn-primary'}`;
+      armyBtn.textContent = `⚔ ${s.armySizeLabel}: ${this.selArmyCap}`;
+      armyBtn.title = s.armySizeHint;
+      armyBtn.addEventListener('click', () => {
+        // The largest battles are for a PC: a phone or a tablet stops at the size of the campaign's
+        const sizes = COMBAT.skirmishArmyCaps.filter((n) => n <= COMBAT.campaignArmyCap || onPc());
+        this.selArmyCap = sizes[(sizes.indexOf(this.selArmyCap as (typeof sizes)[number]) + 1) % sizes.length]!;
+        this.rebuildMenus();
+      });
+      optRow.append(diffBtn, persBtn, ageBtn, fastAgeBtn, pointsBtn, weatherBtn, armyBtn);
 
       const goRow = document.createElement('div');
       goRow.className = 'btn-row';
@@ -3659,6 +3691,7 @@ export class GameHud {
           fastAges: this.selFastAges,
           pointsVictory: this.selPoints,
           weather: this.selWeather,
+          armyCap: this.selArmyCap,
           showcaseMode: false,
         }),
       );
@@ -3675,6 +3708,7 @@ export class GameHud {
           fastAges: this.selFastAges,
           pointsVictory: this.selPoints,
           weather: this.selWeather,
+          armyCap: this.selArmyCap,
           showcaseMode: false,
         }),
       );
@@ -3732,21 +3766,6 @@ export class GameHud {
     const pQualHead = document.createElement('div');
     pQualHead.className = 'rts-sec-title';
     pQualHead.textContent = `${s.qualityLabel}:`;
-    const pQualRow = document.createElement('div');
-    pQualRow.className = 'btn-row';
-    pQualRow.style.gap = '6px';
-    pQualRow.style.flexWrap = 'wrap';
-    for (const preset of ['veryLow', 'minimal', 'low', 'high'] as const) {
-      const b = document.createElement('button');
-      b.className = `btn ${this.quality === preset ? 'btn-primary' : ''}`;
-      b.style.flex = '1 1 44%';
-      b.textContent = qualityLabel(s, preset);
-      b.addEventListener('click', () => {
-        if (this.quality !== preset) this.cb.onChangeQuality(preset);
-      });
-      pQualRow.appendChild(b);
-    }
-
     const govBtn = document.createElement('button');
     govBtn.className = 'btn';
     govBtn.textContent = `${s.governorLabel}: ${this.governorEnabled ? s.on : s.off}`;
@@ -3768,11 +3787,12 @@ export class GameHud {
       volWrap,
       lightBtn,
       pQualHead,
-      pQualRow,
+      this.makeQualityPicker(),
       this.makeOfflineButton(),
       govBtn,
       benchBtn,
       mainBtn,
+      ...this.makeQuitButton(),
     );
 
     // Right column: Save / Load 3 Slots + JSON Export/Import

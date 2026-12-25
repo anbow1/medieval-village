@@ -33,7 +33,7 @@ function normalizeQuality(raw: string | null): QualityPreset | null {
   if (!raw) return null;
   const low = raw.trim().toLowerCase();
   if (low === 'verylow' || low === 'very-low' || low === 'very_low') return 'veryLow';
-  if (low === 'minimal' || low === 'low' || low === 'high') return low;
+  if (low === 'minimal' || low === 'low' || low === 'high' || low === 'ultra') return low;
   return null;
 }
 
@@ -165,6 +165,7 @@ Game.boot({
   fastAges: params.get('fastAges') === '1' || params.has('fastages'),
   pointsVictory: params.get('points') === '1',
   weather: params.get('weather') === '1',
+  armyCap: Number(params.get('army')) || undefined,
   showcaseMode: !params.has('mode') || params.get('showcase') === '1',
   onStartBoot: startLoadWatch,
 })
@@ -182,7 +183,7 @@ Game.boot({
     }
     reportGraphics(document.body, 'boot failed', bootLang, true);
     if (activeBootQuality !== 'veryLow') {
-      const nextFallback: QualityPreset = activeBootQuality === 'minimal' ? 'veryLow' : 'minimal';
+      const nextFallback: QualityPreset = activeBootQuality === 'ultra' ? 'high' : activeBootQuality === 'minimal' ? 'veryLow' : 'minimal';
       // Prevent trapping low-RAM tablets in a boot crash loop after picking a heavier preset!
       try {
         localStorage.setItem('marchland.quality', nextFallback);
@@ -195,7 +196,11 @@ Game.boot({
         btn.className = 'btn btn-primary boot-recover-btn';
         btn.style.marginTop = '12px';
         btn.textContent =
-          nextFallback === 'veryLow'
+          nextFallback === 'high'
+            ? bootLang === 'pl'
+              ? 'Uruchom w trybie: Wysoka'
+              : 'Retry in High Graphics'
+            : nextFallback === 'veryLow'
             ? bootLang === 'pl'
               ? 'Uruchom w trybie: Ultra niska'
               : 'Retry in Ultra Low Graphics'

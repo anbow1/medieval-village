@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { PerspectiveCamera } from 'three/webgpu';
+import { isHighOrUltra, QUALITY_PRESETS } from '../src/config.ts';
+import { ViewCull } from '../src/render/viewCull.ts';
 import {
   BUILDING_LOD_THRESHOLDS,
   PROP_LOD_THRESHOLDS,
+  reachFarther,
   selectLodLevel,
   TREE_LOD_THRESHOLDS,
   UNIT_LOD_THRESHOLDS,
@@ -34,5 +38,27 @@ describe('selectLodLevel', () => {
   it('caps units and props without impostor at LOD2', () => {
     expect(selectLodLevel(200, 0, UNIT_LOD_THRESHOLDS)).toBe(2);
     expect(selectLodLevel(120, 0, PROP_LOD_THRESHOLDS)).toBe(2);
+  });
+});
+
+describe('Ultra', () => {
+  it('has everything High has, and keeps the full models farther off', () => {
+    const { ultra, high } = QUALITY_PRESETS;
+    expect(isHighOrUltra('ultra') && isHighOrUltra('high')).toBe(true);
+    expect(isHighOrUltra('low')).toBe(false);
+    expect(ultra.shadowCascades).toBe(high.shadowCascades);
+    // A finer grain of shadow although it reaches farther
+    expect(ultra.shadowMaxFarM / ultra.shadowMapSizePx).toBeLessThan(high.shadowMaxFarM / high.shadowMapSizePx);
+    const trees = reachFarther(TREE_LOD_THRESHOLDS, ultra.detailReach);
+    expect(selectLodLevel(110, 0, TREE_LOD_THRESHOLDS)).toBe(3);
+    expect(selectLodLevel(110, 0, trees)).toBe(1);
+    expect(reachFarther(PROP_LOD_THRESHOLDS, 2).impostorM).toBeUndefined();
+
+    const reach = (times: number): number => {
+      const cull = new ViewCull();
+      cull.set(new PerspectiveCamera(44, 16 / 9, 0.1, 1000), 1080, 0, false, times);
+      return Math.sqrt(cull.smallFromSq(0.15, 1.4));
+    };
+    expect(reach(high.detailReach) * ultra.detailReach).toBeCloseTo(reach(ultra.detailReach), 6);
   });
 });

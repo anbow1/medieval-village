@@ -18,7 +18,7 @@ import {
   type GoodId,
 } from '../config.ts';
 import { getAiProductionMultiplier, getAiReactionIntervalS, stepAiForSide } from './ai.ts';
-import { countAliveSoldiers, spawnRegiment, stepCombat } from './combat.ts';
+import { armyCapFrom, countAliveSoldiers, spawnRegiment, stepCombat } from './combat.ts';
 import { executeCommand, validateBuildingPlacement } from './commands.ts';
 import { countPopulation, spawnCitizen, stepEconomy } from './economy.ts';
 import { buildMapLayout, type BuildingKind, type MapLayoutSpec } from './maps.ts';
@@ -337,6 +337,7 @@ export class SimEngine {
         startAge,
         fastAges,
         pointsVictory: mode === 'skirmish' && Boolean(options.pointsVictory),
+        armyCap: mode === 'skirmish' ? armyCapFrom(options.armyCap) : undefined,
         pointsHeldS: [0, 0, 0],
         deadlineS: mode === 'defence' ? CAMPAIGN.defenceWinTimeS : null,
         waveIndex: 0,

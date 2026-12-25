@@ -39,7 +39,7 @@ import {
   vec3,
   vertexColor,
 } from 'three/tsl';
-import type { QualityPreset } from '../config.ts';
+import { isHighOrUltra, type QualityPreset } from '../config.ts';
 import type { AssetLoader, ByteProgressTracker } from './assetLoader.ts';
 import { buildCloudShadowNode, type PhysicalSkyUniforms } from './sky.ts';
 
@@ -191,7 +191,7 @@ export async function loadSurfaceLibrary(
   const ormUrls = SURFACE_LAYERS.map((id) => `assets/surfaces/${id}_orm.ktx2`);
 
   // Drop mip 0 on Low/Minimal (512px) and mips 0+1 on VeryLow (256px -> 16x smaller VRAM with zero extra files).
-  const skipMips = quality === 'high' ? 0 : quality === 'veryLow' ? 2 : 1;
+  const skipMips = isHighOrUltra(quality) ? 0 : quality === 'veryLow' ? 2 : 1;
   const isMinimalOrLower = quality === 'minimal' || quality === 'veryLow';
   const cheapSurface = quality === 'veryLow';
 

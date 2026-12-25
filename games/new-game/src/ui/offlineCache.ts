@@ -49,6 +49,7 @@ const TIER_RANK: Record<QualityPreset, number> = {
   minimal: 1,
   low: 2,
   high: 3,
+  ultra: 3,
 };
 
 function tierIncluded(fileTier: OfflineTier, quality: QualityPreset): boolean {

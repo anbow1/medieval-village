@@ -570,6 +570,8 @@ export interface ScenarioState {
   readonly pointsVictory?: boolean;
   /** Rain and mud in Skirmish and Defence (off unless asked for). */
   readonly weather?: boolean;
+  /** Skirmish: men a side may have, when not the usual COMBAT.skirmishArmyCap. */
+  readonly armyCap?: number;
   pointsHeldS?: [number, number, number];
   /** Mission / Defence countdown or elapsed milestones. */
   deadlineS: number | null;
@@ -620,6 +622,8 @@ export interface SimInitOptions {
   readonly pointsVictory?: boolean;
   /** Rain and mud in Skirmish and Defence (off unless asked for). */
   readonly weather?: boolean;
+  /** Skirmish: men a side may have, when not the usual COMBAT.skirmishArmyCap. */
+  readonly armyCap?: number;
   /** If true, populates rich demo town + opposing armies right away (used for Stage 5/6 showcase & battle testing). */
   readonly showcaseMode?: boolean;
   /** Disable AI controller (for deterministic headless unit tests & duels). */

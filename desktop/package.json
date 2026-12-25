@@ -1,0 +1,25 @@
+{
+  "name": "medieval-village-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Medieval Village for Windows: the whole game in one program, played without the internet.",
+  "main": "main.cjs",
+  "scripts": {
+    "game": "node copy-game.cjs",
+    "start": "npm run game && electron .",
+    "dist": "npm run game && electron-builder --win portable --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.2.3",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "io.github.anbow1.medievalvillage",
+    "productName": "Medieval Village",
+    "files": ["main.cjs", "icon.png", "game/**/*"],
+    "win": { "target": "portable", "icon": "icon.png" },
+    "portable": { "artifactName": "MedievalVillage.exe", "splashImage": "splash.bmp", "unpackDirName": "MedievalVillage" },
+    "compression": "normal",
+    "electronLanguages": ["pl", "en-US"]
+  }
+}

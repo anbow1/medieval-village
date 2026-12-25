@@ -46,7 +46,7 @@ import { traa } from 'three/addons/tsl/display/TRAANode.js';
 import { fxaa } from 'three/addons/tsl/display/FXAANode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
-import { CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type ToneMappingChoice } from '../config.ts';
+import { isHighOrUltra, CAMERA, QUALITY_PRESETS, type GovernorStep, type QualityPreset, type ToneMappingChoice } from '../config.ts';
 import { FORCE_GL_KEY, shouldPreferWebGL, triggerWebGLFallback } from '../ui/gfxReport.ts';
 import { installWebGpuCompat } from './webgpuCompat.ts';
 import { shareStaticInstanceShaders } from './instancing.ts';
@@ -63,7 +63,6 @@ const PICTURE_GAIN = 1.3;
 
 /** Ambient occlusion (from Marchland): how far a corner darkens (m), and the brightness and distance past which it does not. */
 const AO_RADIUS_M = 1.6;
-const AO_SAMPLES = 8;
 const AO_LIT = [0.35, 1.1] as const;
 const AO_FADE_M = [140, 320] as const;
 
@@ -157,10 +156,11 @@ export class RenderStage {
     let litColor = sceneColor as unknown as Node<'vec4'>;
     if (useTemporal && this.occlusion) {
       const shade = ao(sceneDepth, null as unknown as Node<'vec3'>, camera);
+      // Half the picture on Ultra too: at full size it finds every blade of grass and the meadow fills with black dots
       shade.resolutionScale = 0.5;
       shade.useTemporalFiltering = true;
       shade.radius.value = AO_RADIUS_M;
-      shade.samples.value = AO_SAMPLES;
+      shade.samples.value = qCfg.occlusionSamples;
       const eyeM = scenePass.getViewZNode().negate();
       const lit = smoothstep(AO_LIT[0], AO_LIT[1], dot(sceneColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
       const open = max(lit, smoothstep(AO_FADE_M[0], AO_FADE_M[1], eyeM));
@@ -245,7 +245,7 @@ export class RenderStage {
 
   /** High on WebGPU: temporal anti-aliasing with motion vectors, and the ambient occlusion that leans on it. */
   private get temporal(): boolean {
-    return this.quality === 'high' && this.backendName === 'WebGPU';
+    return isHighOrUltra(this.quality) && this.backendName === 'WebGPU';
   }
 
   private get toneMappingEnum(): typeof AgXToneMapping | typeof ACESFilmicToneMapping | typeof NeutralToneMapping {
@@ -327,7 +327,7 @@ export class RenderStage {
       antialias: false,
       powerPreference: 'high-performance',
       trackTimestamp: usePostPipeline,
-      reversedDepthBuffer: usePostPipeline && !forceWebGL && opts.quality === 'high',
+      reversedDepthBuffer: usePostPipeline && !forceWebGL && isHighOrUltra(opts.quality),
       forceWebGL,
     });
     renderer.toneMapping = NoToneMapping;
@@ -355,7 +355,7 @@ export class RenderStage {
     const width = Math.max(1, opts.container.clientWidth || window.innerWidth);
     const height = Math.max(1, opts.container.clientHeight || window.innerHeight);
     // Without reversed depth (WebGL2 / Low / Minimal), lift near plane to 1.2 m to keep depth precision crisp.
-    const camNear = usePostPipeline && isWebGPU && opts.quality === 'high' ? CAMERA.nearM : 1.2;
+    const camNear = usePostPipeline && isWebGPU && isHighOrUltra(opts.quality) ? CAMERA.nearM : 1.2;
     const camFar = usePostPipeline ? CAMERA.farM : 1200;
     const camera = new PerspectiveCamera(CAMERA.fovDeg, width / height, camNear, camFar);
 

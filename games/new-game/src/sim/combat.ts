@@ -101,7 +101,12 @@ export function countSideArmyMen(state: SimWorldState, side: SideId): number {
 }
 
 export function getArmyCap(state: SimWorldState): number {
-  return state.scenario.mode === 'campaign' ? COMBAT.campaignArmyCap : COMBAT.skirmishArmyCap;
+  return state.scenario.mode === 'campaign' ? COMBAT.campaignArmyCap : (state.scenario.armyCap ?? COMBAT.skirmishArmyCap);
+}
+
+/** One of the sizes Skirmish offers, or undefined for the usual one. */
+export function armyCapFrom(asked: number | undefined): number | undefined {
+  return asked !== undefined && asked !== COMBAT.skirmishArmyCap && (COMBAT.skirmishArmyCaps as readonly number[]).includes(asked) ? asked : undefined;
 }
 
 export function getRegimentMaxMen(state: SimWorldState, unitType: UnitTypeId): number {
@@ -638,8 +643,17 @@ function stepRecruitmentQueues(state: SimWorldState, dtS: number): void {
   }
 }
 
+/**
+ * What one man costs in food and gold beside the usual: where Skirmish allows an army three times as large, a
+ * man takes a third, so the town that kept a hundred men keeps three hundred.
+ */
+export function keepPerMan(state: SimWorldState): number {
+  return state.scenario.armyCap ? COMBAT.skirmishArmyCap / state.scenario.armyCap : 1;
+}
+
 /** Pays army upkeep (0.2 gold/man/min) and soldier food rations (0.25 rations/man/min) from Keep stock. */
 function stepArmyLogistics(state: SimWorldState, dtS: number): void {
+  const share = keepPerMan(state);
   for (const s of state.sides) {
     if (s.absent) continue;
     const side = s.side;
@@ -667,7 +681,7 @@ function stepArmyLogistics(state: SimWorldState, dtS: number): void {
     }
 
     // Soldier rations
-    const needRations = (payingMen * ECONOMY.soldierRationsPerMin / 60) * dtS;
+    const needRations = (payingMen * share * ECONOMY.soldierRationsPerMin / 60) * dtS;
     const fed = consumeRationsFromStock(s, needRations);
     s.armyStarving = !fed;
     if (!fed) {
@@ -676,7 +690,7 @@ function stepArmyLogistics(state: SimWorldState, dtS: number): void {
     }
 
     // Soldier gold upkeep
-    const needGold = (payingMen * COMBAT.upkeepGoldPerManPerMin / 60) * dtS;
+    const needGold = (payingMen * share * COMBAT.upkeepGoldPerManPerMin / 60) * dtS;
     if (s.stock.gold >= needGold) {
       s.stock.gold -= needGold;
       recordConsumed(s, 'gold', needGold);

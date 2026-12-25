@@ -491,7 +491,7 @@ zmień konfigurację (albo tekst w \`games/new-game/tools/docs.ts\`) i wygeneruj
 
 ## 1. Zasady wspólne
 
-- Limit armii: ${COMBAT.skirmishArmyCap} żołnierzy na stronę w potyczce (${COMBAT.campaignArmyCap} w kampanii). Kolejka koszar: maks. ${COMBAT.barracksQueueMax} rozkazy.
+- Limit armii: ${COMBAT.skirmishArmyCap} żołnierzy na stronę w potyczce (do wyboru ${COMBAT.skirmishArmyCaps.join(', ')}; ${COMBAT.campaignArmyCap} w kampanii). Kolejka koszar: maks. ${COMBAT.barracksQueueMax} rozkazy.
 - **Straż domowa**: milicja działa do ${UNIT_DEFS.militia.homeDefenceRadiusM} m od własnego zamku i nie atakuje budynków; po przezbrojeniu staje się pełnoprawnym wojskiem.
 - Wyżywienie: ${ECONOMY.soldierRationsPerMin} racji/min z magazynu zamku; głodne wojsko traci ${ECONOMY.starvingArmyMoralePenalty} morale.
 - **Kąt ostrzału i salwy szeregami**: strzelcy w linii strzelają w przednim sektorze ±${rangedArcDeg}° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); piechota z bronią palną strzela **szeregami** (odstęp ${fixed(COMBAT.volleyGapS)} s między szeregami, każda salwa obniża morale celu); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.

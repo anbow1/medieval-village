@@ -20,7 +20,7 @@ import {
   type Object3D,
 } from 'three/webgpu';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BUILDING_DEFS, type BuildingTypeId, type QualityPreset } from '../config.ts';
+import { isHighOrUltra, BUILDING_DEFS, type BuildingTypeId, type QualityPreset } from '../config.ts';
 import type { BuildingEntity } from '../sim/types.ts';
 import type { AssetLoader } from './assetLoader.ts';
 import { BUILDING_SMOKE } from './buildingSmoke.ts';
@@ -2742,7 +2742,7 @@ export async function loadMarchlandBuildingLevels(
   ]);
 
   const fortressPromise =
-    quality === 'high'
+    isHighOrUltra(quality)
       ? (async () => {
           try {
             const fortGltf = await withTimeout(loader.loadGlb('assets/marchland/buildings/fortress_1.glb'), 15000);

@@ -83,7 +83,7 @@ function shareCsmShaderNode(csm: CSMShadowNode): void {
 }
 
 /** Streaks in the air at full rain. */
-const RAIN_DROPS: Record<QualityPresetConfig['id'], number> = { high: 2600, low: 1700, minimal: 900, veryLow: 450 };
+const RAIN_DROPS: Record<QualityPresetConfig['id'], number> = { ultra: 3600, high: 2600, low: 1700, minimal: 900, veryLow: 450 };
 
 /** What full rain leaves of the sun and of the sky's light. */
 const RAIN_SUN_LEFT = 0.14;
@@ -130,7 +130,7 @@ export class LightingRig {
       this.sun.castShadow = true;
       this.sun.shadow.mapSize.set(quality.shadowMapSizePx, quality.shadowMapSizePx);
       this.sun.shadow.camera.near = 1;
-      this.sun.shadow.camera.far = 640;
+      this.sun.shadow.camera.far = Math.max(640, quality.shadowMaxFarM * 2);
       this.sun.shadow.bias = quality.shadowBias;
       this.sun.shadow.normalBias = quality.shadowNormalBias;
       // Enable layers 0 (direct casters like animated LOD0 units) and 1 (R7 coarse opaque shadow stand-ins).

@@ -44,7 +44,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import type { QualityPreset } from '../config.ts';
+import { isHighOrUltra, type QualityPreset } from '../config.ts';
 import type { GroundWorksMap } from '../sim/groundWorks.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import { buildCloudShadowNode, type PhysicalSkyUniforms } from './sky.ts';
@@ -256,7 +256,7 @@ function createTerrainMaterial(
   const { albedoArray, normalArray, ormArray } = surfaces;
   const ultraCheap = quality === 'veryLow';
   const cheap = quality === 'minimal' || ultraCheap;
-  const detailed = quality === 'high';
+  const detailed = isHighOrUltra(quality);
   const mat = new MeshStandardNodeMaterial({
     roughness: 1.0,
     metalness: 0.0,
