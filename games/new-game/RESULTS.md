@@ -2,6 +2,22 @@
 
 > Newest entries first (`GUIDE.md` §1, §6). Every measurement includes date, commit, exact method (script, preset, view, alternating before/after runs), Before | After table (pipelines, draw calls / triangles, texture memory, ready / GPU idle, build size), screenshot comparison crops in `games/new-game/results/<date>/`, and the decision + number behind it. Reverted attempts are logged too.
 
+## 2026-12-25 · Windows program, Ultra, larger armies in Skirmish
+
+- **Measured how:** production build, map `crossing`, WebGL2 on SwiftShader, 480×270; **draw calls / million triangles** per frame.
+
+| View | High | Ultra |
+|---|---|---|
+| meadow | 326 / 1.58 | 349 / 2.40 |
+| town | 314 / 1.44 | 368 / 2.50 |
+| far | 341 / 1.66 | 368 / 2.35 |
+
+  Shadow maps: 3 × 2048² → 3 × 4096² (about 50 → 200 MB). A taller picture draws more far models whole.
+- **Occlusion stays at half the picture on Ultra.** At full size it found every blade of grass and filled the meadow with black dots (WebGPU).
+- **300 against 300 men** (open field, 60 s of battle, Node on this server): a step takes 0.8 ms median, 1.5 ms at the 95th percentile, 23 ms at worst; 96 against 96: 0.2 / 0.5 / 21 ms.
+- **The computer with a limit of 300** (45 min, no player): the first wave has 72 men (Raider) or 98 (Knight) instead of 24. It gathered 144 men at most: food for them was the brake, which is why a man eats and is paid less under a larger limit.
+- **`MedievalVillage.exe`:** 150 MB, built on Linux. The shell was run under Xvfb with the network cut off: menu, a match, saved settings after a restart. **Not** run on Windows, and no frame rate on a real graphics card was measured.
+
 ## 2026-12-24 · Siege, fires, points, weather, wounded, caravans
 
 - **Pathing:** a regiment shut in by walls searched the whole map every tick (3 ms each); it now asks again once a second.

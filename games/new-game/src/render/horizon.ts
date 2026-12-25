@@ -149,7 +149,7 @@ export function buildHorizon(
   }
 
   const plant = (trees: readonly HorizonTree[]): void => {
-    const wanted = quality === 'high' ? 7200 : quality === 'low' ? 3000 : 0;
+    const wanted = quality === 'ultra' ? 11000 : quality === 'high' ? 7200 : quality === 'low' ? 3000 : 0;
     if (wanted === 0 || trees.length === 0) return;
     const sectors = 8;
     const buckets = new Map<number, Matrix4[]>();

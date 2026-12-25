@@ -91,7 +91,8 @@ misje: [CAMPAIGN.md](CAMPAIGN.md).*
 
 ## 7. Wojsko: werbunek i utrzymanie
 
-- Limit: 100 żołnierzy na stronę (w kampanii 200), w polu i w wieżach. Kolejka szkolenia: najwyżej
+- Limit: 100 żołnierzy na stronę (w kampanii 200; w potyczce do wyboru 100, 200, 300 — przy większym limicie
+  żołnierz je i kosztuje proporcjonalnie mniej, a fale komputera rosną razem z nim), w polu i w wieżach. Kolejka szkolenia: najwyżej
   3 oddziały. Koszary poziomu N szkolą jednostki do poziomu N, tempo ×1 / 1,25 / 1,55 / 1,85 / 2,2; milicja szkoli się w
   grodzie, działa w ludwisarni. Werbunek zabiera wolnych mieszkańców.
 - **Milicja** nie oddala się od grodu dalej niż 115 m. Przezbrojona staje się zwykłym wojskiem.

@@ -66,7 +66,7 @@ describe('lightingMath (NUMBERS.md physical calibration)', () => {
   });
 
   it('computes monotonic CSM cascade splits tuned for foreground precision and battlefield reach', () => {
-    for (const q of [QUALITY_PRESETS.high, QUALITY_PRESETS.low]) {
+    for (const q of [QUALITY_PRESETS.ultra, QUALITY_PRESETS.high, QUALITY_PRESETS.low]) {
       const splits = computeCsmSplits(q.shadowCascades, CAMERA.nearM, q.shadowMaxFarM, q.shadowSplitLambda);
       expect(splits).toHaveLength(q.shadowCascades);
       expect(splits[splits.length - 1]).toBe(1.0);

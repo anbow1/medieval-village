@@ -1,0 +1,55 @@
+# Builds MedievalVillage.exe (desktop/: the whole game in one program, played without the internet) and
+# publishes it on the rolling "medieval-village-windows" release. The game is inside the file, so a new version
+# of the game reaches the PC only with a new exe: run this after the changes that should get there.
+#
+# The exe is not code-signed: on first start Windows SmartScreen asks; "More info" → "Run anyway".
+#
+# Run by hand (Actions → Medieval Village for Windows → Run workflow). Creating the release needs Actions
+# allowed to write: Settings → Actions → General → Workflow permissions → "Read and write permissions".
+# The exe is over GitHub's 100 MB file limit, so it cannot lie in the repository or on gh-pages.
+
+name: Medieval Village for Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the game
+        working-directory: games/new-game
+        run: |
+          npm ci
+          npm run build
+
+      # electron-builder makes the Windows portable exe on Linux too (no signing, no Wine needed).
+      - name: Build MedievalVillage.exe
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run dist
+
+      - name: Publish the medieval-village-windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete medieval-village-windows --yes --cleanup-tag || true
+          gh release create medieval-village-windows desktop/dist/MedievalVillage.exe \
+            --title "Medieval Village for Windows" \
+            --notes "MedievalVillage.exe from ${GITHUB_SHA::7}: the whole game in one file, no installation, no internet needed. Not code-signed: Windows asks on the first start (More info → Run anyway). F11: full screen or a window. Saves stay on this computer." \
+            --target "$GITHUB_SHA"

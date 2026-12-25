@@ -11,6 +11,7 @@ import {
   AI_ESCALADE,
   AI_TIMBER,
   CARAVAN,
+  COMBAT,
   ALL_GOODS,
   BUILDING_DEFS,
   ECONOMY,
@@ -1260,7 +1261,8 @@ export function stepAiForSide(
   }
 
   // 4c. Structured 3-phase wave lifecycle: gather -> stage (battle line 115 m short of enemy Keep) -> assault (+ 70% casualty retreat!)
-  const waveThreshold = personality === 'raider' ? 2 : personality === 'knight' ? 3 : 4;
+  // Where larger armies are allowed the waves grow with them
+  const waveThreshold = Math.round((personality === 'raider' ? 2 : personality === 'knight' ? 3 : 4) * Math.max(1, (state.scenario.armyCap ?? 0) / COMBAT.skirmishArmyCap));
   let waveMode = sideState.aiWaveMode ?? 'gather';
 
   if (waveMode === 'gather') {

@@ -5,7 +5,7 @@ zmień konfigurację (albo tekst w `games/new-game/tools/docs.ts`) i wygeneruj p
 
 ## 1. Zasady wspólne
 
-- Limit armii: 100 żołnierzy na stronę w potyczce (200 w kampanii). Kolejka koszar: maks. 3 rozkazy.
+- Limit armii: 100 żołnierzy na stronę w potyczce (do wyboru 100, 200, 300; 200 w kampanii). Kolejka koszar: maks. 3 rozkazy.
 - **Straż domowa**: milicja działa do 115 m od własnego zamku i nie atakuje budynków; po przezbrojeniu staje się pełnoprawnym wojskiem.
 - Wyżywienie: 0.25 racji/min z magazynu zamku; głodne wojsko traci 25 morale.
 - **Kąt ostrzału i salwy szeregami**: strzelcy w linii strzelają w przednim sektorze ±55° (po zaznaczeniu widać dokładny łuk zasięgu na ziemi); piechota z bronią palną strzela **szeregami** (odstęp 4 s między szeregami, każda salwa obniża morale celu); w **czworoboku** piechota liniowa prowadzi ogień 360° i zatrzymuje szarże jazdy z każdej strony.

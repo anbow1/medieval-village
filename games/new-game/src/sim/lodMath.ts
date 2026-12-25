@@ -40,6 +40,11 @@ export const PROP_LOD_THRESHOLDS: LodThresholds = {
   hysteresisM: 2.0,
 };
 
+/** The same steps `times` farther off (Ultra). */
+export function reachFarther(t: LodThresholds, times: number): LodThresholds {
+  return { ...t, lod1M: t.lod1M * times, lod2M: t.lod2M * times, impostorM: t.impostorM === undefined ? undefined : t.impostorM * times };
+}
+
 /**
  * Selects the active LOD level (0..3) given Euclidean camera distance `distM` and the previous level.
  * Upgrading back to finer detail requires moving `hysteresisM` closer than the step-down boundary.

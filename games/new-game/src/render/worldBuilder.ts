@@ -65,12 +65,13 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import { CALIBRATION, QUALITY_PRESETS, type QualityPreset } from '../config.ts';
+import { isHighOrUltra, CALIBRATION, QUALITY_PRESETS, type QualityPreset } from '../config.ts';
 import { GroundWorksMap } from '../sim/groundWorks.ts';
 import {
   PROP_LOD_THRESHOLDS,
   selectLodLevel,
   TREE_LOD_THRESHOLDS,
+  reachFarther,
   type LodLevel,
   type LodThresholds,
 } from '../sim/lodMath.ts';
@@ -528,8 +529,8 @@ function buildWheatField(
   const sway = sin(uWindTime.mul(1.85).add(positionLocal.x.mul(2.5))).mul(0.065).mul(bend).mul(bend);
   mat.positionNode = positionLocal.add(vec3(sway, float(0.0), sway.mul(0.55)));
 
-  const spacingM = quality === 'high' ? 0.56 : quality === 'low' ? 0.78 : quality === 'veryLow' ? 1.65 : 1.15;
-  const maxC = 2400;
+  const spacingM = quality === 'ultra' ? 0.44 : quality === 'high' ? 0.56 : quality === 'low' ? 0.78 : quality === 'veryLow' ? 1.65 : 1.15;
+  const maxC = quality === 'ultra' ? 4000 : 2400;
   const mesh = new InstancedMesh(geo, mat, maxC);
   mesh.name = 'MarchlandWheatClusters';
   mesh.castShadow = false;
@@ -686,7 +687,7 @@ function buildShorelineReeds(
     return seed / 4294967296;
   };
 
-  const target = quality === 'high' ? 640 : quality === 'low' ? 260 : quality === 'veryLow' ? 0 : 60;
+  const target = quality === 'ultra' ? 1000 : quality === 'high' ? 640 : quality === 'low' ? 260 : quality === 'veryLow' ? 0 : 60;
   const wl = terrain.config.river?.waterLevelM ?? terrain.config.lake.waterLevelM;
   // Reeds grow in beds: once one clump has found the water's edge, the next ones stand around it.
   let bedX = 0;
@@ -1017,12 +1018,12 @@ function buildForestUndergrowthBushes(
 ): { meshes: InstancedMesh[]; texture: Texture | null } {
   if (quality === 'minimal' || quality === 'veryLow' || layout.trees.length === 0) return { meshes: [], texture: null };
 
-  const bushGeo = buildLeafyBushGeometry(quality === 'high' ? 18 : 12, 0.85, 0.94, 41);
+  const bushGeo = buildLeafyBushGeometry(isHighOrUltra(quality) ? 18 : 12, 0.85, 0.94, 41);
   disposableGeos.push(bushGeo);
   const { material: bushMat, texture: bushTex } = createLeafCardMaterial();
   disposableMats.push(bushMat);
 
-  const maxBushes = quality === 'high' ? 360 : 180;
+  const maxBushes = quality === 'ultra' ? 520 : quality === 'high' ? 360 : 180;
   const matrices: Matrix4[] = [];
   const tints: Color[] = [];
   let seed = 40413;
@@ -1556,12 +1557,12 @@ export async function buildStage5World(
     ? { lod1M: 0, lod2M: 14, impostorM: 42, hysteresisM: 2.5 }
     : quality === 'minimal'
       ? { lod1M: 18, lod2M: 42, impostorM: 76, hysteresisM: 3.0 }
-      : TREE_LOD_THRESHOLDS;
+      : reachFarther(TREE_LOD_THRESHOLDS, QUALITY_PRESETS[quality].detailReach);
   const propLodThresholds: LodThresholds = isVeryLow
     ? { lod1M: 0, lod2M: 0, hysteresisM: 2.0 }
     : quality === 'minimal'
       ? { lod1M: 12, lod2M: 28, hysteresisM: 2.0 }
-      : PROP_LOD_THRESHOLDS;
+      : reachFarther(PROP_LOD_THRESHOLDS, QUALITY_PRESETS[quality].detailReach);
 
   const treeTpls: Record<'oak' | 'pine' | 'birch', LodTemplate> = {
     oak: oakTpl,
@@ -1587,7 +1588,7 @@ export async function buildStage5World(
         treeTpls[sp].shadowGeometry = buildTreeShadowGeometry(
           crown,
           trunk,
-          quality === 'high' ? TREE_SHADOW_HIGH : TREE_SHADOW_LOW,
+          isHighOrUltra(quality) ? TREE_SHADOW_HIGH : TREE_SHADOW_LOW,
           sp.charCodeAt(0),
         );
         disposableGeos.push(treeTpls[sp].shadowGeometry);
@@ -2273,7 +2274,7 @@ export async function buildStage5World(
   // On `veryLow`, skip multi-thousand-tri Marchland soldier JSONs completely and render via ultra-lean LOD2 `unitInstancer` + `combatFx`!
   let marchlandUnits: MarchlandUnitsHandles | null = null;
   let marchlandBuildingLevels: Awaited<ReturnType<typeof loadMarchlandBuildingLevels>>;
-  if (quality === 'high') {
+  if (isHighOrUltra(quality)) {
     onStage?.('units & buildings…', 0.80);
     let uFrac = 0;
     let bFrac = 0;
@@ -2358,7 +2359,7 @@ export async function buildStage5World(
     const sun = skyUniforms.uSunDir.value;
     const shadowReachM = enableShadows ? Math.min(14, (3 * Math.hypot(sun.x, sun.z)) / Math.max(0.1, sun.y)) : 0;
     if (camera) {
-      viewCull.set(camera, viewportHeightPx, shadowReachM, !enableShadows);
+      viewCull.set(camera, viewportHeightPx, shadowReachM, !enableShadows, QUALITY_PRESETS[quality].detailReach);
       simRenderer.look(viewCull, shadowReachM);
       thinFerns(viewCull);
     }

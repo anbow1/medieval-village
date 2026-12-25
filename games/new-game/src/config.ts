@@ -1,7 +1,12 @@
 // Single source of truth for Marchland tuning constants (SI units in every identifier).
 // Reference values: NUMBERS.md, GUIDE.md, docs/ECONOMY.md, docs/BUILDINGS.md, docs/UNITS.md.
 
-export type QualityPreset = 'high' | 'low' | 'minimal' | 'veryLow';
+export type QualityPreset = 'ultra' | 'high' | 'low' | 'minimal' | 'veryLow';
+
+/** Everything High has, Ultra has too: ask this, not `=== 'high'`. */
+export function isHighOrUltra(q: QualityPreset): boolean {
+  return q === 'high' || q === 'ultra';
+}
 export type ToneMappingChoice = 'neutral' | 'aces' | 'agx';
 export type LightingPresetId = 'clearNoon' | 'lateAutumn' | 'goldenHour' | 'overcast';
 export type LangCode = 'en' | 'pl';
@@ -58,6 +63,10 @@ export interface QualityPresetConfig {
   readonly traaEnabled: boolean;
   /** CAS-style sharpen amount after tone map + sRGB (~0.30 High, ~0.25 Low). */
   readonly sharpenStrength: number;
+  /** Ambient occlusion: the samples a pixel takes. */
+  readonly occlusionSamples: number;
+  /** How many times farther than usual the full models of men, houses, trees and ferns are drawn. */
+  readonly detailReach: number;
   /** Radial sun shaft tap count (High 24, Low 0). */
   readonly sunShaftSamples: number;
   /** Physical bloom intensity (kept subtle so daylight does not haze). */
@@ -212,6 +221,27 @@ export const LIGHTING_PRESETS: Record<LightingPresetId, LightingPresetConfig> = 
 };
 
 export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
+  // For a PC with a graphics card of its own: High with shadows twice as fine and reaching farther, finer
+  // occlusion, a denser and wider meadow (grassField.ts), and models that stay whole farther off.
+  ultra: {
+    id: 'ultra',
+    maxDpr: 2,
+    shadowCascades: 3,
+    shadowMapSizePx: 4096,
+    shadowMaxFarM: 440,
+    shadowSplitLambda: 0.72,
+    shadowLightMarginM: 200,
+    shadowBias: -0.00012,
+    shadowNormalBias: 0.016,
+    traaEnabled: true,
+    sharpenStrength: 0.3,
+    sunShaftSamples: 40,
+    bloomStrength: 0.14,
+    bloomThreshold: 1.85,
+    bloomRadius: 0.42,
+    occlusionSamples: 16,
+    detailReach: 1.8,
+  },
   high: {
     id: 'high',
     maxDpr: 2,
@@ -228,6 +258,8 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
     bloomStrength: 0.14,
     bloomThreshold: 1.85,
     bloomRadius: 0.42,
+    occlusionSamples: 8,
+    detailReach: 1,
   },
   low: {
     id: 'low',
@@ -245,6 +277,8 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
     bloomStrength: 0.0,
     bloomThreshold: 3.0,
     bloomRadius: 0.0,
+    occlusionSamples: 8,
+    detailReach: 1,
   },
   minimal: {
     id: 'minimal',
@@ -262,6 +296,8 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
     bloomStrength: 0.0,
     bloomThreshold: 3.0,
     bloomRadius: 0.0,
+    occlusionSamples: 8,
+    detailReach: 1,
   },
   veryLow: {
     id: 'veryLow',
@@ -279,11 +315,21 @@ export const QUALITY_PRESETS: Record<QualityPreset, QualityPresetConfig> = {
     bloomStrength: 0.0,
     bloomThreshold: 3.0,
     bloomRadius: 0.0,
+    occlusionSamples: 8,
+    detailReach: 1,
   },
 };
 
 /** FrameGovernor quality steps: uniforms & render scale only, never recompiles shaders. */
 export const GOVERNOR_STEPS: Record<QualityPreset, readonly GovernorStep[]> = {
+  ultra: [
+    { label: 'L0 100%', renderScale: 1.0, sunShaftSamples: 40, bloomEnabled: true },
+    { label: 'L1 24-shafts', renderScale: 1.0, sunShaftSamples: 24, bloomEnabled: true },
+    { label: 'L2 87%', renderScale: 0.87, sunShaftSamples: 0, bloomEnabled: true },
+    { label: 'L3 76%', renderScale: 0.76, sunShaftSamples: 0, bloomEnabled: true },
+    { label: 'L4 67%', renderScale: 0.67, sunShaftSamples: 0, bloomEnabled: true },
+    { label: 'L5 58%', renderScale: 0.58, sunShaftSamples: 0, bloomEnabled: false },
+  ],
   high: [
     { label: 'L0 100%', renderScale: 1.0, sunShaftSamples: 24, bloomEnabled: true },
     { label: 'L1 no-shafts', renderScale: 1.0, sunShaftSamples: 0, bloomEnabled: true },
@@ -1392,6 +1438,8 @@ export const UNIT_DEFS: Record<UnitTypeId, UnitDef> = {
 export const COMBAT = {
   /** Army caps & barracks queue limits (docs/UNITS.md & docs/CAMPAIGN.md). */
   skirmishArmyCap: 100,
+  /** What Skirmish offers to choose from; the largest only where there is a mouse. */
+  skirmishArmyCaps: [100, 200, 300],
   campaignArmyCap: 200,
   campaignRegimentMaxMen: 20,
   barracksQueueMax: 3,

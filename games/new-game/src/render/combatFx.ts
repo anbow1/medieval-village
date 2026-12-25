@@ -567,6 +567,10 @@ const DUST_PER_S = 1.1;
 const DUST_REACH_M = 170;
 /** Clods of thrown earth at once, and how long one lasts (s). */
 const CLOD_CAP = 90;
+// Room for the volleys of two armies of 300 (COMBAT.skirmishArmyCaps)
+const ARROW_CAP = 480;
+const PUFF_CAP = 380;
+const FLASH_CAP = 96;
 const CLOD_S = 1.5;
 const CLOD_AXIS = new Vector3(0.6, 0.3, 0.74).normalize();
 const COL_EARTH = new Color(0x4a3826);
@@ -652,7 +656,7 @@ export function buildCombatFx(
   const arrowGeo = new CylinderGeometry(0.025, 0.032, 1.15, 5);
   arrowGeo.rotateX(Math.PI * 0.5);
   geos.push(arrowGeo);
-  const arrowMesh = makeInstanced(scene, 'Fx_Arrows', arrowGeo, solidMat, 240, false);
+  const arrowMesh = makeInstanced(scene, 'Fx_Arrows', arrowGeo, solidMat, ARROW_CAP, false);
 
   // 5. Ballistic Cannonballs & Mortar Shells (cap 48)
   const shellGeo = new SphereGeometry(0.20, 8, 6);
@@ -660,11 +664,11 @@ export function buildCombatFx(
   const shellMesh = makeInstanced(scene, 'Fx_Shells', shellGeo, solidMat, 48, false);
 
   // 6. Volumetric Fresnel blackpowder smoke & dust clouds (cap 260) + crisp muzzle flashes (cap 36) + damage sparks/embers (cap 140)
-  const puffMesh = makeInstanced(scene, 'Fx_BattleSmoke', puffGeo, smokeMat, 260, false);
+  const puffMesh = makeInstanced(scene, 'Fx_BattleSmoke', puffGeo, smokeMat, PUFF_CAP, false);
   puffMesh.renderOrder = 6;
   const flashGeo = new IcosahedronGeometry(1, 0);
   geos.push(flashGeo);
-  const flashMesh = makeInstanced(scene, 'Fx_MuzzleFlash', flashGeo, flashMat, 36, false);
+  const flashMesh = makeInstanced(scene, 'Fx_MuzzleFlash', flashGeo, flashMat, FLASH_CAP, false);
   flashMesh.renderOrder = 7;
   const sparkGeo = new BoxGeometry(0.11, 0.24, 0.11);
   geos.push(sparkGeo);
@@ -857,7 +861,7 @@ export function buildCombatFx(
   };
 
   const spawnFlash = (x: number, y: number, z: number, size: number, maxAgeS = 0.14): void => {
-    if (flashes.length >= 36) flashes.shift();
+    if (flashes.length >= FLASH_CAP) flashes.shift();
     flashes.push({ x, y, z, size, ageS: 0, maxAgeS });
   };
 
@@ -873,7 +877,7 @@ export function buildCombatFx(
     endScale: number,
     color: Color,
   ): void => {
-    if (puffs.length >= 260) puffs.shift();
+    if (puffs.length >= PUFF_CAP) puffs.shift();
     puffs.push({
       x,
       y,
@@ -1463,7 +1467,7 @@ export function buildCombatFx(
       const vy = (p.targetY - p.startY + 4 * p.arcHeightM * (1 - 2 * t)) / dtFlight;
 
       if (p.kind === 'arrow' || p.kind === 'bolt') {
-        if (arrowCount >= 240) continue;
+        if (arrowCount >= ARROW_CAP) continue;
         TEMP_POS.set(p.x, p.y, p.z);
         DIR_TMP.set(vx, vy, vz).normalize();
         const yaw = Math.atan2(DIR_TMP.x, DIR_TMP.z);
@@ -1506,7 +1510,7 @@ export function buildCombatFx(
         puffs.splice(i, 1);
         continue;
       }
-      if (puffCount >= 260) continue;
+      if (puffCount >= PUFF_CAP) continue;
       const u = pf.ageS / pf.maxAgeS;
       const sc = Math.max(0.05, pf.startScale + (pf.endScale - pf.startScale) * Math.sqrt(u));
       TEMP_POS.set(pf.x, pf.y, pf.z);
@@ -1538,7 +1542,7 @@ export function buildCombatFx(
         flashes.splice(i, 1);
         continue;
       }
-      if (flashCount >= 36) continue;
+      if (flashCount >= FLASH_CAP) continue;
       const u = fl.ageS / fl.maxAgeS;
       const sc = Math.max(0.05, fl.size * (1 - u * 0.72));
       TEMP_POS.set(fl.x, fl.y, fl.z);

@@ -116,7 +116,8 @@ misje: [CAMPAIGN.md](CAMPAIGN.md).*
 
 ## 7. Wojsko: werbunek i utrzymanie
 
-- Limit: ${COMBAT.skirmishArmyCap} żołnierzy na stronę (w kampanii ${COMBAT.campaignArmyCap}), w polu i w wieżach. Kolejka szkolenia: najwyżej
+- Limit: ${COMBAT.skirmishArmyCap} żołnierzy na stronę (w kampanii ${COMBAT.campaignArmyCap}; w potyczce do wyboru ${COMBAT.skirmishArmyCaps.join(', ')} — przy większym limicie
+  żołnierz je i kosztuje proporcjonalnie mniej, a fale komputera rosną razem z nim), w polu i w wieżach. Kolejka szkolenia: najwyżej
   ${COMBAT.barracksQueueMax} oddziały. Koszary poziomu N szkolą jednostki do poziomu N, tempo ×${steps(ECONOMY.recruitSpeedByLevel)}; milicja szkoli się w
   grodzie, działa w ludwisarni. Werbunek zabiera wolnych mieszkańców.
 - **Milicja** nie oddala się od grodu dalej niż ${UNIT_DEFS.militia.homeDefenceRadiusM} m. Przezbrojona staje się zwykłym wojskiem.

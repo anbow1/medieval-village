@@ -50,7 +50,7 @@ import {
   vertexColor,
 } from 'three/tsl';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { CALIBRATION, type QualityPreset } from '../config.ts';
+import { isHighOrUltra, CALIBRATION, type QualityPreset } from '../config.ts';
 import { GroundWorksMap } from '../sim/groundWorks.ts';
 import {
   BUILDING_LOD_THRESHOLDS,
@@ -425,7 +425,7 @@ function buildWheatField(
   const sway = sin(uWindTime.mul(1.85).add(positionLocal.x.mul(2.5))).mul(0.065).mul(bend).mul(bend);
   mat.positionNode = positionLocal.add(vec3(sway, float(0.0), sway.mul(0.55)));
 
-  const spacingM = quality === 'high' ? 0.44 : 0.62;
+  const spacingM = isHighOrUltra(quality) ? 0.44 : 0.62;
   const matrices: Matrix4[] = [];
   const dummy = new Object3D();
   let seed = 101;
@@ -1545,7 +1545,7 @@ export async function buildStage4Slice(
   }
 
   // ==================== 8. CHIMNEY SMOKE, CALIBRATION RIG & TERRAIN CONTACT SHADOWS ====================
-  const chimneySmoke: ChimneySmokeHandles = buildChimneySmoke(smokeEmitters, skyUniforms, quality === 'high' ? 8 : 5);
+  const chimneySmoke: ChimneySmokeHandles = buildChimneySmoke(smokeEmitters, skyUniforms, isHighOrUltra(quality) ? 8 : 5);
   scene.add(chimneySmoke.mesh);
 
   const calRig = buildCalibrationRig(scene, terrain);

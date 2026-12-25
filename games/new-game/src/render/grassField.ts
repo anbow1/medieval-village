@@ -53,7 +53,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import type { QualityPreset } from '../config.ts';
+import { isHighOrUltra, type QualityPreset } from '../config.ts';
 import type { GroundWorksMap } from '../sim/groundWorks.ts';
 import type { TerrainField } from '../sim/terrain.ts';
 import { buildCloudShadowNode, type PhysicalSkyUniforms } from './sky.ts';
@@ -222,32 +222,33 @@ export function buildGrassField(
     };
   }
   const tileSizeM = 3.2;
-  const isHigh = quality === 'high';
-  const fieldRadiusM = 46;
+  const isHigh = isHighOrUltra(quality);
+  const isUltra = quality === 'ultra';
+  const fieldRadiusM = isUltra ? 66 : 46;
 
   const ringSpecs: readonly RingSpec[] = [
     {
       name: 'GrassRing0_Near',
       segments: 3,
-      bladesPerTile: isHigh ? 560 : 210,
+      bladesPerTile: isUltra ? 900 : isHigh ? 560 : 210,
       minRadiusTiles: 0,
-      maxRadiusTiles: 3.8,
+      maxRadiusTiles: isUltra ? 5.2 : 3.8,
       widthScale: 0.90,
     },
     {
       name: 'GrassRing1_Mid',
       segments: 2,
-      bladesPerTile: isHigh ? 230 : 84,
-      minRadiusTiles: 3.8,
-      maxRadiusTiles: 7.8,
+      bladesPerTile: isUltra ? 370 : isHigh ? 230 : 84,
+      minRadiusTiles: isUltra ? 5.2 : 3.8,
+      maxRadiusTiles: isUltra ? 11 : 7.8,
       widthScale: 1.28,
     },
     {
       name: 'GrassRing2_Far',
       segments: 1,
-      bladesPerTile: isHigh ? 96 : 34,
-      minRadiusTiles: 7.8,
-      maxRadiusTiles: 12.2,
+      bladesPerTile: isUltra ? 150 : isHigh ? 96 : 34,
+      minRadiusTiles: isUltra ? 11 : 7.8,
+      maxRadiusTiles: isUltra ? 17.6 : 12.2,
       widthScale: 1.72,
     },
   ];
